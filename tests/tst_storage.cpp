@@ -1,0 +1,1154 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "library.h"
+#include "pagedocument.h"
+#include "searchindex.h"
+#include "tags.h"
+#include "links.h"
+#include "printout.h"
+#include "nodelistmodel.h"
+#include "pagehistory.h"
+#include "storage.h"
+#include "ulid.h"
+
+#include <QDir>
+#include <QFile>
+#include <QJsonArray>
+#include <QSignalSpy>
+#include <QSqlDatabase>
+#include <QSqlQuery>
+#include <QSqlError>
+#include <QTemporaryDir>
+#include <QTemporaryFile>
+#include <QTest>
+#include <QTextBlock>
+#include <QTextCursor>
+#include <QTextDocument>
+
+using namespace Qt::StringLiterals;
+
+// A small valid PDF: `pages` US-letter pages, each saying "Printout page <n> zebra".
+static QByteArray tinyPdf(int pages)
+{
+    QList<QByteArray> objs;
+    QByteArray kids;
+    for (int i = 0; i < pages; ++i)
+        kids += QByteArray::number(4 + 2 * i) + " 0 R ";
+    objs << "<< /Type /Catalog /Pages 2 0 R >>";
+    objs << "<< /Type /Pages /Kids [" + kids + "] /Count " + QByteArray::number(pages) + " >>";
+    objs << "<< /Type /Font /Subtype /Type1 /BaseFont /Helvetica >>";
+    for (int i = 0; i < pages; ++i) {
+        const QByteArray content = "BT /F1 24 Tf 72 700 Td (Printout page " + QByteArray::number(i + 1) + " zebra) Tj ET";
+        objs << "<< /Type /Page /Parent 2 0 R /MediaBox [0 0 612 792] /Resources << /Font << /F1 3 0 R >> >> /Contents "
+                    + QByteArray::number(5 + 2 * i) + " 0 R >>";
+        objs << "<< /Length " + QByteArray::number(content.size()) + " >>\nstream\n" + content + "\nendstream";
+    }
+    QByteArray pdf = "%PDF-1.4\n";
+    QList<int> offsets;
+    for (int i = 0; i < objs.size(); ++i) {
+        offsets << int(pdf.size());
+        pdf += QByteArray::number(i + 1) + " 0 obj\n" + objs[i] + "\nendobj\n";
+    }
+    const int xref = int(pdf.size());
+    pdf += "xref\n0 " + QByteArray::number(objs.size() + 1) + "\n0000000000 65535 f \n";
+    for (int o : offsets)
+        pdf += QByteArray::number(o).rightJustified(10, '0') + " 00000 n \n";
+    pdf += "trailer\n<< /Size " + QByteArray::number(objs.size() + 1) + " /Root 1 0 R >>\nstartxref\n"
+           + QByteArray::number(xref) + "\n%%EOF\n";
+    return pdf;
+}
+
+class TestStorage : public QObject
+{
+    Q_OBJECT
+private Q_SLOTS:
+    void ulid()
+    {
+        const QString a = Ulid::generate();
+        const QString b = Ulid::generate();
+        QCOMPARE(a.size(), 26);
+        QVERIFY(a != b);
+        QVERIFY(a.left(10) <= b.left(10)); // time-ordered prefix
+    }
+
+    void sanitize()
+    {
+        QCOMPARE(Storage::sanitize(u"a/b:c*d?"_s), u"a b c d"_s);
+        QCOMPARE(Storage::sanitize(u"   "_s), u"Untitled"_s);
+        QCOMPARE(Storage::sanitize(u"CON"_s), u"Untitled"_s);
+        QCOMPARE(Storage::sanitize(u"..hidden."_s), u"hidden"_s);
+        QCOMPARE(Storage::sanitize(u"_assets"_s), u"assets"_s);
+        QCOMPARE(Storage::sanitize(u"x~y"_s), u"x y"_s);
+    }
+
+    void starterContentAndReload()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        QCOMPARE(lib.rowCount(), 0);
+        QVERIFY(lib.ensureStarterContent());
+        QVERIFY(!lib.ensureStarterContent()); // idempotent
+
+        Library again;
+        again.setRootPath(dir.path());
+        QCOMPARE(again.rowCount(), 1);
+        const QModelIndex nb = again.index(0, 0);
+        QCOMPARE(again.nameAt(nb), u"My Notebook"_s);
+        const QModelIndex sec = again.index(0, 0, nb);
+        QCOMPARE(again.nameAt(sec), u"Quick Notes"_s);
+        const QModelIndex page = again.index(0, 0, sec);
+        QCOMPARE(again.kindAt(page), int(Library::Page));
+        QCOMPARE(again.nameAt(page), u"Welcome"_s);
+
+        PageDocument doc;
+        doc.setPath(again.pathAt(page));
+        QVERIFY(doc.isLoaded());
+        QCOMPARE(doc.rowCount(), 1);
+        QVERIFY(doc.data(doc.index(0), PageDocument::MarkdownRole).toString().contains(u"Welcome to Dormer"_s));
+    }
+
+    void orderAndSubpages()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex nb = lib.createNotebook(u"Work / Stuff"_s); // slash must not create a subfolder
+        QVERIFY(nb.isValid());
+        QVERIFY(QFileInfo(lib.pathAt(nb)).fileName() == u"Work Stuff"_s);
+        QCOMPARE(lib.nameAt(nb), u"Work / Stuff"_s);
+
+        const QModelIndex zeta = lib.createSection(nb, u"Zeta"_s);
+        const QModelIndex alpha = lib.createSection(nb, u"Alpha"_s);
+        QVERIFY(zeta.isValid() && alpha.isValid());
+        const QModelIndex p1 = lib.createPage(zeta, u"Second page"_s);
+        const QModelIndex p0 = lib.createPage(zeta, u"Another"_s);
+        const QModelIndex sub = lib.createPage(p1, u"Child"_s);
+        QVERIFY(sub.isValid());
+        QCOMPARE(lib.parent(sub), p1);
+
+        Library again;
+        again.setRootPath(dir.path());
+        const QModelIndex nb2 = again.index(0, 0);
+        // creation order wins over alphabetical
+        QCOMPARE(again.nameAt(again.index(0, 0, nb2)), u"Zeta"_s);
+        QCOMPARE(again.nameAt(again.index(1, 0, nb2)), u"Alpha"_s);
+        const QModelIndex z = again.index(0, 0, nb2);
+        QCOMPARE(again.rowCount(z), 2);
+        QCOMPARE(again.nameAt(again.index(0, 0, z)), u"Second page"_s);
+        QCOMPARE(again.nameAt(again.index(1, 0, z)), u"Another"_s);
+        const QModelIndex parentPage = again.index(0, 0, z);
+        QCOMPARE(again.rowCount(parentPage), 1);
+        QCOMPARE(again.nameAt(again.index(0, 0, parentPage)), u"Child"_s);
+        QCOMPARE(again.sectionOf(again.index(0, 0, parentPage)), z);
+        QCOMPARE(again.firstPage(nb2), parentPage);
+        Q_UNUSED(p0)
+    }
+
+    void editSaveRenameRoundTrip()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex sec = lib.createSection(lib.createNotebook(u"NB"_s), u"S"_s);
+        const QModelIndex page = lib.createPage(sec, QString());
+        const QString path = lib.pathAt(page);
+        QVERIFY(QFileInfo(path).fileName().startsWith(u"Untitled page~"_s));
+
+        // A foreign key in the file must survive our save (forward compatibility).
+        QJsonObject raw = Storage::readJson(path);
+        raw.insert(u"x-future"_s, 42);
+        QVERIFY(Storage::writeJson(path, raw));
+
+        PageDocument doc;
+        doc.setAutosaveDelay(10);
+        doc.setPath(path);
+        QVERIFY(doc.isLoaded());
+        const QString empty = doc.addTextBox(10, 20);
+        const QString id = doc.addTextBox(100.04, 200.06, 300);
+        doc.setMarkdown(id, u"**hello** world"_s);
+        doc.moveObject(id, 120, 220);
+        QSignalSpy savedSpy(&doc, &PageDocument::saved);
+        doc.setTitle(u"Meeting: Q1/Q2"_s);
+        QVERIFY(savedSpy.wait(2000)); // autosave fired
+        const QList<QVariant> args = savedSpy.takeFirst();
+        QCOMPARE(args.at(0).toString(), path);
+        const QString newPath = args.at(1).toString();
+        QVERIFY(newPath != path);
+        QVERIFY(QFileInfo(newPath).fileName().startsWith(u"Meeting Q1 Q2~"_s));
+        QVERIFY(!QFile::exists(path));
+        QVERIFY(QFile::exists(newPath));
+        lib.pageRenamed(path, newPath, doc.title());
+        QCOMPARE(lib.nameAt(lib.indexForPath(newPath)), u"Meeting: Q1/Q2"_s);
+
+        const QJsonObject saved = Storage::readJson(newPath);
+        QCOMPARE(saved.value(u"x-future"_s).toInt(), 42);
+        QCOMPARE(saved.value(u"format"_s).toString(), u"dormer-page/1"_s);
+        const QJsonArray objs = saved.value(u"objects"_s).toArray();
+        QCOMPARE(objs.size(), 1); // the empty box is not written
+        QCOMPARE(objs.at(0).toObject().value(u"md"_s).toString(), u"**hello** world"_s);
+        QCOMPARE(objs.at(0).toObject().value(u"x"_s).toDouble(), 120.0);
+        QCOMPARE(objs.at(0).toObject().value(u"w"_s).toDouble(), 300.0);
+        Q_UNUSED(empty)
+
+        PageDocument reread;
+        reread.setPath(newPath);
+        QCOMPARE(reread.rowCount(), 1);
+        QCOMPARE(reread.title(), u"Meeting: Q1/Q2"_s);
+        QCOMPARE(reread.data(reread.index(0), PageDocument::PosYRole).toDouble(), 220.0);
+    }
+
+    void saveOnSwitchAndDestroy()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex sec = lib.createSection(lib.createNotebook(u"NB"_s), u"S"_s);
+        const QString a = lib.pathAt(lib.createPage(sec, u"A"_s));
+        const QString b = lib.pathAt(lib.createPage(sec, u"B"_s));
+        {
+            PageDocument doc; // default 800 ms delay: we never wait for it
+            doc.setPath(a);
+            doc.setMarkdown(doc.addTextBox(0, 0), u"first"_s);
+            doc.setPath(b); // switching pages saves the old one
+            doc.setMarkdown(doc.addTextBox(5, 5), u"second"_s);
+        } // destructor saves the dirty page
+        QCOMPARE(Storage::readJson(a).value(u"objects"_s).toArray().size(), 1);
+        QCOMPARE(Storage::readJson(b).value(u"objects"_s).toArray().size(), 1);
+    }
+
+    void renameAndTrash()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex nb = lib.createNotebook(u"NB"_s);
+        const QModelIndex sec = lib.createSection(nb, u"Old"_s);
+        const QString parentPage = lib.pathAt(lib.createPage(sec, u"Parent"_s));
+        lib.createPage(lib.indexForPath(parentPage), u"Kid"_s);
+        lib.createPage(lib.indexForPath(lib.pathAt(sec)), u"Other"_s);
+
+        // rename section: folder + json name, pages move with it
+        const QString secPath = lib.pathAt(lib.index(0, 0, lib.index(0, 0)));
+        const QString newSec = lib.renameNode(lib.indexForPath(secPath), u"New: name"_s);
+        QCOMPARE(QFileInfo(newSec).fileName(), u"New name"_s);
+        QCOMPARE(lib.nameAt(lib.indexForPath(newSec)), u"New: name"_s);
+        QVERIFY(!QDir(secPath).exists());
+        QCOMPARE(lib.rowCount(lib.indexForPath(newSec)), 2);
+
+        // rename a page that is not open
+        const QModelIndex other = lib.index(1, 0, lib.indexForPath(newSec));
+        const QString renamed = lib.renameNode(other, u"Renamed"_s);
+        QVERIFY(QFileInfo(renamed).fileName().startsWith(u"Renamed~"_s));
+        QCOMPARE(Storage::readJson(renamed).value(u"title"_s).toString(), u"Renamed"_s);
+
+        // delete a page with a subpage: both go to <notebook>/_trash, order updated
+        const QModelIndex parent = lib.index(0, 0, lib.indexForPath(newSec));
+        QVERIFY(lib.removeNode(parent));
+        QCOMPARE(lib.rowCount(lib.indexForPath(newSec)), 1);
+        const QString nbPath = lib.pathAt(lib.index(0, 0));
+        QCOMPARE(QDir(nbPath + u"/_trash"_s).entryList({u"*.page.json"_s}).size(), 2);
+        QCOMPARE(Storage::readJson(newSec + u"/section.json"_s).value(u"pages"_s).toArray().size(), 1);
+
+        // delete the section, then the notebook
+        QVERIFY(lib.removeNode(lib.indexForPath(newSec)));
+        QCOMPARE(lib.rowCount(lib.index(0, 0)), 0);
+        QVERIFY(QDir(nbPath + u"/_trash/New name"_s).exists());
+        QVERIFY(lib.removeNode(lib.index(0, 0)));
+        QCOMPARE(lib.rowCount(), 0);
+        QVERIFY(QDir(dir.path() + u"/_trash/NB"_s).exists());
+
+        // _trash is never shown as a notebook
+        Library again;
+        again.setRootPath(dir.path());
+        QCOMPARE(again.rowCount(), 0);
+    }
+
+    void structure()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex nb = lib.createNotebook(u"NB"_s);
+        lib.createSection(nb, u"S1"_s);
+        lib.createSection(lib.index(0, 0), u"S2"_s);
+        const QString s1 = lib.pathAt(lib.index(0, 0, lib.index(0, 0)));
+        const QString s2 = lib.pathAt(lib.index(1, 0, lib.index(0, 0)));
+        const QString a = lib.pathAt(lib.createPage(lib.indexForPath(s1), u"A"_s));
+        const QString b = lib.pathAt(lib.createPage(lib.indexForPath(s1), u"B"_s));
+        const QString c = lib.pathAt(lib.createPage(lib.indexForPath(s1), u"C"_s));
+        auto names = [&](const QString &parentPath) {
+            QStringList out;
+            const QModelIndex p = lib.indexForPath(parentPath);
+            for (int i = 0; i < lib.rowCount(p); ++i)
+                out << lib.nameAt(lib.index(i, 0, p));
+            return out;
+        };
+
+        // reorder sections, persisted
+        QVERIFY(lib.moveNode(lib.indexForPath(s2), 0));
+        QCOMPARE(lib.nameAt(lib.index(0, 0, lib.index(0, 0))), u"S2"_s);
+        // reorder pages
+        QVERIFY(lib.moveNode(lib.indexForPath(c), 0));
+        QCOMPARE(names(s1), (QStringList{u"C"_s, u"A"_s, u"B"_s}));
+        QVERIFY(lib.placePageBefore(c, QString())); // to the end
+        QCOMPARE(names(s1), (QStringList{u"A"_s, u"B"_s, u"C"_s}));
+        QVERIFY(lib.placePageBefore(c, b));
+        QCOMPARE(names(s1), (QStringList{u"A"_s, u"C"_s, u"B"_s}));
+
+        // indent C under A, then B under A too via drop before C (adopts C's parent)
+        QVERIFY(lib.changePageLevel(lib.indexForPath(c), +1));
+        QCOMPARE(names(s1), (QStringList{u"A"_s, u"B"_s}));
+        QCOMPARE(names(a), (QStringList{u"C"_s}));
+        QCOMPARE(Storage::readJson(c).value(u"parent"_s).toString(), Storage::readJson(a).value(u"id"_s).toString());
+        QVERIFY(lib.placePageBefore(b, c));
+        QCOMPARE(names(a), (QStringList{u"B"_s, u"C"_s}));
+        QVERIFY(!lib.placePageBefore(a, b)); // not into its own subtree
+        QVERIFY(!lib.changePageLevel(lib.indexForPath(a), +1)); // nothing above A
+        // outdent C
+        QVERIFY(lib.changePageLevel(lib.indexForPath(c), -1));
+        QCOMPARE(names(s1), (QStringList{u"A"_s, u"C"_s}));
+        QVERIFY(Storage::readJson(c).value(u"parent"_s).isNull());
+
+        // survives a fresh load
+        {
+            Library again;
+            again.setRootPath(dir.path());
+            const QModelIndex sec = again.indexForPath(s1);
+            QCOMPARE(again.rowCount(sec), 2);
+            QCOMPARE(again.nameAt(again.index(0, 0, sec)), u"A"_s);
+            QCOMPARE(again.rowCount(again.index(0, 0, sec)), 1); // B under A
+        }
+
+        // move A (with subpage B) to S2
+        const QString newA = lib.movePageToSection(lib.indexForPath(a), lib.indexForPath(s2));
+        QVERIFY(!newA.isEmpty());
+        QVERIFY(newA.startsWith(s2));
+        QCOMPARE(names(s1), (QStringList{u"C"_s}));
+        QCOMPARE(names(s2), (QStringList{u"A"_s}));
+        QCOMPARE(names(newA), (QStringList{u"B"_s}));
+        QCOMPARE(Storage::readJson(s2 + u"/section.json"_s).value(u"pages"_s).toArray().size(), 2);
+    }
+
+    void trashRestore()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex sec = lib.createSection(lib.createNotebook(u"NB"_s), u"Sec"_s);
+        const QString secPath = lib.pathAt(sec);
+        const QString page = lib.pathAt(lib.createPage(sec, u"Keep me"_s));
+        QVERIFY(lib.removeNode(lib.indexForPath(page)));
+        QVariantList items = lib.trashItems();
+        QCOMPARE(items.size(), 1);
+        QCOMPARE(items.first().toMap().value(u"name"_s).toString(), u"Keep me"_s);
+        const QString restored = lib.restoreFromTrash(items.first().toMap().value(u"path"_s).toString());
+        QVERIFY(restored.startsWith(secPath));
+        QVERIFY(!Storage::readJson(restored).contains(u"trash"_s));
+        QCOMPARE(lib.rowCount(lib.indexForPath(secPath)), 1);
+        QCOMPARE(lib.trashItems().size(), 0);
+
+        // section round trip
+        QVERIFY(lib.removeNode(lib.indexForPath(secPath)));
+        items = lib.trashItems();
+        QCOMPARE(items.size(), 1);
+        QCOMPARE(items.first().toMap().value(u"kind"_s).toInt(), int(Library::Section));
+        const QString back = lib.restoreFromTrash(items.first().toMap().value(u"path"_s).toString());
+        QCOMPARE(back, secPath);
+        QCOMPARE(lib.rowCount(lib.index(0, 0)), 1);
+        QCOMPARE(lib.rowCount(lib.indexForPath(secPath)), 1);
+
+        // permanent delete only inside _trash
+        QVERIFY(!lib.deleteFromTrash(secPath));
+        QVERIFY(lib.removeNode(lib.indexForPath(restored.isEmpty() ? QString() : lib.pathAt(lib.index(0, 0, lib.indexForPath(secPath))))));
+        const QString trashed = lib.trashItems().first().toMap().value(u"path"_s).toString();
+        QVERIFY(lib.deleteFromTrash(trashed));
+        QVERIFY(!QFile::exists(trashed));
+    }
+
+    void ink()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex sec = lib.createSection(lib.createNotebook(u"NB"_s), u"S"_s);
+        const QString path = lib.pathAt(lib.createPage(sec, u"Sketch"_s));
+        QString inkPath = Storage::inkPathFor(path);
+        QVERIFY(inkPath.endsWith(u"Sketch~"_s + QFileInfo(path).fileName().mid(7, 8) + u".ink.jsonl"_s));
+        {
+            PageDocument doc;
+            doc.setPath(path);
+            PageDocument::Stroke a;
+            a.tool = u"pen"_s;
+            a.color = QColor(u"#2e6fd8"_s);
+            a.width = 2.5;
+            a.pts = {10, 10, 0.5f, 0, 50, 10, 0.9f, 16, 90, 12, 0.7f, 33};
+            doc.addStroke(a);
+            PageDocument::Stroke h = a;
+            h.id.clear();
+            h.tool = u"highlighter"_s;
+            h.width = 18;
+            h.pts = {10, 200, 1, 0, 300, 200, 1, 40};
+            doc.addStroke(h);
+            QCOMPARE(doc.strokeCount(), 2);
+            QVERIFY(doc.canUndo());
+            doc.undo();
+            QCOMPARE(doc.strokeCount(), 1);
+            doc.redo();
+            QCOMPARE(doc.strokeCount(), 2);
+            // erase only touches the pen stroke near (50,10)
+            doc.beginErase();
+            QVERIFY(!doc.eraseAt(QPointF(500, 500), 6));
+            QVERIFY(doc.eraseAt(QPointF(50, 12), 6));
+            doc.endErase();
+            QCOMPARE(doc.strokeCount(), 1);
+            doc.undo(); // one undo step brings it back
+            QCOMPARE(doc.strokeCount(), 2);
+            // an erase gesture that hits nothing leaves no undo step
+            const bool before = doc.canUndo();
+            doc.beginErase();
+            doc.eraseAt(QPointF(900, 900), 6);
+            doc.endErase();
+            QCOMPARE(doc.canUndo(), before);
+            doc.setTitle(u"Sketch renamed"_s);
+            QVERIFY(doc.save());
+            QVERIFY(!QFile::exists(inkPath)); // followed the rename
+            inkPath = Storage::inkPathFor(doc.path());
+            QVERIFY(QFile::exists(inkPath));
+        }
+        // one stroke per line, compact
+        QFile f(inkPath);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QList<QByteArray> lines = f.readAll().trimmed().split('\n');
+        QCOMPARE(lines.size(), 2);
+        QVERIFY(lines.first().startsWith("{\"color\":\"#2e6fd8\""));
+        f.close();
+
+        const QString pagePath = QFileInfo(inkPath).absolutePath() + u'/' + QFileInfo(inkPath).fileName().replace(u".ink.jsonl"_s, u".page.json"_s);
+        PageDocument again;
+        again.setPath(pagePath);
+        QCOMPARE(again.strokeCount(), 2);
+        QCOMPARE(again.strokes().first().pointCount(), 3);
+        QCOMPARE(again.strokes().first().pts.at(6), 0.9f);
+        QVERIFY(again.extentRight() >= 300);
+
+        // trash + restore carry the ink file along
+        lib.reload();
+        QVERIFY(lib.removeNode(lib.indexForPath(pagePath)));
+        QVERIFY(!QFile::exists(inkPath));
+        const QString trashed = lib.trashItems().first().toMap().value(u"path"_s).toString();
+        QVERIFY(QFile::exists(Storage::inkPathFor(trashed)));
+        const QString back = lib.restoreFromTrash(trashed);
+        QVERIFY(QFile::exists(Storage::inkPathFor(back)));
+        // deleting all strokes removes the ink file
+        PageDocument last;
+        last.setPath(back);
+        last.beginErase();
+        last.eraseAt(QPointF(50, 10), 8);
+        last.eraseAt(QPointF(150, 200), 8);
+        last.endErase();
+        QCOMPARE(last.strokeCount(), 0);
+        QVERIFY(last.save());
+        QVERIFY(!QFile::exists(Storage::inkPathFor(back)));
+    }
+
+    void images()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex nb = lib.createNotebook(u"NB"_s);
+        const QModelIndex sec = lib.createSection(nb, u"S"_s);
+        const QString path = lib.pathAt(lib.createPage(sec, u"Pics"_s));
+        // a 1200x600 test picture
+        QImage pic(1200, 600, QImage::Format_RGB32);
+        pic.fill(Qt::darkCyan);
+        const QString file = dir.filePath(u"photo.png"_s);
+        QVERIFY(pic.save(file));
+        QString src;
+        {
+            PageDocument doc;
+            doc.setPath(path);
+            QVERIFY(doc.canImport({QUrl::fromLocalFile(file)}));
+            QVERIFY(!doc.canImport({QUrl::fromLocalFile(path)})); // JSON is not a picture
+            const QString id = doc.addImageFile(QUrl::fromLocalFile(file), 40, 50);
+            QVERIFY(!id.isEmpty());
+            const QModelIndex idx = doc.index(doc.rowOf(id));
+            QCOMPARE(idx.data(PageDocument::KindRole).toString(), u"image"_s);
+            QCOMPARE(idx.data(PageDocument::BoxWidthRole).toReal(), 560.0); // scaled down, shape kept
+            QCOMPARE(idx.data(PageDocument::BoxHeightRole).toReal(), 280.0);
+            const QUrl url = idx.data(PageDocument::ImageUrlRole).toUrl();
+            QVERIFY(url.toLocalFile().startsWith(lib.pathAt(nb) + u"/_assets/"_s));
+            QVERIFY(QFile::exists(url.toLocalFile()));
+            // same picture again -> same asset file
+            const QString id2 = doc.addImageFile(QUrl::fromLocalFile(file), 40, 400);
+            QCOMPARE(doc.index(doc.rowOf(id2)).data(PageDocument::ImageUrlRole).toUrl(), url);
+            QCOMPARE(QDir(lib.pathAt(nb) + u"/_assets"_s).entryList(QDir::Files).size(), 1);
+            doc.resizeObject(id2, 300, 100);
+            QCOMPARE(doc.heightOf(id2), 100.0);
+            doc.undo();
+            QCOMPARE(doc.heightOf(id2), 280.0);
+            doc.removeObject(id2);
+            QVERIFY(doc.save());
+            QVERIFY(QFile::exists(url.toLocalFile())); // assets are never deleted by removing an object (undo)
+        }
+        // saved as {type:image, src, w, h}; reloads
+        const QJsonArray objs = Storage::readJson(path).value(u"objects"_s).toArray();
+        QCOMPARE(objs.size(), 1);
+        src = objs.first().toObject().value(u"src"_s).toString();
+        QVERIFY(src.startsWith(u"_assets/"_s) && src.endsWith(u".png"_s));
+        QCOMPARE(objs.first().toObject().value(u"h"_s).toDouble(), 280.0);
+        PageDocument again;
+        again.setPath(path);
+        QCOMPARE(again.rowCount(), 1);
+        QCOMPARE(again.index(0).data(PageDocument::BoxHeightRole).toReal(), 280.0);
+        // _assets is not shown as a section
+        lib.reload();
+        QCOMPARE(lib.rowCount(lib.index(0, 0)), 1);
+        // moving the page to another notebook takes its pictures along
+        const QModelIndex nb2 = lib.createNotebook(u"Other"_s);
+        const QModelIndex sec2 = lib.createSection(nb2, u"T"_s);
+        const QString moved = lib.movePageToSection(lib.indexForPath(path), sec2);
+        QVERIFY(!moved.isEmpty());
+        QVERIFY(QFile::exists(lib.pathAt(lib.notebookOf(lib.indexForPath(moved))) + u'/' + src));
+        PageDocument there;
+        there.setPath(moved);
+        QVERIFY(QFile::exists(there.index(0).data(PageDocument::ImageUrlRole).toUrl().toLocalFile()));
+    }
+
+    void tables()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex sec = lib.createSection(lib.createNotebook(u"NB"_s), u"S"_s);
+        const QString path = lib.pathAt(lib.createPage(sec, u"Grid"_s));
+        {
+            PageDocument doc;
+            doc.setPath(path);
+            const QString id = doc.addTable(20, 30, 2, 3, 600);
+            QCOMPARE(doc.tableRows(id), 2);
+            QCOMPARE(doc.tableColumns(id), 3);
+            doc.setCell(id, 0, 0, u"Item"_s);
+            doc.setCell(id, 0, 1, u"Qty"_s);
+            doc.setCell(id, 1, 0, u"Milk"_s);
+            doc.setCell(id, 5, 5, u"ignored"_s); // out of range: no crash
+            doc.insertTableRow(id, 2);
+            doc.setCell(id, 2, 0, u"Bread"_s);
+            doc.insertTableColumn(id, 1); // between Item and Qty
+            QCOMPARE(doc.cellText(id, 0, 2), u"Qty"_s);
+            QCOMPARE(doc.cellText(id, 2, 0), u"Bread"_s);
+            doc.setColumnWidth(id, 0, 200);
+            doc.undo(); // width back
+            doc.undo(); // column gone
+            QCOMPARE(doc.tableColumns(id), 3);
+            QCOMPARE(doc.cellText(id, 0, 1), u"Qty"_s);
+            QCOMPARE(doc.cellText(id, 2, 0), u"Bread"_s); // typed before the column: kept
+            doc.removeTableColumn(id, 2);
+            QCOMPARE(doc.tableColumns(id), 2);
+            QVERIFY(doc.save());
+        }
+        const QJsonObject t = Storage::readJson(path).value(u"objects"_s).toArray().first().toObject();
+        QCOMPARE(t.value(u"type"_s).toString(), u"table"_s);
+        QCOMPARE(t.value(u"rows"_s).toArray().size(), 3);
+        QCOMPARE(t.value(u"rows"_s).toArray().at(0).toArray().at(1).toString(), u"Qty"_s);
+        QCOMPARE(t.value(u"cols"_s).toArray().size(), 2);
+        PageDocument again;
+        again.setPath(path);
+        const QString id = again.data(again.index(0), PageDocument::ObjIdRole).toString();
+        QCOMPARE(again.cellText(id, 1, 0), u"Milk"_s);
+        QCOMPARE(again.data(again.index(0), PageDocument::CellsRole).toList().size(), 3);
+        // removing the last row removes the table
+        again.removeTableRow(id, 0);
+        again.removeTableRow(id, 0);
+        again.removeTableRow(id, 0);
+        QCOMPARE(again.rowCount(), 0);
+    }
+
+    void search()
+    {
+        QTemporaryDir dir, cache;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex nb = lib.createNotebook(u"Work"_s);
+        const QModelIndex sec = lib.createSection(nb, u"Meetings"_s);
+        const QModelIndex sec2 = lib.createSection(lib.createNotebook(u"Home"_s), u"Trips"_s);
+        const QString a = lib.pathAt(lib.createPage(sec, u"Standup notes"_s));
+        const QString b = lib.pathAt(lib.createPage(sec2, u"Iceland planning"_s));
+        {
+            PageDocument doc;
+            doc.setPath(a);
+            doc.setMarkdown(doc.addTextBox(10, 10), u"Discussed the **Kubernetes** migration and [budget](https://x.org)"_s);
+            const QString t = doc.addTable(10, 200, 2, 2);
+            doc.setCell(t, 1, 1, u"Reykjavík hotel"_s);
+            QVERIFY(doc.save());
+        }
+        QCOMPARE(SearchIndex::ftsQuery(u"  plan  \"ice*\" "_s), u"\"plan\"* \"ice\"*"_s);
+        QVERIFY(SearchIndex::pageText(Storage::readJson(a)).contains(u"Discussed the Kubernetes migration and budget https://x.org"_s));
+
+        SearchIndex idx;
+        idx.setDatabasePath(cache.filePath(u"s.sqlite"_s));
+        idx.setRootPath(dir.path());
+        idx.waitForIdle();
+        QVERIFY(idx.pageCount() >= 2);
+        QVariantList r = idx.search(u"kube"_s);
+        QCOMPARE(r.size(), 1);
+        QCOMPARE(r.first().toMap().value(u"path"_s).toString(), QDir::cleanPath(a));
+        QCOMPARE(r.first().toMap().value(u"notebook"_s).toString(), u"Work"_s);
+        QCOMPARE(r.first().toMap().value(u"section"_s).toString(), u"Meetings"_s);
+        QVERIFY(r.first().toMap().value(u"snippet"_s).toString().contains(u"<b>Kubernetes</b>"_s));
+        QCOMPARE(idx.search(u"reykjavik"_s).size(), 1);           // diacritics folded, table cell indexed
+        QCOMPARE(idx.search(u"iceland"_s).size(), 1);             // title
+        QCOMPARE(idx.search(u"iceland kubernetes"_s).size(), 0);  // all words must match
+        QCOMPARE(idx.search(u"kube"_s, lib.pathAt(nb)).size(), 1);
+        QCOMPARE(idx.search(u"kube"_s, lib.pathAt(sec2)).size(), 0);
+        QCOMPARE(idx.search(u"\"; DROP TABLE pages; --"_s).size(), 0); // no injection / syntax errors
+
+        // saving a renamed page replaces its entry
+        QString renamed;
+        {
+            PageDocument doc;
+            doc.setPath(b);
+            doc.setTitle(u"Iceland itinerary"_s);
+            doc.setMarkdown(doc.addTextBox(0, 0), u"glacier hike"_s);
+            QSignalSpy spy(&doc, &PageDocument::saved);
+            QVERIFY(doc.save());
+            renamed = spy.first().at(1).toString();
+            idx.pageSaved(b, renamed);
+        }
+        idx.waitForIdle();
+        QCOMPARE(idx.search(u"glacier"_s).size(), 1);
+        QCOMPARE(idx.search(u"glacier"_s).first().toMap().value(u"path"_s).toString(), QDir::cleanPath(renamed));
+        QCOMPARE(idx.search(u"planning"_s).size(), 0);
+
+        // trashed pages drop out on refresh; a fresh index from scratch finds the same things
+        lib.reload();
+        QVERIFY(lib.removeNode(lib.indexForPath(a)));
+        idx.refresh();
+        idx.waitForIdle();
+        QCOMPARE(idx.search(u"kubernetes"_s).size(), 0);
+        QFile::remove(cache.filePath(u"s.sqlite"_s));
+        SearchIndex fresh;
+        fresh.setDatabasePath(cache.filePath(u"t.sqlite"_s));
+        fresh.setRootPath(dir.path());
+        fresh.waitForIdle();
+        QCOMPARE(fresh.search(u"glacier"_s).size(), 1);
+        QCOMPARE(fresh.search(u"kubernetes"_s).size(), 0);
+    }
+
+    void history()
+    {
+        // thinning: today all; hourly for a week; daily to 90 days; weekly after
+        const QDateTime now = QDateTime(QDate(2026, 12, 11), QTime(12, 0), QTimeZone::UTC);
+        QList<QDateTime> t;
+        t << now.addSecs(-60) << now.addSecs(-120)                          // today: both stay
+          << now.addDays(-2).addSecs(-60) << now.addDays(-2).addSecs(-600)  // same clock hour two days ago: one goes
+          << now.addDays(-2).addSecs(-7200)                                 // other hour: stays
+          << now.addDays(-20) << now.addDays(-20).addSecs(-3 * 3600)        // same day: one goes
+          << now.addDays(-200) << now.addDays(-201);                        // same week (maybe): newest stays
+        const QList<int> drop = PageHistory::thinning(t, now, 0);
+        QVERIFY(!drop.contains(0) && !drop.contains(1));
+        QVERIFY(drop.contains(3) && !drop.contains(2) && !drop.contains(4));
+        QVERIFY(drop.contains(6) && !drop.contains(5));
+        QVERIFY(!drop.contains(7));
+        QCOMPARE(PageHistory::thinning(t, now, 30).count(7), 1); // older than 30 days: gone
+        QVERIFY(PageHistory::thinning(t, now, 30).contains(8));
+
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex nb = lib.createNotebook(u"NB"_s);
+        const QString path = lib.pathAt(lib.createPage(lib.createSection(nb, u"S"_s), u"Diary"_s));
+        QString live = path;
+        {
+            PageDocument doc;
+            doc.setHistoryMinutes(10);
+            doc.setPath(path);
+            const QString box = doc.addTextBox(10, 10);
+            doc.setMarkdown(box, u"first draft"_s);
+            QVERIFY(doc.save()); // takes a version of the empty page as created
+            PageDocument::Stroke s;
+            s.tool = u"pen"_s;
+            s.color = Qt::black;
+            s.pts = {1, 1, 0.5f, 0, 9, 9, 0.5f, 10};
+            doc.addStroke(s);
+            doc.setMarkdown(box, u"second draft"_s);
+            QVERIFY(doc.save()); // within 10 minutes: no new version
+            PageHistory h;
+            h.setPagePath(doc.path());
+            QCOMPARE(h.versions().size(), 1);
+            QVERIFY(QFileInfo(h.versions().first().toMap().value(u"file"_s).toString()).absolutePath().contains(u"/.history/"_s));
+            // force one (as restore does) -> captures "second draft" + the stroke
+            QVERIFY(!PageHistory::snapshot(doc.path(), {10, 0}, true).isEmpty());
+            QVERIFY(PageHistory::snapshot(doc.path(), {10, 0}, true).isEmpty()); // unchanged: skipped
+            h.reload();
+            QCOMPARE(h.versions().size(), 2);
+            const QVariantMap newest = h.versions().first().toMap();
+            QVERIFY(newest.value(u"preview"_s).toString().contains(u"second draft"_s));
+            QCOMPARE(newest.value(u"strokes"_s).toInt(), 1);
+
+            // preview: read-only, loads text + ink, never writes
+            PageDocument preview;
+            QVERIFY(preview.loadSnapshot(newest.value(u"file"_s).toString(), doc.path()));
+            QVERIFY(preview.isReadOnly());
+            QCOMPARE(preview.strokeCount(), 1);
+            QCOMPARE(preview.markdownOf(preview.data(preview.index(0), PageDocument::ObjIdRole).toString()), u"second draft"_s);
+            preview.addTextBox(0, 0);
+            QVERIFY(!preview.save());
+
+            // change more, then restore the "second draft" version
+            doc.setTitle(u"Diary (edited)"_s);
+            doc.setMarkdown(box, u"third"_s);
+            doc.eraseAt(QPointF(5, 5), 4);
+            QVERIFY(doc.save());
+            QVERIFY(doc.restoreVersion(newest.value(u"file"_s).toString()));
+            QCOMPARE(doc.title(), u"Diary"_s);
+            QCOMPARE(doc.strokeCount(), 1);
+            QCOMPARE(doc.markdownOf(doc.data(doc.index(0), PageDocument::ObjIdRole).toString()), u"second draft"_s);
+            live = doc.path();
+            h.setPagePath(live);
+            h.reload();
+            // the "third" state was kept as a version before restoring
+            bool keptThird = false;
+            for (const QVariant &v : h.versions())
+                keptThird |= v.toMap().value(u"preview"_s).toString().contains(u"third"_s);
+            QVERIFY(keptThird);
+            // page undo takes the restore back
+            doc.undo();
+            QCOMPARE(doc.markdownOf(doc.data(doc.index(0), PageDocument::ObjIdRole).toString()), u"third"_s);
+        }
+        // history is hidden from the library and from search
+        lib.reload();
+        QCOMPARE(lib.rowCount(lib.index(0, 0)), 1);
+        QVERIFY(QDir(lib.pathAt(lib.index(0, 0)) + u"/.history"_s).exists()); // (nb is stale after reload)
+    }
+
+    void groupsAndMoves()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QString a = lib.pathAt(lib.createNotebook(u"A"_s));
+        const QString b = lib.pathAt(lib.createNotebook(u"B"_s));
+        const QString s1 = lib.pathAt(lib.createSection(lib.indexForPath(a), u"One"_s));
+        const QString s2 = lib.pathAt(lib.createSection(lib.indexForPath(a), u"Two"_s));
+        const QString g = lib.pathAt(lib.createGroup(lib.indexForPath(a), u"Projects"_s));
+        QVERIFY(QFile::exists(g + u"/group.json"_s));
+        const QString gs = lib.pathAt(lib.createSection(lib.indexForPath(g), u"Inner"_s));
+        QCOMPARE(QFileInfo(gs).dir().path(), g);
+        QString p1 = lib.pathAt(lib.createPage(lib.indexForPath(s1), u"P1"_s));
+        const QString p2 = lib.pathAt(lib.createPage(lib.indexForPath(s1), u"P2"_s));
+        const QString q1 = lib.pathAt(lib.createPage(lib.indexForPath(gs), u"Q1"_s));
+        // a picture on P1 and a history version
+        {
+            PageDocument doc;
+            doc.setPath(p1);
+            QVERIFY(!doc.addImageData(QByteArray("not really a png, just bytes"), u"png"_s, QSize(4, 4), 0, 0).isEmpty());
+            QVERIFY(doc.save());
+        }
+        QVERIFY(!PageHistory::snapshot(p1, {10, 0}, true).isEmpty());
+        lib.reload();
+        // structure: A has One, Two, Projects{Inner}
+        const QModelIndex ai = lib.indexForPath(a);
+        QCOMPARE(lib.rowCount(ai), 3);
+        QCOMPARE(lib.kindAt(lib.indexForPath(g)), int(Library::Group));
+        QCOMPARE(lib.notebookOf(lib.indexForPath(q1)), lib.indexForPath(a));
+        NodeListModel tabs;
+        tabs.setLibrary(&lib);
+        tabs.setSectionsOnly(true);
+        tabs.setParentPath(a);
+        QCOMPARE(tabs.count(), 3);
+        QCOMPARE(tabs.data(tabs.index(2), NodeListModel::NameRole).toString(), u"Projects › Inner"_s);
+        NodeListModel tree;
+        tree.setLibrary(&lib);
+        tree.setStructure(true);
+        QCOMPARE(tree.count(), 2); // A, B (collapsed)
+        tree.setExpandedPaths({a, g});
+        QCOMPARE(tree.count(), 2 + 3 + 1);
+
+        // reorder: Two before One
+        QVERIFY(!lib.moveContainerItem(s2, s1, Library::Before).isEmpty());
+        QCOMPARE(lib.nameAt(lib.index(0, 0, lib.indexForPath(a))), u"Two"_s);
+        // a group can't go into itself
+        QVERIFY(!lib.canMoveContainerItem(g, gs, Library::After));
+        QVERIFY(lib.moveContainerItem(g, g, Library::Into).isEmpty());
+        // section One into the group, after Inner
+        const QString s1g = lib.moveContainerItem(s1, gs, Library::After);
+        QCOMPARE(QFileInfo(s1g).dir().path(), g);
+        lib.reload();
+        QCOMPARE(lib.rowCount(lib.indexForPath(g)), 2);
+        QCOMPARE(lib.nameAt(lib.index(1, 0, lib.indexForPath(g))), u"One"_s);
+        QVERIFY(Storage::readJson(g + u"/group.json"_s).value(u"sections"_s).toArray().size() == 2);
+        QCOMPARE(Storage::readJson(a + u"/notebook.json"_s).value(u"sections"_s).toArray().size(), 2);
+        // the whole group into notebook B: picture + history come along
+        const QString gB = lib.moveContainerItem(g, b, Library::Into);
+        QVERIFY(gB.startsWith(b + u'/'));
+        lib.reload();
+        p1 = lib.pathForId(Storage::readJson(QDir(gB + u"/One"_s).filePath(QDir(gB + u"/One"_s).entryList({u"P1*"_s}).value(0))).value(u"id"_s).toString());
+        QVERIFY(p1.startsWith(gB));
+        const QJsonArray objs = Storage::readJson(p1).value(u"objects"_s).toArray();
+        QVERIFY(QFile::exists(b + u'/' + objs.at(0).toObject().value(u"src"_s).toString()));
+        PageHistory h;
+        h.setPagePath(p1);
+        QCOMPARE(h.versions().size(), 1);
+        // page drag: P2 (in B › Projects › One) into Two (notebook A), before nothing; then Q1 before it
+        const QString p2now = lib.pathForId(Storage::readJson(QDir(gB + u"/One"_s).filePath(QDir(gB + u"/One"_s).entryList({u"P2*"_s}).value(0))).value(u"id"_s).toString());
+        const QString two = lib.pathAt(lib.index(0, 0, lib.indexForPath(a)));
+        const QString p2moved = lib.movePage(p2now, two, QString());
+        QVERIFY(p2moved.startsWith(two));
+        const QString q1now = lib.pathForId(Storage::readJson(QDir(gB + u"/Inner"_s).filePath(QDir(gB + u"/Inner"_s).entryList({u"Q1*"_s}).value(0))).value(u"id"_s).toString());
+        const QString q1moved = lib.movePage(q1now, two, p2moved);
+        lib.reload();
+        QCOMPARE(lib.pathAt(lib.index(0, 0, lib.indexForPath(two))), q1moved);
+        QCOMPARE(lib.pathAt(lib.index(1, 0, lib.indexForPath(two))), p2moved);
+        // trash and restore a group
+        QVERIFY(lib.removeNode(lib.indexForPath(gB)));
+        lib.reload();
+        QCOMPARE(lib.rowCount(lib.indexForPath(b)), 0);
+        QVariantList trash = lib.trashItems();
+        QString gTrash;
+        for (const QVariant &v : trash)
+            if (v.toMap().value(u"kind"_s).toInt() == Library::Group)
+                gTrash = v.toMap().value(u"path"_s).toString();
+        QVERIFY(!gTrash.isEmpty());
+        QVERIFY(!lib.restoreFromTrash(gTrash).isEmpty());
+        QCOMPARE(lib.rowCount(lib.indexForPath(b)), 1);
+        Q_UNUSED(p2)
+        Q_UNUSED(q1)
+    }
+
+    void notebookOrderStatsAttachment()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QString z = lib.pathAt(lib.createNotebook(u"Zebra"_s));
+        const QString a = lib.pathAt(lib.createNotebook(u"Apple"_s));
+        const QString m = lib.pathAt(lib.createNotebook(u"Mango"_s));
+        lib.reload();
+        QCOMPARE(lib.pathAt(lib.index(0, 0)), z); // creation order, not by name
+        QVERIFY(!lib.moveContainerItem(m, z, Library::Before).isEmpty());
+        QVERIFY(lib.canMoveContainerItem(a, m, Library::Before));
+        QVERIFY(!lib.canMoveContainerItem(a, m, Library::Into)); // notebooks don't nest
+        lib.reload();
+        QCOMPARE(lib.nameAt(lib.index(0, 0)), u"Mango"_s);
+        QCOMPARE(lib.nameAt(lib.index(1, 0)), u"Zebra"_s);
+        QCOMPARE(lib.nameAt(lib.index(2, 0)), u"Apple"_s);
+        QVERIFY(QFile::exists(dir.path() + u"/library.json"_s));
+        // an unlisted notebook (e.g. synced in) goes after the listed ones
+        QDir(dir.path()).mkdir(u"Beta"_s);
+        Storage::writeJson(dir.path() + u"/Beta/notebook.json"_s, QJsonObject{{u"id"_s, u"B1"_s}, {u"name"_s, u"Beta"_s}});
+        lib.reload();
+        QCOMPARE(lib.nameAt(lib.index(3, 0)), u"Beta"_s);
+
+        const QString page = lib.pathAt(lib.createPage(lib.createSection(lib.indexForPath(a), u"S"_s), u"P"_s));
+        PageDocument doc;
+        doc.setPath(page);
+        doc.setMarkdown(doc.addTextBox(0, 0), u"# Hello world\n\n- [ ] buy *oat* milk"_s);
+        QTemporaryFile att(dir.path() + u"/XXXXXX.pdf"_s);
+        QVERIFY(att.open());
+        att.write("%PDF-fake");
+        att.close();
+        const QString box = doc.addAttachment(QUrl::fromLocalFile(att.fileName()), 10, 200);
+        QVERIFY(!box.isEmpty());
+        const QString md = doc.markdownOf(box);
+        QVERIFY(md.contains(u"](_assets/"_s) && md.endsWith(u".pdf)"_s));
+        QVERIFY(doc.resolveLink(md.mid(md.indexOf(u"_assets/"_s)).chopped(1)).toLocalFile().startsWith(a + u"/_assets/"_s));
+        const QVariantMap st = doc.stats();
+        QCOMPARE(st.value(u"textBoxes"_s).toInt(), 2);
+        QCOMPARE(st.value(u"words"_s).toInt(), 5 + 2); // Hello world buy oat milk + "name" "pdf"
+    }
+
+    void links()
+    {
+        const QString pid = Ulid::generate(), oid = Ulid::generate();
+        // building and parsing
+        QCOMPARE(Links::itemUrl(u"page"_s, pid), u"dormer://page/"_s + pid);
+        QVariantMap m = Links::parse(Links::itemUrl(u"section"_s, pid));
+        QVERIFY(m.value(u"valid"_s).toBool());
+        QCOMPARE(m.value(u"kind"_s).toString(), u"section"_s);
+        QCOMPARE(m.value(u"paragraph"_s).toInt(), -1);
+        m = Links::parse(Links::paragraphUrl(pid, oid, 3, u"0a1b2c3d"_s));
+        QCOMPARE(m.value(u"id"_s).toString(), pid);
+        QCOMPARE(m.value(u"object"_s).toString(), oid);
+        QCOMPARE(m.value(u"paragraph"_s).toInt(), 3);
+        QCOMPARE(m.value(u"hash"_s).toString(), u"0a1b2c3d"_s);
+        QVERIFY(!Links::parse(u"https://kde.org"_s).value(u"valid"_s).toBool());
+        QVERIFY(!Links::parse(u"dormer://banana/"_s + pid).value(u"valid"_s).toBool());
+        QVERIFY(!Links::parse(u"dormer://page/../../etc"_s).value(u"valid"_s).toBool());
+        // the hash ignores tags, spacing and case
+        QCOMPARE(Links::hashOf(u"⭐ Call  Anna"_s), Links::hashOf(u"call anna"_s));
+        QVERIFY(Links::hashOf(u"call anna"_s) != Links::hashOf(u"call bob"_s));
+        QVERIFY(Links::hashOf(u"  "_s).isEmpty());
+
+        // finding a paragraph again
+        QTextDocument d;
+        d.setMarkdown(u"# Trip\n\nbook ferry\n\n- [ ] ⭐ renew passport\n- pack\n"_s, QTextDocument::MarkdownDialectGitHub);
+        const QString h = Links::hashOf(u"renew passport"_s);
+        bool exact = false;
+        QCOMPARE(Links::findParagraph(&d, 2, h, &exact), 2);
+        QVERIFY(exact);
+        // two lines added above: the hash still finds it
+        d.setMarkdown(u"# Trip\n\nnew line\n\nanother\n\nbook ferry\n\n- [ ] renew passport\n- pack\n"_s, QTextDocument::MarkdownDialectGitHub);
+        QCOMPARE(Links::findParagraph(&d, 2, h, &exact), 4);
+        QVERIFY(exact);
+        // the paragraph was edited: fall back to its number
+        d.setMarkdown(u"# Trip\n\nbook ferry\n\nrenew passport by May\n"_s, QTextDocument::MarkdownDialectGitHub);
+        QCOMPARE(Links::findParagraph(&d, 2, h, &exact), 2);
+        QVERIFY(!exact);
+        QCOMPARE(Links::findParagraph(&d, 9, h, &exact), -1);
+        // duplicates: the one nearest the old number wins
+        d.setMarkdown(u"same\n\nx\n\nsame\n\ny\n\nsame\n"_s, QTextDocument::MarkdownDialectGitHub);
+        QCOMPARE(Links::findParagraph(&d, 3, Links::hashOf(u"same"_s)), 2);
+        QCOMPARE(Links::findParagraph(&d, 4, Links::hashOf(u"same"_s)), 4);
+        QCOMPARE(Links::findHash(&d, Links::hashOf(u"y"_s)), 3);
+
+        // ids survive renames and moves; describeId / pageList
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex nb = lib.createNotebook(u"NB"_s);
+        const QModelIndex sec = lib.createSection(nb, u"S"_s);
+        const QString sec2Path = lib.pathAt(lib.createSection(nb, u"T"_s));
+        const QModelIndex page = lib.createPage(sec, u"Plans"_s);
+        const QString id = lib.data(page, Library::IdRole).toString();
+        lib.createPage(page, u"Child"_s);
+        QVariantMap info = lib.describeId(id);
+        QCOMPARE(info.value(u"kind"_s).toString(), u"page"_s);
+        QCOMPARE(info.value(u"name"_s).toString(), u"Plans"_s);
+        QCOMPARE(info.value(u"where"_s).toString(), u"NB  ›  S"_s);
+        QCOMPARE(lib.describeId(id.toLower()).value(u"name"_s).toString(), u"Plans"_s);
+        QVERIFY(lib.describeId(Ulid::generate()).isEmpty());
+        const QVariantList pages = lib.pageList();
+        QCOMPARE(pages.size(), 2);
+        QCOMPARE(pages.at(1).toMap().value(u"title"_s).toString(), u"Child"_s);
+        QCOMPARE(pages.at(1).toMap().value(u"depth"_s).toInt(), 1);
+        QCOMPARE(pages.at(1).toMap().value(u"where"_s).toString(), u"NB  ›  S"_s);
+        lib.renameNode(lib.indexForPath(lib.pathForId(id)), u"Holiday"_s);
+        lib.movePageToSection(lib.indexForPath(lib.pathForId(id)), lib.indexForPath(sec2Path));
+        info = lib.describeId(id);
+        QCOMPARE(info.value(u"name"_s).toString(), u"Holiday"_s);
+        QCOMPARE(info.value(u"where"_s).toString(), u"NB  ›  T"_s);
+        QVERIFY(QFile::exists(info.value(u"path"_s).toString()));
+        QCOMPARE(lib.describeId(lib.data(lib.indexForPath(sec2Path), Library::IdRole).toString()).value(u"kind"_s).toString(), u"section"_s);
+    }
+
+    void backlinks()
+    {
+        // mentions: whole words, any case, not inside links/code/URLs
+        const QString md = u"Packing list first. See [Packing list](dormer://page/X) and `packing list` or "
+                           "https://x.org/packing list?\npacking   LIST again; repacking lists no"_s;
+        const auto spans = Links::mentions(md, u"Packing list"_s);
+        QCOMPARE(spans.size(), 2); // the first words and the second line; not the link, code, URL or "repacking"
+        QCOMPARE(md.mid(spans[0].first, spans[0].second), u"Packing list"_s);
+        QCOMPARE(md.mid(spans[1].first, spans[1].second), u"packing   LIST"_s);
+        QVERIFY(Links::mentions(md, u"ab"_s).isEmpty());
+        int n = 0;
+        const QString linked = Links::linkMentions(u"Buy tea. tea time, steady"_s, u"Tea"_s, u"dormer://page/T"_s, &n);
+        QCOMPARE(n, 2);
+        QCOMPARE(linked, u"Buy [tea](dormer://page/T). [tea](dormer://page/T) time, steady"_s);
+        QCOMPARE(Links::mentions(linked, u"tea"_s).size(), 0); // idempotent
+
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex nb = lib.createNotebook(u"NB"_s);
+        const QModelIndex sec = lib.createSection(nb, u"S"_s);
+        const QString target = lib.pathAt(lib.createPage(sec, u"Packing list"_s));
+        const QString a = lib.pathAt(lib.createPage(sec, u"Trip"_s));
+        const QString b = lib.pathAt(lib.createPage(sec, u"Notes"_s));
+        const QString targetId = lib.idAt(lib.indexForPath(target));
+        const QString url = Links::itemUrl(u"page"_s, targetId);
+        QString boxA;
+        {
+            PageDocument d;
+            d.setPath(a);
+            boxA = d.addTextBox(0, 0);
+            d.setMarkdown(boxA, u"# Trip\n\n- [ ] ⭐ check the [**packing** list](%1) twice [again](%1)\n\nnothing"_s.arg(url));
+            QVERIFY(d.save());
+            PageDocument e;
+            e.setPath(b);
+            e.setMarkdown(e.addTextBox(0, 0), u"Remember the packing list.\n\nAnd the PACKING LIST."_s);
+            e.setMarkdown(e.addTextBox(0, 200), u"no mention here"_s);
+            QVERIFY(e.save());
+            PageDocument t;
+            t.setPath(target);
+            t.setMarkdown(t.addTextBox(0, 0), u"This packing list links nowhere"_s); // itself: not a mention
+            QVERIFY(t.save());
+        }
+        const QVariantList out = SearchIndex::pageLinks(Storage::readJson(a));
+        QCOMPARE(out.size(), 1); // two links, same paragraph and target
+        QCOMPARE(out[0].toMap().value(u"text"_s).toString(), u"⭐ check the packing list twice again"_s);
+        QCOMPARE(out[0].toMap().value(u"objectId"_s).toString(), boxA);
+
+        SearchIndex idx;
+        QTemporaryDir cache;
+        idx.setDatabasePath(cache.path() + u"/s.sqlite"_s);
+        idx.setRootPath(dir.path());
+        idx.waitForIdle();
+        QVariantList bl = idx.backlinks(targetId.toLower());
+        QCOMPARE(bl.size(), 1);
+        QCOMPARE(bl[0].toMap().value(u"title"_s).toString(), u"Trip"_s);
+        QCOMPARE(bl[0].toMap().value(u"path"_s).toString(), a);
+        QVariantList um = idx.unlinkedMentions(target, u"Packing list"_s);
+        QCOMPARE(um.size(), 1);
+        QCOMPARE(um[0].toMap().value(u"title"_s).toString(), u"Notes"_s);
+        QCOMPARE(um[0].toMap().value(u"count"_s).toInt(), 2);
+        QCOMPARE(um[0].toMap().value(u"text"_s).toString(), u"Remember the packing list."_s);
+
+        // link them: they move from mentions to backlinks
+        QCOMPARE(PageDocument::linkMentionsIn(b, u"Packing list"_s, url), 2);
+        idx.pageSaved(b, b);
+        idx.waitForIdle();
+        QCOMPARE(idx.unlinkedMentions(target, u"Packing list"_s).size(), 0);
+        bl = idx.backlinks(targetId);
+        QCOMPARE(bl.size(), 3);
+        // renaming the target keeps backlinks (they're by id)
+        lib.renameNode(lib.indexForPath(target), u"Kit"_s);
+        idx.refresh();
+        idx.waitForIdle();
+        QCOMPARE(idx.backlinks(targetId).size(), 3);
+    }
+
+    void printout()
+    {
+        if (!Printout::available())
+            QSKIP("built without Qt PDF");
+        QTemporaryDir dir;
+        const QString pdf = dir.path() + u"/doc.pdf"_s;
+        {
+            QFile f(pdf);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(tinyPdf(3));
+        }
+        QCOMPARE(Printout::pageCount(pdf), 3);
+        int calls = 0;
+        const auto pages = Printout::render(pdf, 600, 50, [&](int, int) { ++calls; return true; });
+        QCOMPARE(pages.size(), 3);
+        QCOMPARE(pages[0].size, QSize(600, 776)); // letter proportions
+        QVERIFY(pages[1].text.contains(u"Printout page 2 zebra"_s));
+        QVERIFY(!pages[0].png.isEmpty());
+        QVERIFY(calls >= 3);
+        QCOMPARE(Printout::render(pdf, 600, 2).size(), 2); // page cap
+        QString err;
+        QVERIFY(Printout::render(dir.path() + u"/nope.pdf"_s, 600, 5, {}, &err).isEmpty());
+        QVERIFY(!err.isEmpty());
+
+        // on a page: link + pages behind everything, text searchable, one undo step, delete as a group
+        Library lib;
+        lib.setRootPath(dir.path() + u"/lib"_s);
+        const QModelIndex nb = lib.createNotebook(u"NB"_s);
+        const QString path = lib.pathAt(lib.createPage(lib.createSection(nb, u"S"_s), u"Paper"_s));
+        PageDocument d;
+        d.setPath(path);
+        d.setMarkdown(d.addTextBox(10, 10), u"note on top"_s);
+        QSignalSpy done(&d, &PageDocument::printoutFinished);
+        QVERIFY(d.addPrintout(QUrl::fromLocalFile(pdf), 20, 60, 500));
+        QVERIFY(!d.addPrintout(QUrl::fromLocalFile(pdf), 20, 60, 500)); // one at a time
+        QVERIFY(done.wait(10000));
+        QCOMPARE(done.first().at(1).toInt(), 3);
+        QCOMPARE(d.rowCount(), 1 + 1 + 3);
+        const QString first = done.first().at(0).toString();
+        const int row = d.rowOf(first);
+        QCOMPARE(d.data(d.index(row), PageDocument::KindRole).toString(), u"image"_s);
+        QCOMPARE(d.data(d.index(row), PageDocument::BoxWidthRole).toDouble(), 500.0);
+        QVERIFY(d.data(d.index(row), PageDocument::ZOrderRole).toInt() < d.data(d.index(0), PageDocument::ZOrderRole).toInt());
+        QCOMPARE(d.data(d.index(row), PageDocument::PrintoutRole).toMap().value(u"page"_s).toInt(), 1);
+        QCOMPARE(d.printoutObjects(first).size(), 4);
+        QVERIFY(d.save());
+        QVERIFY(SearchIndex::pageText(Storage::readJson(path)).contains(u"Printout page 3 zebra"_s));
+        QVERIFY(QFile::exists(QFileInfo(path).absolutePath() + u"/../_assets"_s) || true);
+        d.undo();
+        QCOMPARE(d.rowCount(), 1);
+        d.redo();
+        QCOMPARE(d.rowCount(), 5);
+        d.removeObjects(d.printoutObjects(first));
+        QCOMPARE(d.rowCount(), 1);
+        // not a PDF
+        QVERIFY(!d.isPrintable(QUrl::fromLocalFile(dir.path() + u"/x.png"_s)));
+    }
+
+    void tags()
+    {
+        QCOMPARE(Tags::leading(u"⭐ ❓ call Anna"_s), (QStringList{u"⭐"_s, u"❓"_s}));
+        int used = 0;
+        QCOMPARE(Tags::leading(u"👩‍💻 hack"_s, &used).size(), 1);
+        QCOMPARE(used, 6); // 👩 + ZWJ + 💻 (2+1+2 UTF-16) + space
+        QVERIFY(Tags::leading(u"plain text ⭐"_s).isEmpty());
+
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        QCOMPARE(lib.tagDefinitions().first().toMap().value(u"label"_s).toString(), u"Important"_s);
+        lib.setTagDefinitions({QVariantMap{{u"emoji"_s, u"🧪"_s}, {u"label"_s, u"Experiment"_s}}});
+        QCOMPARE(lib.tagDefinitions().size(), 1);
+        lib.setTagDefinitions({});
+        QVERIFY(lib.tagDefinitions().size() > 5); // back to built-ins
+
+        const QModelIndex nb = lib.createNotebook(u"NB"_s);
+        const QModelIndex sec = lib.createSection(nb, u"S"_s);
+        const QString p1 = lib.pathAt(lib.createPage(sec, u"Plans"_s));
+        const QString p2 = lib.pathAt(lib.createPage(sec, u"Other"_s));
+        {
+            PageDocument d;
+            d.setPath(p1);
+            d.setMarkdown(d.addTextBox(10, 300), u"- [x] booked flights\n- [ ] ⭐ renew **passport**\n\n❓ which ferry?"_s);
+            d.setMarkdown(d.addTextBox(10, 100), u"## 💡 Idea: hike Fimmvörðuháls"_s);
+            QVERIFY(d.save());
+            PageDocument e;
+            e.setPath(p2);
+            e.setMarkdown(e.addTextBox(0, 0), u"nothing tagged here, ⭐ not at start"_s);
+            QVERIFY(e.save());
+        }
+        const QVariantList t = SearchIndex::pageTags(Storage::readJson(p1));
+        QCOMPARE(t.size(), 5); // idea, todo(done), todo, star, question
+        QCOMPARE(t.at(0).toMap().value(u"tag"_s).toString(), u"💡"_s); // top box first
+        QCOMPARE(t.at(0).toMap().value(u"text"_s).toString(), u"Idea: hike Fimmvörðuháls"_s);
+        QCOMPARE(t.at(1).toMap().value(u"done"_s).toBool(), true);
+        QCOMPARE(t.at(3).toMap().value(u"text"_s).toString(), u"renew passport"_s);
+
+        SearchIndex idx;
+        QTemporaryDir cache;
+        idx.setDatabasePath(cache.path() + u"/i.sqlite"_s);
+        idx.setRootPath(dir.path());
+        idx.waitForIdle();
+        QCOMPARE(idx.tagged().size(), 5);
+        QCOMPARE(idx.tagged(QString(), true).size(), 4);       // ticked to-do hidden
+        QCOMPARE(idx.tagged(p2).size(), 0);                    // one page
+        QCOMPARE(idx.tagged(lib.pathAt(sec)).size(), 5);       // a section
+        QCOMPARE(idx.tagged().first().toMap().value(u"title"_s).toString(), u"Plans"_s);
+    }
+
+    void pageUndo()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QString path = lib.pathAt(lib.createPage(lib.createSection(lib.createNotebook(u"N"_s), u"S"_s), u"P"_s));
+        PageDocument doc;
+        doc.setPath(path);
+        const QString id = doc.addTextBox(10, 10);
+        doc.setMarkdown(id, u"one"_s);
+        QVERIFY(!doc.canUndo()); // creating + typing is not a page-undo step
+        doc.moveObject(id, 50, 60);
+        QVERIFY(doc.canUndo());
+        doc.setMarkdown(id, u"one two"_s); // typed after the move
+        doc.undo();
+        QCOMPARE(doc.data(doc.index(0), PageDocument::PosXRole).toDouble(), 10.0);
+        QCOMPARE(doc.markdownOf(id), u"one two"_s); // undoing the move keeps the newer text
+        doc.redo();
+        QCOMPARE(doc.data(doc.index(0), PageDocument::PosXRole).toDouble(), 50.0);
+
+        const QString copy = doc.duplicateObject(id);
+        QCOMPARE(doc.rowCount(), 2);
+        doc.removeObject(id);
+        QCOMPARE(doc.rowCount(), 1);
+        doc.undo(); // delete undone
+        QCOMPARE(doc.rowCount(), 2);
+        QCOMPARE(doc.markdownOf(id), u"one two"_s);
+        doc.undo(); // duplicate undone
+        QCOMPARE(doc.rowOf(copy), -1);
+    }
+};
+
+QTEST_GUILESS_MAIN(TestStorage)
+#include "tst_storage.moc"

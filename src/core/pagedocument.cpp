@@ -1,0 +1,1355 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "pagedocument.h"
+#include "storage.h"
+#include "ulid.h"
+#include <QRegularExpression>
+#include <QFileInfo>
+#include "pagehistory.h"
+#include "links.h"
+#include "printout.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QBuffer>
+#include <QPointer>
+#include <QThread>
+#include <QClipboard>
+#include <QGuiApplication>
+#include <QImage>
+#include <QImageReader>
+#include <QImageWriter>
+#include <QMimeData>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QSaveFile>
+#include <cmath>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+// One decimal place keeps diffs quiet when a box is nudged by sub-pixel amounts.
+double tidy(qreal v)
+{
+    return std::round(v * 10.0) / 10.0;
+}
+}
+
+PageDocument::PageDocument(QObject *parent)
+    : QAbstractListModel(parent)
+{
+    m_timer.setSingleShot(true);
+    m_timer.setInterval(800);
+    connect(&m_timer, &QTimer::timeout, this, &PageDocument::save);
+}
+
+PageDocument::~PageDocument()
+{
+    if (m_dirty && !m_readOnly)
+        save();
+}
+
+void PageDocument::setAutosaveDelay(int ms)
+{
+    if (ms == m_timer.interval())
+        return;
+    m_timer.setInterval(ms);
+    Q_EMIT autosaveDelayChanged();
+}
+
+void PageDocument::setPath(const QString &path)
+{
+    const QString clean = path.isEmpty() ? QString() : QDir::cleanPath(path);
+    if (clean == m_path)
+        return;
+    if (m_dirty)
+        save();
+    m_path = clean;
+    load();
+    Q_EMIT pathChanged();
+}
+
+void PageDocument::load()
+{
+    beginResetModel();
+    m_objects.clear();
+    m_strokes.clear();
+    m_inkDirty = false;
+    m_undo.clear();
+    m_redo.clear();
+    Q_EMIT undoStateChanged();
+    m_raw = {};
+    m_title.clear();
+    m_created = {};
+    m_maxZ = 0;
+    m_loaded = false;
+    if (!m_path.isEmpty()) {
+        bool ok = false;
+        if (m_snapshotFile.isEmpty()) {
+            m_raw = Storage::readJson(m_path, &ok);
+        } else {
+            // read-only preview of an old version
+            const QJsonObject snap = Storage::readJson(m_snapshotFile, &ok);
+            m_raw = snap.value(u"page"_s).toObject();
+            ok = ok && !m_raw.isEmpty();
+        }
+        m_loaded = ok;
+        if (ok) {
+            m_title = m_raw.value(u"title"_s).toString();
+            m_created = QDateTime::fromString(m_raw.value(u"created"_s).toString(), Qt::ISODateWithMs);
+            if (!m_raw.contains(u"id"_s))
+                m_raw.insert(u"id"_s, Ulid::generate());
+            const QJsonArray objs = m_raw.value(u"objects"_s).toArray();
+            for (const QJsonValue &v : objs) {
+                const QJsonObject o = v.toObject();
+                Object obj;
+                obj.raw = o;
+                obj.id = o.value(u"id"_s).toString();
+                if (obj.id.isEmpty())
+                    obj.id = Ulid::generate();
+                obj.kind = o.value(u"type"_s).toString();
+                obj.x = o.value(u"x"_s).toDouble();
+                obj.y = o.value(u"y"_s).toDouble();
+                obj.w = o.value(u"w"_s).toDouble();
+                obj.h = o.value(u"h"_s).toDouble();
+                obj.src = o.value(u"src"_s).toString();
+                if (obj.kind == u"table"_s) {
+                    for (const QJsonValue &r : o.value(u"rows"_s).toArray()) {
+                        QStringList row;
+                        for (const QJsonValue &c : r.toArray())
+                            row << c.toString();
+                        obj.cells << row;
+                    }
+                    for (const QJsonValue &w : o.value(u"cols"_s).toArray())
+                        obj.colWidths << w.toDouble(120);
+                    // normalise: every row as wide as the column list
+                    int n = int(obj.colWidths.size());
+                    for (const QStringList &r : std::as_const(obj.cells))
+                        n = std::max(n, int(r.size()));
+                    n = std::max(n, 1);
+                    while (obj.colWidths.size() < n)
+                        obj.colWidths << 120;
+                    if (obj.cells.isEmpty())
+                        obj.cells << QStringList();
+                    for (QStringList &r : obj.cells)
+                        while (r.size() < n)
+                            r << QString();
+                }
+                obj.z = o.value(u"z"_s).toInt();
+                obj.markdown = o.value(u"md"_s).toString();
+                m_maxZ = std::max(m_maxZ, obj.z);
+                m_objects.append(obj);
+            }
+        }
+    }
+    if (m_loaded)
+        loadInk();
+    endResetModel();
+    if (m_dirty) {
+        m_dirty = false;
+        Q_EMIT dirtyChanged();
+    }
+    updateExtent();
+    Q_EMIT strokesChanged();
+    Q_EMIT titleChanged();
+    Q_EMIT backgroundChanged();
+    Q_EMIT loadedChanged();
+}
+
+QVariantMap PageDocument::background() const
+{
+    return m_raw.value(u"background"_s).toObject().toVariantMap();
+}
+
+void PageDocument::setBackground(const QVariantMap &background)
+{
+    if (!m_loaded || background == this->background())
+        return;
+    if (background.isEmpty())
+        m_raw.remove(u"background"_s);
+    else
+        m_raw.insert(u"background"_s, QJsonObject::fromVariantMap(background));
+    Q_EMIT backgroundChanged();
+    markDirty();
+}
+
+void PageDocument::setTitle(const QString &title)
+{
+    if (title == m_title)
+        return;
+    m_title = title;
+    Q_EMIT titleChanged();
+    markDirty();
+}
+
+void PageDocument::markDirty()
+{
+    if (!m_loaded || m_readOnly)
+        return;
+    if (!m_dirty) {
+        m_dirty = true;
+        Q_EMIT dirtyChanged();
+    }
+    m_timer.start();
+}
+
+void PageDocument::updateExtent()
+{
+    qreal r = 0, b = 0;
+    for (const Object &o : std::as_const(m_objects)) {
+        r = std::max(r, o.x + (o.w > 0 ? o.w : 400));
+        b = std::max(b, o.y + (o.h > 0 ? o.h : 200));
+    }
+    qreal ir = 0, ib = 0;
+    for (const Stroke &st : std::as_const(m_strokes)) {
+        ir = std::max(ir, st.bounds.right());
+        ib = std::max(ib, st.bounds.bottom());
+    }
+    r = std::max(r, ir);
+    b = std::max(b, ib);
+    if (r != m_extentRight || b != m_extentBottom || ir != m_inkRight || ib != m_inkBottom) {
+        m_extentRight = r;
+        m_extentBottom = b;
+        m_inkRight = ir;
+        m_inkBottom = ib;
+        Q_EMIT extentChanged();
+    }
+}
+
+int PageDocument::rowCount(const QModelIndex &parent) const
+{
+    return parent.isValid() ? 0 : int(m_objects.size());
+}
+
+QVariant PageDocument::data(const QModelIndex &index, int role) const
+{
+    if (!index.isValid() || index.row() >= m_objects.size())
+        return {};
+    const Object &o = m_objects.at(index.row());
+    switch (role) {
+    case ObjIdRole: return o.id;
+    case KindRole: return o.kind;
+    case PosXRole: return o.x;
+    case PosYRole: return o.y;
+    case BoxWidthRole: return o.w;
+    case ZOrderRole: return o.z;
+    case MarkdownRole: return o.markdown;
+    case BoxHeightRole: return o.h;
+    case CellsRole: {
+        QVariantList rows;
+        for (const QStringList &r : o.cells)
+            rows << QVariant(r);
+        return rows;
+    }
+    case ColumnWidthsRole: {
+        QVariantList ws;
+        for (qreal w : o.colWidths)
+            ws << w;
+        return ws;
+    }
+    case PrintoutRole:
+        return o.raw.value(u"printout"_s).toObject().toVariantMap();
+    case ImageUrlRole:
+        if (o.src.isEmpty() || o.src.contains(u".."))
+            return QUrl();
+        return QUrl::fromLocalFile(notebookRoot() + u'/' + o.src);
+    }
+    return {};
+}
+
+QHash<int, QByteArray> PageDocument::roleNames() const
+{
+    return {{ObjIdRole, "objId"}, {KindRole, "kind"}, {PosXRole, "posX"}, {PosYRole, "posY"},
+            {BoxWidthRole, "boxWidth"}, {ZOrderRole, "zOrder"}, {MarkdownRole, "markdown"},
+            {BoxHeightRole, "boxHeight"}, {ImageUrlRole, "imageUrl"}, {CellsRole, "cells"},
+            {ColumnWidthsRole, "columnWidths"}, {PrintoutRole, "printout"}};
+}
+
+int PageDocument::rowOf(const QString &id) const
+{
+    for (int i = 0; i < m_objects.size(); ++i)
+        if (m_objects.at(i).id == id)
+            return i;
+    return -1;
+}
+
+QString PageDocument::markdownOf(const QString &id) const
+{
+    const int row = rowOf(id);
+    return row < 0 ? QString() : m_objects.at(row).markdown;
+}
+
+QString PageDocument::addTextBox(qreal x, qreal y, qreal width)
+{
+    if (!m_loaded)
+        return {};
+    Object o;
+    o.id = Ulid::generate();
+    o.kind = u"text"_s;
+    o.x = std::max<qreal>(0, x);
+    o.y = std::max<qreal>(0, y);
+    o.w = width;
+    o.z = ++m_maxZ;
+    const int row = int(m_objects.size());
+    beginInsertRows({}, row, row);
+    m_objects.append(o);
+    endInsertRows();
+    updateExtent();
+    // An empty box is not saved; it becomes real once it has text.
+    return o.id;
+}
+
+void PageDocument::moveObject(const QString &id, qreal x, qreal y)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    x = std::max<qreal>(0, x);
+    y = std::max<qreal>(0, y);
+    if (m_objects.at(row).x == x && m_objects.at(row).y == y)
+        return;
+    pushUndo(); // before taking a reference: the snapshot shares (and then detaches) the vector
+    Object &o = m_objects[row];
+    o.x = x;
+    o.y = y;
+    const QModelIndex idx = index(row);
+    Q_EMIT dataChanged(idx, idx, {PosXRole, PosYRole});
+    updateExtent();
+    markDirty();
+}
+
+void PageDocument::resizeObject(const QString &id, qreal width, qreal height)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    width = std::max<qreal>(0, width);
+    if (height < 0)
+        height = m_objects.at(row).h;
+    if (m_objects.at(row).w == width && m_objects.at(row).h == height)
+        return;
+    pushUndo();
+    Object &o = m_objects[row];
+    o.w = width;
+    o.h = height;
+    const QModelIndex idx = index(row);
+    Q_EMIT dataChanged(idx, idx, {BoxWidthRole, BoxHeightRole});
+    updateExtent();
+    markDirty();
+}
+
+void PageDocument::setMarkdown(const QString &id, const QString &markdown)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    Object &o = m_objects[row];
+    if (o.markdown == markdown)
+        return;
+    o.markdown = markdown;
+    const QModelIndex idx = index(row);
+    Q_EMIT dataChanged(idx, idx, {MarkdownRole});
+    markDirty();
+}
+
+void PageDocument::removeObject(const QString &id)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    const bool hadContent = !m_objects.at(row).markdown.trimmed().isEmpty() || m_objects.at(row).kind != u"text"_s;
+    if (hadContent)
+        pushUndo();
+    beginRemoveRows({}, row, row);
+    m_objects.removeAt(row);
+    endRemoveRows();
+    updateExtent();
+    if (hadContent)
+        markDirty();
+}
+
+QString PageDocument::duplicateObject(const QString &id)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return {};
+    pushUndo();
+    Object copy = m_objects.at(row);
+    copy.id = Ulid::generate();
+    copy.raw.remove(u"id"_s);
+    copy.x += 24;
+    copy.y += 24;
+    copy.z = ++m_maxZ;
+    const int at = int(m_objects.size());
+    beginInsertRows({}, at, at);
+    m_objects.append(copy);
+    endInsertRows();
+    updateExtent();
+    markDirty();
+    return copy.id;
+}
+
+void PageDocument::bringToFront(const QString &id)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).z == m_maxZ)
+        return;
+    pushUndo();
+    m_objects[row].z = ++m_maxZ;
+    Q_EMIT dataChanged(index(row), index(row), {ZOrderRole});
+    markDirty();
+}
+
+void PageDocument::sendToBack(const QString &id)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    int minZ = m_objects.at(row).z;
+    for (const Object &o : std::as_const(m_objects))
+        minZ = std::min(minZ, o.z);
+    if (m_objects.at(row).z == minZ && m_objects.size() > 1)
+        return;
+    pushUndo();
+    m_objects[row].z = minZ - 1;
+    Q_EMIT dataChanged(index(row), index(row), {ZOrderRole});
+    markDirty();
+}
+
+void PageDocument::pushUndo()
+{
+    m_undo.append({m_objects, m_strokes});
+    if (m_undo.size() > 100)
+        m_undo.removeFirst();
+    m_redo.clear();
+    Q_EMIT undoStateChanged();
+}
+
+void PageDocument::restore(Snapshot snap)
+{
+    QVector<Object> &snapshot = snap.objects;
+    const bool inkChanged = snap.strokes.size() != m_strokes.size()
+        || !std::equal(snap.strokes.cbegin(), snap.strokes.cend(), m_strokes.cbegin(),
+                       [](const Stroke &a, const Stroke &b) { return a.id == b.id; });
+    m_strokes = snap.strokes;
+    if (inkChanged) {
+        m_inkDirty = true;
+        Q_EMIT strokesChanged();
+    }
+    // Keep the current text of boxes that still exist: page undo is about layout, not typing.
+    for (Object &o : snapshot) {
+        const int row = snap.fullText ? -1 : rowOf(o.id);
+        if (row >= 0) {
+            o.markdown = m_objects.at(row).markdown;
+            // a table whose shape didn't change keeps what was typed since (like text boxes)
+            const Object &cur = m_objects.at(row);
+            if (o.kind == u"table"_s && cur.cells.size() == o.cells.size() && cur.colWidths.size() == o.colWidths.size())
+                o.cells = cur.cells;
+        }
+    }
+    beginResetModel();
+    m_objects = snapshot;
+    m_maxZ = 0;
+    for (const Object &o : std::as_const(m_objects))
+        m_maxZ = std::max(m_maxZ, o.z);
+    endResetModel();
+    updateExtent();
+    markDirty();
+    Q_EMIT undoStateChanged();
+}
+
+void PageDocument::undo()
+{
+    if (m_undo.isEmpty())
+        return;
+    const bool full = m_undo.last().fullText;
+    m_redo.append({m_objects, m_strokes, full});
+    restore(m_undo.takeLast());
+}
+
+void PageDocument::redo()
+{
+    if (m_redo.isEmpty())
+        return;
+    const bool full = m_redo.last().fullText;
+    m_undo.append({m_objects, m_strokes, full});
+    restore(m_redo.takeLast());
+}
+
+bool PageDocument::save()
+{
+    m_timer.stop();
+    if (!m_loaded || m_path.isEmpty() || m_readOnly)
+        return false;
+    if (m_historyMinutes > 0)
+        PageHistory::snapshot(m_path, PageHistory::Policy{m_historyMinutes, m_historyKeepDays});
+
+    QJsonObject root = m_raw;
+    root.insert(u"format"_s, QLatin1String(Storage::PageFormat));
+    root.insert(u"title"_s, m_title);
+    root.insert(u"modified"_s, Storage::nowIso());
+    if (!root.contains(u"created"_s))
+        root.insert(u"created"_s, root.value(u"modified"_s));
+    QJsonArray objs;
+    for (const Object &o : std::as_const(m_objects)) {
+        if (o.kind == u"text"_s && o.markdown.trimmed().isEmpty())
+            continue; // empty text boxes are never written
+        QJsonObject j = o.raw;
+        j.insert(u"id"_s, o.id);
+        j.insert(u"type"_s, o.kind);
+        j.insert(u"x"_s, tidy(o.x));
+        j.insert(u"y"_s, tidy(o.y));
+        j.insert(u"w"_s, tidy(o.w));
+        j.insert(u"z"_s, o.z);
+        if (o.kind == u"text"_s)
+            j.insert(u"md"_s, o.markdown);
+        if (o.h > 0)
+            j.insert(u"h"_s, tidy(o.h));
+        if (!o.src.isEmpty())
+            j.insert(u"src"_s, o.src);
+        if (o.kind == u"table"_s) {
+            QJsonArray rows, cols;
+            for (const QStringList &r : o.cells)
+                rows.append(QJsonArray::fromStringList(r));
+            for (qreal w : o.colWidths)
+                cols.append(tidy(w));
+            j.insert(u"rows"_s, rows);
+            j.insert(u"cols"_s, cols);
+            qreal total = 0;
+            for (qreal w : o.colWidths)
+                total += w;
+            j.insert(u"w"_s, tidy(total));
+        }
+        objs.append(j);
+    }
+    root.insert(u"objects"_s, objs);
+
+    // Keep the file name in step with the title: "<title>~<id tail>.page.json".
+    const QString oldPath = m_path;
+    const QString wanted = QDir::cleanPath(QFileInfo(m_path).absolutePath() + u'/'
+                                           + Storage::pageFileName(m_title.trimmed().isEmpty() ? u"Untitled page"_s : m_title, pageId()));
+    const bool rename = wanted != m_path && !QFile::exists(wanted);
+    const QString target = rename ? wanted : m_path;
+
+    QString err;
+    if (!Storage::writeJson(target, root, &err)) {
+        Q_EMIT saveFailed(err);
+        return false;
+    }
+    if (rename) {
+        // ink follows the page file
+        const QString oldInk = Storage::inkPathFor(oldPath);
+        if (QFile::exists(oldInk)) {
+            QFile::remove(Storage::inkPathFor(target));
+            QFile::rename(oldInk, Storage::inkPathFor(target));
+        }
+    }
+    if (m_inkDirty && !saveInk(target, &err)) {
+        Q_EMIT saveFailed(err);
+        return false;
+    }
+    if (rename) {
+        QFile::remove(oldPath);
+        m_path = target;
+        Q_EMIT pathChanged();
+    }
+    m_raw = root;
+    if (m_dirty) {
+        m_dirty = false;
+        Q_EMIT dirtyChanged();
+    }
+    Q_EMIT saved(oldPath, m_path, m_title);
+    return true;
+}
+
+// ---------------- ink ----------------
+void PageDocument::Stroke::updateBounds()
+{
+    if (pts.size() < 4) {
+        bounds = {};
+        return;
+    }
+    qreal x0 = pts[0], x1 = pts[0], y0 = pts[1], y1 = pts[1];
+    for (int i = 0; i + 3 < pts.size(); i += 4) {
+        x0 = std::min<qreal>(x0, pts[i]);
+        x1 = std::max<qreal>(x1, pts[i]);
+        y0 = std::min<qreal>(y0, pts[i + 1]);
+        y1 = std::max<qreal>(y1, pts[i + 1]);
+    }
+    const qreal m = width * (tool == u"highlighter"_s ? 1.0 : 0.6) + 1;
+    bounds = QRectF(QPointF(x0 - m, y0 - m), QPointF(x1 + m, y1 + m));
+}
+
+void PageDocument::loadInk()
+{
+    QList<QByteArray> lines;
+    if (!m_snapshotFile.isEmpty()) {
+        for (const QJsonValue &v : Storage::readJson(m_snapshotFile).value(u"ink"_s).toArray())
+            lines << QJsonDocument(v.toObject()).toJson(QJsonDocument::Compact);
+    } else {
+        QFile f(Storage::inkPathFor(m_path));
+        if (!f.open(QIODevice::ReadOnly))
+            return;
+        lines = f.readAll().split('\n');
+    }
+    for (const QByteArray &raw : std::as_const(lines)) {
+        const QByteArray line = raw.trimmed();
+        if (line.isEmpty())
+            continue;
+        const QJsonObject o = QJsonDocument::fromJson(line).object();
+        if (o.isEmpty())
+            continue; // a damaged line never takes the rest of the page down
+        Stroke s;
+        s.raw = o;
+        s.id = o.value(u"id"_s).toString();
+        if (s.id.isEmpty())
+            s.id = Ulid::generate();
+        s.tool = o.value(u"tool"_s).toString(u"pen"_s);
+        s.color = QColor(o.value(u"color"_s).toString(u"#202020"_s));
+        s.width = o.value(u"width"_s).toDouble(2);
+        const QJsonArray pts = o.value(u"pts"_s).toArray();
+        s.pts.reserve(pts.size());
+        for (const QJsonValue &v : pts)
+            s.pts.append(float(v.toDouble()));
+        s.pts.resize(s.pts.size() - s.pts.size() % 4);
+        s.updateBounds();
+        if (s.pointCount() > 0)
+            m_strokes.append(s);
+    }
+}
+
+bool PageDocument::saveInk(const QString &pagePath, QString *error)
+{
+    const QString inkPath = Storage::inkPathFor(pagePath);
+    if (m_strokes.isEmpty()) {
+        QFile::remove(inkPath);
+        m_inkDirty = false;
+        return true;
+    }
+    QSaveFile f(inkPath);
+    if (!f.open(QIODevice::WriteOnly)) {
+        if (error)
+            *error = f.errorString();
+        return false;
+    }
+    for (const Stroke &s : std::as_const(m_strokes)) {
+        QJsonObject o = s.raw;
+        o.insert(u"id"_s, s.id);
+        o.insert(u"tool"_s, s.tool);
+        o.insert(u"color"_s, s.color.name(s.color.alpha() < 255 ? QColor::HexArgb : QColor::HexRgb));
+        o.insert(u"width"_s, std::round(s.width * 10) / 10.0);
+        QJsonArray pts;
+        for (int i = 0; i + 3 < s.pts.size(); i += 4) {
+            pts.append(std::round(s.pts[i] * 10) / 10.0);
+            pts.append(std::round(s.pts[i + 1] * 10) / 10.0);
+            pts.append(std::round(s.pts[i + 2] * 100) / 100.0);
+            pts.append(int(s.pts[i + 3]));
+        }
+        o.insert(u"pts"_s, pts);
+        f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+        f.write("\n");
+    }
+    if (!f.commit()) {
+        if (error)
+            *error = f.errorString();
+        return false;
+    }
+    m_inkDirty = false;
+    return true;
+}
+
+void PageDocument::addStroke(Stroke stroke)
+{
+    if (!m_loaded || stroke.pointCount() == 0)
+        return;
+    pushUndo();
+    if (stroke.id.isEmpty())
+        stroke.id = Ulid::generate();
+    stroke.updateBounds();
+    m_strokes.append(stroke);
+    m_inkDirty = true;
+    Q_EMIT strokesChanged();
+    updateExtent();
+    markDirty();
+}
+
+void PageDocument::beginErase()
+{
+    if (!m_loaded)
+        return;
+    pushUndo();
+    m_eraseChanged = false;
+}
+
+static qreal distToSegment(const QPointF &p, const QPointF &a, const QPointF &b)
+{
+    const QPointF ab = b - a;
+    const qreal len2 = QPointF::dotProduct(ab, ab);
+    const qreal t = len2 > 0 ? std::clamp(QPointF::dotProduct(p - a, ab) / len2, 0.0, 1.0) : 0.0;
+    const QPointF d = p - (a + t * ab);
+    return std::sqrt(QPointF::dotProduct(d, d));
+}
+
+bool PageDocument::eraseAt(const QPointF &pos, qreal radius)
+{
+    bool removed = false;
+    for (int i = int(m_strokes.size()) - 1; i >= 0; --i) {
+        const Stroke &s = m_strokes.at(i);
+        if (!s.bounds.adjusted(-radius, -radius, radius, radius).contains(pos))
+            continue;
+        const qreal hit = radius + s.width / 2;
+        bool touches = false;
+        const int n = s.pointCount();
+        for (int k = 0; k < n && !touches; ++k) {
+            const QPointF a(s.pts[k * 4], s.pts[k * 4 + 1]);
+            const QPointF b = k + 1 < n ? QPointF(s.pts[(k + 1) * 4], s.pts[(k + 1) * 4 + 1]) : a;
+            touches = distToSegment(pos, a, b) <= hit;
+        }
+        if (touches) {
+            m_strokes.removeAt(i);
+            removed = true;
+        }
+    }
+    if (removed) {
+        m_eraseChanged = true;
+        m_inkDirty = true;
+        Q_EMIT strokesChanged();
+        markDirty();
+    }
+    return removed;
+}
+
+void PageDocument::endErase()
+{
+    if (!m_eraseChanged && !m_undo.isEmpty()) {
+        m_undo.removeLast(); // nothing was erased: no undo step
+        Q_EMIT undoStateChanged();
+    }
+    if (m_eraseChanged)
+        updateExtent();
+    m_eraseChanged = false;
+}
+
+// ---------------- images ----------------
+QString PageDocument::notebookRoot() const
+{
+    return Storage::notebookRootFor(m_path);
+}
+
+static QString localOrContentPath(const QUrl &url)
+{
+    if (url.isLocalFile())
+        return url.toLocalFile();
+    if (url.scheme() == u"content"_s) // Android SAF: QFile understands content:// URLs
+        return url.toString();
+    if (url.scheme().isEmpty())
+        return url.path();
+    return {};
+}
+
+bool PageDocument::isImageUrl(const QUrl &url)
+{
+    const QString path = localOrContentPath(url);
+    if (path.isEmpty())
+        return false;
+    const QByteArray fmt = QImageReader::imageFormat(path);
+    return !fmt.isEmpty();
+}
+
+bool PageDocument::canImport(const QList<QUrl> &urls) const
+{
+    for (const QUrl &u : urls)
+        if (isImageUrl(u))
+            return true;
+    return false;
+}
+
+QString PageDocument::addImageData(const QByteArray &data, const QString &ext, QSize natural, qreal x, qreal y, qreal maxWidth)
+{
+    if (!m_loaded || data.isEmpty() || natural.isEmpty())
+        return {};
+    QString err;
+    const QString rel = Storage::storeAsset(notebookRoot(), data, ext, &err);
+    if (rel.isEmpty()) {
+        Q_EMIT importFailed(err);
+        return {};
+    }
+    pushUndo();
+    Object o;
+    o.id = Ulid::generate();
+    o.kind = u"image"_s;
+    o.src = rel;
+    o.x = std::max<qreal>(0, x);
+    o.y = std::max<qreal>(0, y);
+    // Large pictures start at a readable size; the original stays untouched in _assets.
+    const qreal maxW = std::max<qreal>(120, maxWidth), maxH = 480;
+    const qreal scale = std::min({1.0, maxW / natural.width(), maxH / natural.height()});
+    o.w = std::round(natural.width() * scale);
+    o.h = std::round(natural.height() * scale);
+    o.z = ++m_maxZ;
+    o.raw.insert(u"natural"_s, QJsonArray{natural.width(), natural.height()});
+    const int row = int(m_objects.size());
+    beginInsertRows({}, row, row);
+    m_objects.append(o);
+    endInsertRows();
+    updateExtent();
+    markDirty();
+    return o.id;
+}
+
+QString PageDocument::addImageFile(const QUrl &url, qreal x, qreal y, qreal maxWidth)
+{
+    const QString path = localOrContentPath(url);
+    QFile f(path);
+    if (path.isEmpty() || !f.open(QIODevice::ReadOnly)) {
+        Q_EMIT importFailed(path.isEmpty() ? url.toDisplayString() : f.errorString());
+        return {};
+    }
+    const QByteArray data = f.readAll();
+    QBuffer buf;
+    buf.setData(data);
+    QImageReader reader(&buf);
+    reader.setAutoTransform(true);
+    const QByteArray fmt = reader.format();
+    QSize size = reader.size();
+    if (reader.transformation() & QImageIOHandler::TransformationRotate90)
+        size.transpose(); // EXIF-rotated phone photos
+    if (fmt.isEmpty() || size.isEmpty()) {
+        Q_EMIT importFailed(QStringLiteral("Not an image: %1").arg(QFileInfo(path).fileName()));
+        return {};
+    }
+    return addImageData(data, QString::fromLatin1(fmt), size, x, y, maxWidth);
+}
+
+bool PageDocument::clipboardHasImage() const
+{
+    const QMimeData *md = QGuiApplication::clipboard()->mimeData();
+    if (!md)
+        return false;
+    return md->hasImage() || canImport(md->urls());
+}
+
+QString PageDocument::pasteImage(qreal x, qreal y, qreal maxWidth)
+{
+    const QMimeData *md = QGuiApplication::clipboard()->mimeData();
+    if (!md)
+        return {};
+    // Copied image files (Dolphin): keep the original bytes.
+    QString last;
+    qreal dy = 0;
+    for (const QUrl &u : md->urls()) {
+        if (!isImageUrl(u))
+            continue;
+        last = addImageFile(u, x, y + dy, maxWidth);
+        const int row = rowOf(last);
+        if (row >= 0)
+            dy += m_objects.at(row).h + 16;
+    }
+    if (!last.isEmpty())
+        return last;
+    if (md->hasImage()) {
+        const QImage img = qvariant_cast<QImage>(md->imageData());
+        if (img.isNull())
+            return {};
+        QByteArray png;
+        QBuffer buf(&png);
+        buf.open(QIODevice::WriteOnly);
+        QImageWriter w(&buf, "png");
+        w.setCompression(80);
+        if (!w.write(img))
+            return {};
+        // Screenshots from HiDPI screens: show them at their logical size.
+        QSize logical = img.size() / std::max<qreal>(1.0, img.devicePixelRatio());
+        return addImageData(png, u"png"_s, logical, x, y, maxWidth);
+    }
+    return {};
+}
+
+qreal PageDocument::heightOf(const QString &id) const
+{
+    const int row = rowOf(id);
+    return row < 0 ? 0 : m_objects.at(row).h;
+}
+
+// ---------------- tables ----------------
+static qreal tableWidth(const PageDocument::Object &o)
+{
+    qreal t = 0;
+    for (qreal w : o.colWidths)
+        t += w;
+    return t;
+}
+
+QString PageDocument::addTable(qreal x, qreal y, int rows, int columns, qreal maxWidth)
+{
+    if (!m_loaded)
+        return {};
+    rows = std::clamp(rows, 1, 100);
+    columns = std::clamp(columns, 1, 20);
+    pushUndo();
+    Object o;
+    o.id = Ulid::generate();
+    o.kind = u"table"_s;
+    o.x = std::max<qreal>(0, x);
+    o.y = std::max<qreal>(0, y);
+    const qreal colW = std::clamp(std::max<qreal>(240, maxWidth) / columns, 72.0, 140.0);
+    for (int c = 0; c < columns; ++c)
+        o.colWidths << std::round(colW);
+    for (int r = 0; r < rows; ++r) {
+        QStringList row;
+        for (int c = 0; c < columns; ++c)
+            row << QString();
+        o.cells << row;
+    }
+    o.w = tableWidth(o);
+    o.z = ++m_maxZ;
+    const int at = int(m_objects.size());
+    beginInsertRows({}, at, at);
+    m_objects.append(o);
+    endInsertRows();
+    updateExtent();
+    markDirty();
+    return o.id;
+}
+
+int PageDocument::tableRows(const QString &id) const
+{
+    const int row = rowOf(id);
+    return row < 0 ? 0 : int(m_objects.at(row).cells.size());
+}
+
+int PageDocument::tableColumns(const QString &id) const
+{
+    const int row = rowOf(id);
+    return row < 0 ? 0 : int(m_objects.at(row).colWidths.size());
+}
+
+QString PageDocument::cellText(const QString &id, int r, int c) const
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return {};
+    const Object &o = m_objects.at(row);
+    if (r < 0 || r >= o.cells.size() || c < 0 || c >= o.cells.at(r).size())
+        return {};
+    return o.cells.at(r).at(c);
+}
+
+void PageDocument::setCell(const QString &id, int r, int c, const QString &text)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    Object &o = m_objects[row];
+    if (r < 0 || r >= o.cells.size() || c < 0 || c >= o.cells.at(r).size() || o.cells.at(r).at(c) == text)
+        return;
+    o.cells[r][c] = text;
+    markDirty();
+}
+
+void PageDocument::insertTableRow(const QString &id, int at)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).kind != u"table"_s)
+        return;
+    pushUndo();
+    Object &o = m_objects[row];
+    at = std::clamp(at, 0, int(o.cells.size()));
+    QStringList empty;
+    for (int c = 0; c < o.colWidths.size(); ++c)
+        empty << QString();
+    o.cells.insert(at, empty);
+    Q_EMIT dataChanged(index(row), index(row), {CellsRole});
+    updateExtent();
+    markDirty();
+}
+
+void PageDocument::insertTableColumn(const QString &id, int at)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).kind != u"table"_s || m_objects.at(row).colWidths.size() >= 20)
+        return;
+    pushUndo();
+    Object &o = m_objects[row];
+    at = std::clamp(at, 0, int(o.colWidths.size()));
+    const qreal w = o.colWidths.value(std::max(0, at - 1), 120);
+    o.colWidths.insert(at, w);
+    for (QStringList &r : o.cells)
+        r.insert(at, QString());
+    o.w = tableWidth(o);
+    Q_EMIT dataChanged(index(row), index(row), {CellsRole, ColumnWidthsRole, BoxWidthRole});
+    updateExtent();
+    markDirty();
+}
+
+void PageDocument::removeTableRow(const QString &id, int r)
+{
+    const int row = rowOf(id);
+    if (row < 0 || r < 0 || r >= m_objects.at(row).cells.size())
+        return;
+    if (m_objects.at(row).cells.size() == 1) {
+        removeObject(id); // last row: the table goes
+        return;
+    }
+    pushUndo();
+    m_objects[row].cells.removeAt(r);
+    Q_EMIT dataChanged(index(row), index(row), {CellsRole});
+    updateExtent();
+    markDirty();
+}
+
+void PageDocument::removeTableColumn(const QString &id, int c)
+{
+    const int row = rowOf(id);
+    if (row < 0 || c < 0 || c >= m_objects.at(row).colWidths.size())
+        return;
+    if (m_objects.at(row).colWidths.size() == 1) {
+        removeObject(id);
+        return;
+    }
+    pushUndo();
+    Object &o = m_objects[row];
+    o.colWidths.removeAt(c);
+    for (QStringList &r : o.cells)
+        r.removeAt(c);
+    o.w = tableWidth(o);
+    Q_EMIT dataChanged(index(row), index(row), {CellsRole, ColumnWidthsRole, BoxWidthRole});
+    updateExtent();
+    markDirty();
+}
+
+void PageDocument::setColumnWidth(const QString &id, int c, qreal width)
+{
+    const int row = rowOf(id);
+    if (row < 0 || c < 0 || c >= m_objects.at(row).colWidths.size())
+        return;
+    width = std::max<qreal>(32, std::round(width));
+    if (m_objects.at(row).colWidths.at(c) == width)
+        return;
+    pushUndo();
+    Object &o = m_objects[row];
+    o.colWidths[c] = width;
+    o.w = tableWidth(o);
+    Q_EMIT dataChanged(index(row), index(row), {ColumnWidthsRole, BoxWidthRole});
+    updateExtent();
+    markDirty();
+}
+
+// ---------------- history ----------------
+bool PageDocument::loadSnapshot(const QString &snapshotFile, const QString &pagePath)
+{
+    m_timer.stop();
+    m_readOnly = true;
+    m_snapshotFile = snapshotFile;
+    m_path = QDir::cleanPath(pagePath); // for asset paths only; read-only documents never write
+    load();
+    Q_EMIT pathChanged();
+    Q_EMIT readOnlyChanged();
+    return m_loaded;
+}
+
+void PageDocument::setHistoryMinutes(int m)
+{
+    if (m == m_historyMinutes)
+        return;
+    m_historyMinutes = m;
+    Q_EMIT historyChanged();
+}
+
+void PageDocument::setHistoryKeepDays(int d)
+{
+    if (d == m_historyKeepDays)
+        return;
+    m_historyKeepDays = d;
+    Q_EMIT historyChanged();
+}
+
+bool PageDocument::restoreVersion(const QString &snapshotFile)
+{
+    if (!m_loaded || m_readOnly)
+        return false;
+    bool ok = false;
+    const QJsonObject snap = Storage::readJson(snapshotFile, &ok);
+    const QJsonObject page = snap.value(u"page"_s).toObject();
+    if (!ok || page.isEmpty())
+        return false;
+    // 1. what's here now becomes a version too, so a restore can always be undone from history
+    save();
+    PageHistory::snapshot(m_path, PageHistory::Policy{std::max(1, m_historyMinutes), m_historyKeepDays}, true);
+    // 2. load the old version into this document (one page-undo step), keep identity and place
+    PageDocument old;
+    old.loadSnapshot(snapshotFile, m_path);
+    pushUndo();
+    m_undo.last().fullText = true;
+    beginResetModel();
+    m_objects = old.m_objects;
+    m_maxZ = 0;
+    for (const Object &o : std::as_const(m_objects))
+        m_maxZ = std::max(m_maxZ, o.z);
+    endResetModel();
+    m_strokes = old.m_strokes;
+    m_inkDirty = true;
+    Q_EMIT strokesChanged();
+    const QJsonValue bg = page.value(u"background"_s);
+    if (bg.isObject())
+        m_raw.insert(u"background"_s, bg);
+    else
+        m_raw.remove(u"background"_s);
+    Q_EMIT backgroundChanged();
+    m_title = page.value(u"title"_s).toString(m_title);
+    Q_EMIT titleChanged();
+    updateExtent();
+    m_dirty = true;
+    Q_EMIT dirtyChanged();
+    return save();
+}
+
+QUrl PageDocument::resolveLink(const QString &link) const
+{
+    if (link.startsWith(u"_assets/"_s) && !m_path.isEmpty())
+        return QUrl::fromLocalFile(notebookRoot() + u'/' + QUrl::fromPercentEncoding(link.toUtf8()));
+    return QUrl(link);
+}
+
+QString PageDocument::addAttachment(const QUrl &file, qreal x, qreal y)
+{
+    if (!m_loaded || m_readOnly)
+        return {};
+    const QString local = file.isLocalFile() ? file.toLocalFile() : file.toString();
+    QFile f(local);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const QFileInfo fi(local);
+    const QString rel = Storage::storeAsset(notebookRoot(), f.readAll(), fi.suffix());
+    if (rel.isEmpty())
+        return {};
+    QString name = fi.fileName();
+    for (const QChar c : u"\\[]*_`"_s)
+        name.replace(c, u"\\"_s + c);
+    const QString id = addTextBox(x, y);
+    setMarkdown(id, u"📎 ["_s + name + u"]("_s + rel + u")"_s);
+    return id;
+}
+
+QVariantMap PageDocument::stats() const
+{
+    int words = 0, chars = 0, text = 0, pictures = 0, tables = 0;
+    static const QRegularExpression wordRe(u"[\\p{L}\\p{N}][\\p{L}\\p{N}'’_-]*"_s);
+    static const QRegularExpression mdNoise(u"(\\]\\([^)]*\\))|[#*_~`>\\[\\]]|^\\s*([-+]|\\d+\\.)\\s+(\\[[ xX]\\]\\s*)?"_s,
+                                            QRegularExpression::MultilineOption);
+    auto count = [&](QString s) {
+        s.replace(mdNoise, u" "_s);
+        for (auto it = wordRe.globalMatch(s); it.hasNext(); it.next())
+            ++words;
+        for (const QChar c : std::as_const(s))
+            chars += c.isSpace() ? 0 : 1;
+    };
+    for (const Object &o : m_objects) {
+        if (o.kind == u"text"_s) {
+            ++text;
+            count(o.markdown);
+        } else if (o.kind == u"image"_s) {
+            ++pictures;
+        } else if (o.kind == u"table"_s) {
+            ++tables;
+            for (const QStringList &row : o.cells)
+                for (const QString &cell : row)
+                    count(cell);
+        }
+    }
+    return {{u"words"_s, words}, {u"characters"_s, chars}, {u"textBoxes"_s, text}, {u"pictures"_s, pictures},
+            {u"tables"_s, tables}, {u"strokes"_s, int(m_strokes.size())}};
+}
+
+int PageDocument::linkMentionsIn(const QString &path, const QString &title, const QString &url, const QString &objectId)
+{
+    PageDocument doc;
+    doc.setPath(path);
+    if (!doc.isLoaded() || doc.isReadOnly())
+        return 0;
+    int total = 0;
+    for (const QJsonValue &v : Storage::readJson(path).value(u"objects"_s).toArray()) {
+        const QJsonObject o = v.toObject();
+        const QString id = o.value(u"id"_s).toString();
+        if (o.value(u"type"_s).toString() != u"text"_s || (!objectId.isEmpty() && id != objectId))
+            continue;
+        int n = 0;
+        const QString md = Links::linkMentions(doc.markdownOf(id), title, url, &n);
+        if (n > 0) {
+            doc.setMarkdown(id, md);
+            total += n;
+        }
+    }
+    if (total > 0 && !doc.save())
+        return 0;
+    return total;
+}
+
+// ---- file printouts ----
+bool PageDocument::printoutAvailable() const
+{
+    return Printout::available();
+}
+
+bool PageDocument::isPrintable(const QUrl &file) const
+{
+    const QString path = file.isLocalFile() ? file.toLocalFile() : file.toString();
+    return Printout::available() && path.endsWith(u".pdf"_s, Qt::CaseInsensitive);
+}
+
+bool PageDocument::addPrintout(const QUrl &file, qreal x, qreal y, qreal width)
+{
+    if (!m_loaded || m_readOnly || m_printoutCancel || !isPrintable(file))
+        return false;
+    const QString path = localOrContentPath(file);
+    QFile f(path);
+    if (path.isEmpty() || !f.open(QIODevice::ReadOnly)) {
+        Q_EMIT importFailed(path.isEmpty() ? file.toDisplayString() : f.errorString());
+        return false;
+    }
+    // keep the PDF itself first (also lets the user open it in a viewer)
+    QString err;
+    const QString pdfRel = Storage::storeAsset(notebookRoot(), f.readAll(), u"pdf"_s, &err);
+    if (pdfRel.isEmpty()) {
+        Q_EMIT importFailed(err);
+        return false;
+    }
+    const QString pdfPath = notebookRoot() + u'/' + pdfRel;
+    const QString name = QFileInfo(path).fileName();
+    width = std::clamp<qreal>(width, 240, 1200);
+    // render at twice the shown width (sharp on HiDPI and when zoomed), within reason
+    const int px = int(std::clamp<qreal>(width * 2, 800, 1700));
+    auto cancel = std::make_shared<std::atomic_bool>(false);
+    m_printoutCancel = cancel;
+    QPointer<PageDocument> self(this);
+    QThread *worker = QThread::create([=] {
+        QString error;
+        const QList<Printout::Page> pages = Printout::render(pdfPath, px, 200, [&](int done, int total) {
+            if (cancel->load())
+                return false;
+            QMetaObject::invokeMethod(qApp, [self, done, total] {
+                if (self)
+                    Q_EMIT self->printoutProgress(done, total);
+            }, Qt::QueuedConnection);
+            return true;
+        }, &error);
+        QVariantList list;
+        for (const Printout::Page &p : pages)
+            list << QVariantMap{{u"png"_s, p.png}, {u"w"_s, p.size.width()}, {u"h"_s, p.size.height()}, {u"text"_s, p.text}};
+        const bool cancelled = cancel->load();
+        QMetaObject::invokeMethod(qApp, [self, cancel, cancelled, error, list, pdfRel, name, x, y, width] {
+            if (!self || self->m_printoutCancel != cancel)
+                return;
+            self->m_printoutCancel.reset();
+            if (cancelled) {
+                Q_EMIT self->printoutFinished(QString(), 0, QString());
+                return;
+            }
+            if (list.isEmpty()) {
+                Q_EMIT self->printoutFinished(QString(), 0, error.isEmpty() ? u"The PDF has no pages"_s : error);
+                return;
+            }
+            self->finishPrintout(pdfRel, name, list, x, y, width);
+        }, Qt::QueuedConnection);
+    });
+    connect(worker, &QThread::finished, worker, &QObject::deleteLater);
+    worker->start(QThread::LowPriority);
+    Q_EMIT printoutProgress(0, Printout::pageCount(pdfPath));
+    return true;
+}
+
+void PageDocument::cancelPrintout()
+{
+    if (m_printoutCancel)
+        m_printoutCancel->store(true);
+}
+
+void PageDocument::finishPrintout(const QString &pdfRel, const QString &name, const QVariantList &pages, qreal x, qreal y,
+                                  qreal width)
+{
+    if (!m_loaded || m_readOnly)
+        return;
+    pushUndo();
+    int minZ = 0;
+    for (const Object &o : std::as_const(m_objects))
+        minZ = std::min(minZ, o.z);
+    const QString group = Ulid::generate(); // ties the pages and the link together
+    // the link to the PDF, above the pages
+    QString label = name;
+    for (const QChar c : u"\\[]*_`<>"_s)
+        label.replace(c, u"\\"_s + c);
+    Object link;
+    link.id = Ulid::generate();
+    link.kind = u"text"_s;
+    link.x = std::max<qreal>(0, x);
+    link.y = std::max<qreal>(0, y);
+    link.w = 0;
+    link.z = ++m_maxZ;
+    link.markdown = u"📄 ["_s + label + u"]("_s + pdfRel + u")  ·  "_s
+                    + (pages.size() == 1 ? u"1 page"_s : QString::number(pages.size()) + u" pages"_s);
+    link.raw.insert(u"printout"_s, QJsonObject{{u"file"_s, pdfRel}, {u"group"_s, group}, {u"page"_s, 0}});
+    QList<Object> add{link};
+    qreal top = link.y + 40;
+    int n = 0;
+    for (const QVariant &v : pages) {
+        const QVariantMap p = v.toMap();
+        QString err;
+        const QString rel = Storage::storeAsset(notebookRoot(), p.value(u"png"_s).toByteArray(), u"png"_s, &err);
+        if (rel.isEmpty())
+            continue;
+        Object o;
+        o.id = Ulid::generate();
+        o.kind = u"image"_s;
+        o.src = rel;
+        o.x = link.x;
+        o.y = top;
+        o.w = std::round(width);
+        o.h = std::round(width * p.value(u"h"_s).toDouble() / std::max(1.0, p.value(u"w"_s).toDouble()));
+        o.z = minZ - 1; // behind everything: notes and ink go on top
+        o.raw.insert(u"natural"_s, QJsonArray{p.value(u"w"_s).toInt(), p.value(u"h"_s).toInt()});
+        o.raw.insert(u"printout"_s, QJsonObject{{u"file"_s, pdfRel}, {u"group"_s, group}, {u"page"_s, ++n}});
+        const QString text = p.value(u"text"_s).toString();
+        if (!text.isEmpty())
+            o.raw.insert(u"ocr"_s, text);
+        add << o;
+        top += o.h + 16;
+    }
+    const int row = int(m_objects.size());
+    beginInsertRows({}, row, row + int(add.size()) - 1);
+    m_objects.append(add);
+    endInsertRows();
+    updateExtent();
+    markDirty();
+    Q_EMIT printoutFinished(add.size() > 1 ? add.at(1).id : link.id, n, QString());
+}
+
+QStringList PageDocument::printoutObjects(const QString &id) const
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return {};
+    const QString group = m_objects.at(row).raw.value(u"printout"_s).toObject().value(u"group"_s).toString();
+    if (group.isEmpty())
+        return {id};
+    QStringList out;
+    for (const Object &o : std::as_const(m_objects))
+        if (o.raw.value(u"printout"_s).toObject().value(u"group"_s).toString() == group)
+            out << o.id;
+    return out;
+}
+
+void PageDocument::removeObjects(const QStringList &ids)
+{
+    if (ids.isEmpty() || m_readOnly)
+        return;
+    pushUndo();
+    for (int row = int(m_objects.size()) - 1; row >= 0; --row) {
+        if (!ids.contains(m_objects.at(row).id))
+            continue;
+        beginRemoveRows({}, row, row);
+        m_objects.removeAt(row);
+        endRemoveRows();
+    }
+    updateExtent();
+    markDirty();
+}

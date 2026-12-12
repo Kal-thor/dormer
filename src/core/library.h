@@ -1,0 +1,139 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// Library: the notebook → section → page tree, read from a folder on disk.
+#pragma once
+#include <QAbstractItemModel>
+#include <QJsonArray>
+#include <QtQml/qqmlregistration.h>
+#include <memory>
+#include <vector>
+
+class Library : public QAbstractItemModel
+{
+    Q_OBJECT
+    QML_ELEMENT
+    Q_PROPERTY(QString rootPath READ rootPath WRITE setRootPath NOTIFY rootPathChanged)
+    Q_PROPERTY(QString defaultPath READ defaultRootPath CONSTANT)
+    // True when DORMER_LIBRARY is set (dev/test runs): the folder can't be changed from the UI.
+    Q_PROPERTY(bool environmentOverride READ environmentOverride CONSTANT)
+    // Tag set [{emoji, label}], kept in library.json so it travels with the notebooks; built-ins until changed.
+    Q_PROPERTY(QVariantList tagDefinitions READ tagDefinitions WRITE setTagDefinitions NOTIFY tagDefinitionsChanged)
+public:
+    // Group: a section group, a folder of sections (and further groups) inside a notebook.
+    enum Kind { Notebook = 0, Section = 1, Page = 2, Group = 3 };
+    Q_ENUM(Kind)
+    enum Roles { NameRole = Qt::UserRole + 1, KindRole, IdRole, PathRole, ColorRole, IconNameRole };
+
+    explicit Library(QObject *parent = nullptr);
+    ~Library() override;
+
+    static QString defaultRootPath();
+    static bool environmentOverride() { return qEnvironmentVariableIsSet("DORMER_LIBRARY"); }
+    QString rootPath() const { return m_rootPath; }
+    void setRootPath(const QString &path);
+
+    QModelIndex index(int row, int column, const QModelIndex &parent = {}) const override;
+    QModelIndex parent(const QModelIndex &child) const override;
+    int rowCount(const QModelIndex &parent = {}) const override;
+    int columnCount(const QModelIndex &parent = {}) const override;
+    QVariant data(const QModelIndex &index, int role = Qt::DisplayRole) const override;
+    QHash<int, QByteArray> roleNames() const override;
+
+    Q_INVOKABLE void reload();
+    QVariantList tagDefinitions() const;
+    void setTagDefinitions(const QVariantList &defs);
+    Q_INVOKABLE QVariantList defaultTagDefinitions() const;
+    // Creates "My Notebook / Quick Notes / Welcome" when the library is empty.
+    Q_INVOKABLE bool ensureStarterContent();
+    Q_INVOKABLE QModelIndex createNotebook(const QString &name);
+    // inContainer: a notebook or section group (or anything inside one: the section goes next to it).
+    Q_INVOKABLE QModelIndex createSection(const QModelIndex &inContainer, const QString &name);
+    Q_INVOKABLE QModelIndex createGroup(const QModelIndex &inContainer, const QString &name);
+    // parent: a section (top-level page) or a page (subpage).
+    Q_INVOKABLE QModelIndex createPage(const QModelIndex &parent, const QString &title = QString());
+    QModelIndex createPage(const QModelIndex &parent, const QString &title, const QJsonArray &objects);
+
+    Q_INVOKABLE QModelIndex indexForPath(const QString &path) const;
+    Q_INVOKABLE QString pathForId(const QString &id) const;
+    // For links: {kind, name, path, where ("Notebook › Section"), id} of any item by id; {} if it isn't in the library.
+    Q_INVOKABLE QVariantMap describeId(const QString &id) const;
+    // Every page in library order: [{id, title, path, where, depth}] (link picker)
+    Q_INVOKABLE QVariantList pageList() const;
+    Q_INVOKABLE QModelIndex notebookOf(const QModelIndex &index) const;
+    Q_INVOKABLE QModelIndex sectionOf(const QModelIndex &index) const;
+    Q_INVOKABLE QModelIndex firstPage(const QModelIndex &index) const;
+    Q_INVOKABLE QModelIndex firstIndex() const;
+    Q_INVOKABLE int kindAt(const QModelIndex &index) const;
+    Q_INVOKABLE QString pathAt(const QModelIndex &index) const;
+    Q_INVOKABLE QString nameAt(const QModelIndex &index) const;
+    Q_INVOKABLE QString idAt(const QModelIndex &index) const;
+    // Renames a notebook/section (JSON name + folder) or a page (title + file). Returns the new path.
+    Q_INVOKABLE QString renameNode(const QModelIndex &index, const QString &name);
+    // Moves a page (with its subpages), section or notebook into a "_trash" folder. Never deletes files.
+    Q_INVOKABLE bool removeNode(const QModelIndex &index);
+    // ---- structure (each rewrites the order in notebook.json / section.json, then reloads) ----
+    // Reorder a section within its notebook, or a page among its siblings.
+    Q_INVOKABLE bool moveNode(const QModelIndex &index, int toRow);
+    // Put a page (with its subpages) directly before `before` (adopting its parent), or at the end of its
+    // section when `before` is empty. Same section only.
+    Q_INVOKABLE bool placePageBefore(const QString &pagePath, const QString &beforePath);
+    // +1: make it a subpage of the page above it; -1: lift it one level.
+    Q_INVOKABLE bool changePageLevel(const QModelIndex &index, int delta);
+    // Moves the page file(s) into another section (any notebook). Returns the page's new path ("" on failure).
+    Q_INVOKABLE QString movePageToSection(const QModelIndex &page, const QModelIndex &section);
+    // Drag and drop: put a page (with subpages) into `sectionPath`, before `beforePath` ("" = at the end).
+    // Works across sections and notebooks. Returns the page's new path ("" on failure).
+    Q_INVOKABLE QString movePage(const QString &pagePath, const QString &sectionPath, const QString &beforePath);
+    // Drag and drop for sections and groups (where: 0 = before ref, 1 = after ref, 2 = into ref, a notebook or group),
+    // and for notebooks (before/after another notebook; the order is kept in library.json).
+    // Works across groups and notebooks (pictures and page history come along). Returns the new path ("" on failure).
+    enum Where { Before = 0, After = 1, Into = 2 };
+    Q_ENUM(Where)
+    Q_INVOKABLE QString moveContainerItem(const QString &path, const QString &refPath, int where);
+    // Can `path` be dropped there? (for drop highlighting)
+    Q_INVOKABLE bool canMoveContainerItem(const QString &path, const QString &refPath, int where) const;
+
+    // ---- trash ----
+    // [{name, kind, path, notebook}] for everything in the _trash folders.
+    Q_INVOKABLE QVariantList trashItems() const;
+    // Puts a trashed item back where it came from (or the nearest sensible place). Returns its new path.
+    Q_INVOKABLE QString restoreFromTrash(const QString &trashPath);
+    // Permanently deletes one trashed item.
+    Q_INVOKABLE bool deleteFromTrash(const QString &trashPath);
+
+    // Called when a PageDocument renamed its file after a title change.
+    Q_INVOKABLE void pageRenamed(const QString &oldPath, const QString &newPath, const QString &title);
+
+Q_SIGNALS:
+    void rootPathChanged();
+    void tagDefinitionsChanged();
+    void errorOccurred(const QString &message);
+
+private:
+    struct Node {
+        Kind kind = Notebook;
+        QString id, name, path, color, parentPageId, created;
+        Node *parent = nullptr;
+        std::vector<std::unique_ptr<Node>> children;
+        int row() const;
+    };
+    Node *nodeAt(const QModelIndex &index) const;
+    QModelIndex indexOf(const Node *node) const;
+    std::unique_ptr<Node> loadNotebook(const QString &dir) const;
+    std::unique_ptr<Node> loadSection(const QString &dir) const;
+    std::unique_ptr<Node> loadGroup(const QString &dir) const;
+    // sections and groups found in `container`'s folder, in its "sections" order
+    void loadContainerChildren(Node *container, const QJsonObject &json) const;
+    static QString metaFile(const Node *n);
+    static Node *containerOf(Node *n);
+    static QString whereOf(const Node *n);
+    bool resolveDrop(Node *n, Node *ref, int where, Node **container, int *row) const;
+    Node *findByPath(Node *from, const QString &path) const;
+    static Node *ancestor(Node *n, Kind kind);
+    bool appendToOrder(const QString &jsonPath, const QString &key, const QString &id);
+    bool writeOrder(Node *notebookOrSection);
+    bool setPageParent(Node *page, const QString &parentId);
+    std::unique_ptr<Node> detach(Node *n);
+
+    std::unique_ptr<Node> m_root;
+    QString m_rootPath;
+};

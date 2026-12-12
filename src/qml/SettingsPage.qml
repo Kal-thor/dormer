@@ -1,0 +1,243 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// App settings. Each choice: a sensible default, a few presets, and a custom option where it makes sense.
+import QtQuick
+import QtQuick.Controls as QQC2
+import QtQuick.Dialogs
+import org.kde.kirigami as Kirigami
+import org.kde.kirigamiaddons.formcard as FormCard
+import Dormer
+
+FormCard.FormCardPage {
+    id: page
+
+    required property var app      // the main window (presets, settings, actions)
+    readonly property var s: app.appSettings
+    // Android: folders come back as content:// (SAF) URIs that the file-based storage can't use yet,
+    // and file:// URLs can't be opened by other apps. Hide those actions there for now.
+    readonly property bool android: Qt.platform.os === "android"
+
+    title: i18nc("@title:window", "Settings")
+
+    function indexOfKey(list, key) {
+        for (let i = 0; i < list.length; ++i)
+            if (list[i].key === key)
+                return i
+        return 0
+    }
+
+    FormCard.FormHeader { title: i18nc("@title:group", "Notebooks") }
+    FormCard.FormCard {
+        FormCard.FormTextDelegate {
+            text: i18n("Notebook folder")
+            description: page.app.libraryPath
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormButtonDelegate {
+            id: changeFolder
+            text: i18n("Choose Another Folder…")
+            description: page.app.libraryLocked
+                ? i18n("Set by the DORMER_LIBRARY environment variable for this run.")
+                : i18n("Notebooks are plain folders. Point this at a synced folder (Syncthing, Nextcloud…) to use them on several devices.")
+            icon.name: "folder-open"
+            visible: !page.android
+            enabled: !page.app.libraryLocked
+            onClicked: folderDialog.open()
+        }
+        FormCard.FormButtonDelegate {
+            text: i18n("Use the Default Folder")
+            description: page.app.defaultLibraryPath
+            icon.name: "edit-reset"
+            visible: !page.android && !page.app.libraryLocked && page.app.libraryPath !== page.app.defaultLibraryPath
+            onClicked: page.app.setLibraryPath("")
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormButtonDelegate {
+            visible: !page.android
+            text: i18n("Open Folder in File Manager")
+            icon.name: "system-file-manager"
+            onClicked: Qt.openUrlExternally("file://" + page.app.libraryPath)
+        }
+    }
+
+    FormCard.FormHeader { title: i18nc("@title:group", "Layout") }
+    FormCard.FormCard {
+        FormCard.FormComboBoxDelegate {
+            text: i18n("Notebooks, sections and pages")
+            model: page.app.layouts
+            textRole: "label"
+            currentIndex: page.indexOfKey(page.app.layouts, page.s.layout)
+            onActivated: (i) => page.s.layout = page.app.layouts[i].key
+        }
+        FormCard.FormSwitchDelegate {
+            text: i18n("New page and section buttons in the header")
+            description: i18n("They're also on the Insert tab, and in the ⋮ menu (Ctrl+N, Ctrl+Shift+N, Ctrl+T)")
+            checked: page.s.headerNewButtons
+            onToggled: page.s.headerNewButtons = checked
+        }
+        FormCard.FormSwitchDelegate {
+            text: i18n("Click the open ribbon tab to fold it")
+            description: i18n("Hides the row of tools for more room; click any tab to bring it back")
+            checked: page.s.ribbonFoldOnClick
+            onToggled: page.s.ribbonFoldOnClick = checked
+        }
+        FormCard.FormSwitchDelegate {
+            text: i18n("Show names on collapsed panes")
+            description: i18n("Writes the notebook and section name down the thin strip of a folded pane")
+            checked: page.s.railNames
+            onToggled: page.s.railNames = checked
+        }
+    }
+
+    FormCard.FormHeader { title: i18nc("@title:group", "Spelling") }
+    FormCard.FormCard {
+        FormCard.FormSwitchDelegate {
+            text: i18n("Check spelling as you type")
+            description: Spelling.available ? i18n("Misspelled words get a red underline; right-click one for suggestions")
+                                            : i18n("No dictionary is installed. On Arch: hunspell-en_us (or your language)")
+            enabled: Spelling.available
+            checked: Spelling.available && Spelling.enabled
+            onToggled: Spelling.enabled = checked
+        }
+        FormCard.FormComboBoxDelegate {
+            text: i18n("Language")
+            visible: Spelling.available
+            enabled: Spelling.enabled
+            model: Spelling.languages
+            textRole: "name"
+            currentIndex: Math.max(0, Spelling.languages.findIndex(l => l.code === Spelling.language))
+            onActivated: (i) => Spelling.language = Spelling.languages[i].code
+        }
+    }
+
+    FormCard.FormHeader { title: i18nc("@title:group", "New pages") }
+    FormCard.FormCard {
+        FormCard.FormComboBoxDelegate {
+            text: i18n("Lines")
+            model: page.app.pagePatterns
+            textRole: "label"
+            currentIndex: page.indexOfKey(page.app.pagePatterns, page.s.pagePattern)
+            onActivated: (i) => page.s.pagePattern = page.app.pagePatterns[i].key
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormComboBoxDelegate {
+            text: i18n("Line spacing")
+            enabled: page.s.pagePattern !== "plain"
+            model: page.app.pageSpacings
+            textRole: "label"
+            currentIndex: page.indexOfKey(page.app.pageSpacings, page.s.pageSpacing)
+            onActivated: (i) => page.s.pageSpacing = page.app.pageSpacings[i].key
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormComboBoxDelegate {
+            id: paperCombo
+            text: i18n("Page colour")
+            model: page.app.pagePapers
+            textRole: "label"
+            currentIndex: page.indexOfKey(page.app.pagePapers, page.s.pagePaper)
+            onActivated: (i) => {
+                const key = page.app.pagePapers[i].key
+                if (key === "custom") {
+                    colorDialog.selectedColor = page.s.pagePaperColor
+                    colorDialog.open()
+                } else {
+                    page.s.pagePaper = key
+                }
+            }
+        }
+        FormCard.FormTextDelegate {
+            visible: page.s.pagePaper === "custom"
+            text: i18n("Custom colour")
+            description: page.s.pagePaperColor
+            trailing: Rectangle {
+                implicitWidth: Kirigami.Units.gridUnit * 2
+                implicitHeight: Kirigami.Units.gridUnit
+                radius: Kirigami.Units.cornerRadius
+                color: page.s.pagePaperColor
+                border.color: Kirigami.Theme.disabledTextColor
+            }
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormTextDelegate {
+            description: i18n("Each page can still choose its own look from the Page button above the page.")
+        }
+    }
+
+    FormCard.FormHeader { title: i18nc("@title:group", "Saving") }
+    FormCard.FormCard {
+        FormCard.FormComboBoxDelegate {
+            text: i18n("Save changes after")
+            model: page.app.autosaveDelays
+            textRole: "label"
+            currentIndex: page.indexOfKey(page.app.autosaveDelays, page.s.autosaveDelay)
+            onActivated: (i) => page.s.autosaveDelay = page.app.autosaveDelays[i].key
+        }
+        FormCard.FormTextDelegate {
+            description: i18n("There is no save button: pages are also saved when you switch pages or close Dormer.")
+        }
+    }
+
+    FormCard.FormHeader { title: i18nc("@title:group", "Page history") }
+    FormCard.FormCard {
+        FormCard.FormComboBoxDelegate {
+            id: intervalCombo
+            text: i18n("Keep a version")
+            // presets + "Custom…" (minutes)
+            model: page.app.historyIntervals.concat([{ key: -1, label: i18nc("@item:inlistbox", "Custom…") }])
+            textRole: "label"
+            currentIndex: {
+                const i = page.indexOfKey(page.app.historyIntervals, page.s.historyMinutes)
+                return page.app.historyIntervals[i] && page.app.historyIntervals[i].key === page.s.historyMinutes ? i : page.app.historyIntervals.length
+            }
+            onActivated: (i) => {
+                if (i < page.app.historyIntervals.length)
+                    page.s.historyMinutes = page.app.historyIntervals[i].key
+                else
+                    customMinutes.forceActiveFocus()
+            }
+        }
+        FormCard.FormSpinBoxDelegate {
+            id: customMinutes
+            visible: intervalCombo.currentIndex === page.app.historyIntervals.length
+            label: i18n("Minutes between versions")
+            from: 1
+            to: 24 * 60
+            value: page.s.historyMinutes
+            onValueChanged: if (visible) page.s.historyMinutes = value
+        }
+        FormCard.FormComboBoxDelegate {
+            text: i18n("Keep versions for")
+            enabled: page.s.historyMinutes > 0
+            model: page.app.historyRetention
+            textRole: "label"
+            currentIndex: page.indexOfKey(page.app.historyRetention, page.s.historyKeepDays)
+            onActivated: (i) => page.s.historyKeepDays = page.app.historyRetention[i].key
+        }
+        FormCard.FormComboBoxDelegate {
+            text: i18n("Show history as")
+            model: page.app.historyStyles
+            textRole: "label"
+            currentIndex: page.indexOfKey(page.app.historyStyles, page.s.historyStyle)
+            onActivated: (i) => page.s.historyStyle = page.app.historyStyles[i].key
+        }
+        FormCard.FormTextDelegate {
+            description: i18n("A version is kept when you come back to a page after a while, and before any restore. All versions from today stay; older ones are thinned to one per hour, then per day, then per week. Versions are plain files in each notebook's hidden .history folder.")
+        }
+    }
+
+    FolderDialog {
+        id: folderDialog
+        title: i18nc("@title:window", "Notebook Folder")
+        currentFolder: "file://" + page.app.libraryPath
+        onAccepted: page.app.setLibraryPath(selectedFolder.toString().replace(/^file:\/\//, ""))
+    }
+
+    ColorDialog {
+        id: colorDialog
+        title: i18nc("@title:window", "Page Colour")
+        onAccepted: {
+            page.s.pagePaperColor = selectedColor.toString()
+            page.s.pagePaper = "custom"
+        }
+        onRejected: paperCombo.currentIndex = page.indexOfKey(page.app.pagePapers, page.s.pagePaper)
+    }
+}

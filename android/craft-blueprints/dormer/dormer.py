@@ -1,0 +1,55 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Craft blueprint for Dormer (local; used by tools/android-build.sh).
+# Build with: craft --options dormer.srcDir=/home/user/dormer dormer && craft --package dormer
+import os
+
+import info
+from Blueprints.CraftPackageObject import CraftPackageObject
+from CraftCore import CraftCore
+
+
+class subinfo(info.infoclass):
+    def setTargets(self):
+        # Source always comes from the local checkout (srcDir option), never from git.
+        self.svnTargets["master"] = ""
+        self.defaultTarget = "master"
+        self.displayName = "Dormer"
+        self.description = "Free-form notebooks with sections, pages and ink"
+
+    def setDependencies(self):
+        self.buildDependencies["virtual/base"] = None
+        self.buildDependencies["kde/frameworks/extra-cmake-modules"] = None
+        self.runtimeDependencies["libs/qt/qtbase"] = None
+        self.runtimeDependencies["libs/qt/qtdeclarative"] = None
+        self.runtimeDependencies["libs/qt/qtsvg"] = None
+        self.runtimeDependencies["kde/frameworks/tier1/kirigami"] = None
+        self.runtimeDependencies["kde/frameworks/tier1/ki18n"] = None
+        self.runtimeDependencies["kde/frameworks/tier1/kcoreaddons"] = None
+        self.runtimeDependencies["kde/unreleased/kirigami-addons"] = None
+        if CraftCore.compiler.platform.isAndroid:
+            self.runtimeDependencies["kde/plasma/qqc2-breeze-style"] = None
+        else:
+            self.runtimeDependencies["kde/frameworks/tier3/qqc2-desktop-style"] = None
+            self.runtimeDependencies["kde/frameworks/tier1/breeze-icons"] = None
+
+
+class Package(CraftPackageObject.get("kde").pattern):
+    def __init__(self, **kwargs):
+        super().__init__(**kwargs)
+        self.subinfo.options.configure.args += [
+            "-DBUILD_TESTING=OFF",
+            # qt_add_executable() would also add Qt's own APK step to ALL; it fails because
+            # KDECMakeSettings drops the "lib" prefix of modules. The APK comes from
+            # ecm_add_android_apk() (create-apk target, run by `craft --package`).
+            "-DQT_NO_GLOBAL_APK_TARGET_PART_OF_ALL=ON",
+        ]
+        # Persistent breeze-icons checkout (cloned by tools/android-build.sh), so
+        # kirigami_package_breeze_icons() doesn't re-clone it on every clean build.
+        icons = os.path.join(CraftCore.standardDirs.downloadDir(), "breeze-icons")
+        if os.path.isdir(icons):
+            self.subinfo.options.configure.args += [f"-DBREEZEICONS_DIR={icons}"]
+
+    def createPackage(self):
+        self.defines["executable"] = r"bin\dormer.exe"
+        self.addExecutableFilter(r"(bin|libexec)/(?!(dormer)).*")
+        return super().createPackage()

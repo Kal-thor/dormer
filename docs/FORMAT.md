@@ -1,0 +1,170 @@
+# Dormer storage format (v1)
+
+Goals: open, documented, diffable, sync-friendly (Syncthing, Nextcloud, git), and readable without Dormer.
+The files are the single source of truth. Any index (search, thumbnails) is a cache in `~/.cache/dormer`
+that can be rebuilt at any time.
+
+## Layout
+```
+<library>/                          default: ~/Documents/Dormer (env DORMER_LIBRARY overrides)
+  library.json                      notebook order: {"format": "dormer-library/1", "notebooks": [ids], "tags": [{emoji, label}]}
+                                    unlisted notebooks follow, by name; "tags" absent = the built-in tag set
+  Work/                             a notebook is a folder with notebook.json
+    notebook.json
+    _assets/                        pictures and other attachments, content-addressed: <first 20 hex of sha256>.<ext>
+    .history/                       (M7) page snapshots
+    Clients/                        a section group: a folder with group.json (may nest)
+      group.json
+      Acme/ …                       sections inside the group
+    Meetings/                       a section is a folder with section.json
+      section.json
+      Standup~9xk2m1qa.page.json    a page: "<title>~<last 8 of id>.page.json"
+      Standup~9xk2m1qa.ink.jsonl    (M4) ink strokes for that page, one per line
+```
+- Folders and files whose names start with `.` or `_` are never notebooks or sections.
+- Display names are stored inside the JSON. Folder and file names are sanitised copies (safe on Windows and
+  Android), so a notebook called `Work / Stuff` lives in the folder `Work Stuff`.
+- Page files are renamed when the title changes. The `~<id>` suffix stays the same, so the id, and not the
+  file name, is the stable identity.
+- JSON is written atomically (write to a temporary file, then rename), indented, with sorted keys, so diffs stay
+  small.
+- Unknown keys are kept when Dormer saves a file, so newer versions can add fields safely.
+
+## IDs
+Each id is a [ULID](https://github.com/ulid/spec): 26 Crockford base32 characters, sortable by time.
+
+## notebook.json
+```json
+{ "format": "dormer-notebook/1", "id": "01J…", "name": "Work", "color": "", "created": "2026-12-10T…Z",
+  "sections": ["<section id>", "…"] }
+```
+`sections` gives the tab order. Sections that aren't listed (for example ones added by sync) come after the listed
+ones, sorted by name.
+
+## group.json (section groups)
+```json
+{ "format": "dormer-group/1", "id": "01J…", "name": "Clients", "color": "", "created": "…", "sections": ["<section or group id>", "…"] }
+```
+A section group is a folder with `group.json` inside a notebook or another group. It holds section folders and
+further groups. Its `sections` list gives their order, just like `notebook.json`'s `sections`, which may list group ids
+too. A trashed page records `trash.from` as the section's path relative to the notebook (`Group/Section`).
+
+## section.json
+```json
+{ "format": "dormer-section/1", "id": "01J…", "name": "Meetings", "color": "#2E86DE", "created": "…",
+  "pages": ["<page id>", "…"] }
+```
+`pages` is the flat page order across all levels. Pages that aren't listed come after, sorted by `created`.
+
+## *.page.json
+```json
+{
+  "format": "dormer-page/1",
+  "id": "01J…", "title": "Standup", "created": "…", "modified": "…",
+  "parent": null,
+  "objects": [
+    { "id": "01J…", "type": "text", "x": 48, "y": 140, "w": 440, "z": 1, "md": "**Hello** world" }
+  ]
+}
+```
+- `background` (optional) is the page's own look: `{"pattern": "plain|ruled|grid|dots", "spacing": 28,
+  "paper": "theme|paper|white|night|custom", "paperColor": "#rrggbb"}`. If it's missing, the app default applies.
+- `trash` (only on pages inside `_trash/`) is `{"from": "<section folder>", "at": "<iso time>"}` and is used by restore.
+  `notebook.json` and `section.json` get `trash: {at}` when they are trashed.
+- `parent` is the id of the parent page for a subpage, otherwise `null`. A subpage nests under its parent only if
+  the parent comes earlier in the order, which rules out cycles.
+- Coordinates are page pixels at 96 dpi. The origin is the top-left corner, and the page grows right and down
+  without limit.
+  - `w` = 0 means the box sizes itself automatically.
+  - `z` is the stacking order.
+  - Values are rounded to 0.1.
+- `type: "text"`: the content is in `md`, as GitHub-flavoured Markdown (tables and task lists included).
+  Empty text boxes are never written.
+- `image` objects: `{ "id", "type": "image", "x", "y", "w", "h", "z", "src": "_assets/5e13…62.png", "natural": [600, 217] }`.
+  `src` is relative to the **notebook** folder. The asset keeps the original file's bytes (a pasted bitmap is stored as
+  PNG). Identical pictures share one file. Removing a picture from a page never deletes the asset, so undo and other
+  pages keep working; unused assets will be cleaned up by a later "tidy notebook" action. Moving a page to another
+  notebook copies the assets it uses.
+- `table` objects: `{ "id", "type": "table", "x", "y", "w", "z", "cols": [120, 180, 180], "rows": [["Item", "Qty", "Note"], ["Milk", "2", "oat"]] }`.
+  Each cell is plain text (it may contain newlines). `cols` holds the column widths, and `w` is their sum (written for
+  readers). On load, rows are padded to the column count. The first row is shown as a header when there is more than one row.
+- Optional keys written by the OneNote importer (kept by Dormer, safe to ignore): `ocr` on images (OneNote's own text
+  recognition of the picture; indexed by search), `alt`, `background: true`; `imported: {from: "onenote", author}` on pages and
+  `imported: {from, source, at}` in notebook.json.
+- Links to `_assets/…` in Markdown (attachments) resolve inside the notebook folder.
+- Planned object type: `ink-group` (a reference into the `.ink.jsonl` file).
+
+## Ink (M4): `<page>.ink.jsonl`
+One stroke per line, so adding a stroke is a one-line diff:
+```json
+{"id":"01J…","tool":"pen","color":"#202020","width":2.0,"pts":[x,y,pressure,t, x,y,pressure,t, …]}
+```
+- `tool` is `pen` or `highlighter`. Erasing removes lines, or splits a stroke into new ones.
+- `t` is milliseconds from the first point of the stroke.
+
+## History (M7): `<notebook>/.history/<page id>/<UTC time>.json`
+```json
+{ "format": "dormer-version/1", "page": { …the page file as it was… }, "ink": [ {…stroke…}, … ] }
+```
+- These are plain JSON, so old versions stay readable without Dormer. The folder is keyed by page **id**, so a version list
+  survives renames and moves within the notebook. The file name is the UTC time that content was saved
+  (`20261211T135850Z.json`); `_1`, `_2` … are added on collisions, so name order equals time order.
+- A version is written **before** a save overwrites the page, if no version was taken in the last N minutes (setting,
+  default 10) and the content differs from the newest version. So history holds "the page before this editing session".
+  Restoring always first stores the current state as a version, so a restore can be undone from history as well as with Ctrl+Z.
+- Thinning after each new version: everything from the last 24 h stays, then one per hour for 7 days, one per day for 90
+  days, then one per week. If "keep versions for" is set, anything older is deleted.
+- `.history` is a dot folder, so the library tree and search ignore it. Deleting a page leaves its history behind (a later
+  "tidy notebook" action will remove orphans).
+
+## File printouts
+
+A PDF inserted as a printout is kept whole in `_assets/<hash>.pdf`. Its pages become ordinary `image` objects
+(PNG in `_assets`), stacked top to bottom behind everything else, plus a text box above them linking the PDF:
+
+    { "type": "image", "src": "_assets/….png", "printout": { "file": "_assets/….pdf", "group": "<ulid>", "page": 1 },
+      "ocr": "<the page's text layer>", … }
+    { "type": "text", "md": "📄 [report.pdf](_assets/….pdf)  ·  12 pages", "printout": { "file": …, "group": …, "page": 0 }, … }
+
+`group` ties one printout's objects together (Delete Printout removes them all). `ocr` is what search indexes
+(the same key OCR of pictures will use). Without Dormer, the pages are plain PNGs and the PDF is next to them.
+
+## Styling (beyond Markdown)
+
+Font colour, highlight, underline, font, size and paragraph alignment are stored inside `md` as a few inline HTML
+tags that most Markdown tools (Obsidian, Typora, many previewers) show as intended, and that read as plain text
+anywhere else:
+
+- `<span style="color:#d93b3b; background-color:#ffe14d; text-decoration:underline; font-family:'Noto Serif'; font-size:14pt">…</span>`
+  (only the properties that are set, always in this order)
+- `<u>…</u>` when underline is the only style, `<mark style="background-color:#ffe14d">…</mark>` when a highlight is
+  (a plain `<mark>` reads as yellow)
+- a paragraph ending in `<!--align:center-->` (or `right`, `justify`) is aligned that way; a comment, so it's
+  invisible elsewhere
+
+Only these exact forms are read back; any other HTML stays literal text. Colours are `#rrggbb`, sizes in points.
+Example: `Buy <mark style="background-color:#7ce38b">oat milk</mark> **today**<!--align:center-->`
+
+## Links
+
+Links inside the library are ordinary Markdown links with a `dormer://` address, so they survive renames and moves
+(they name ids, not paths) and stay readable as plain text:
+
+- `dormer://page/<page id>`, `dormer://section/<id>`, `dormer://group/<id>`, `dormer://notebook/<id>`
+- `dormer://page/<page id>#<text box id>.<n>.<hash>`: a paragraph. `n` is the paragraph's number in the box (0 = first),
+  `hash` the first 8 hex digits of SHA-1 over its text (leading tag emoji dropped, whitespace folded, case folded).
+  Opening the link looks for that hash in the box (nearest to `n` if it occurs twice), then in the page's other text
+  boxes, then falls back to paragraph `n`. So it still finds the paragraph after lines were added above it.
+
+Example: `Buy [coffee beans](dormer://page/01M9NFN6X00SQE58JFBMDJXCT9#01M9NFN6X05S9A8K8SN5S3MTV1.1.f13dd0ac)`
+
+## Sync conflicts
+Because each page is its own file, two devices only conflict when they edit the same page. Conflict copies made by
+Syncthing or Nextcloud (`*.sync-conflict-*`, `* (conflicted copy)*`) will be detected and offered for merging in M7.
+
+## Tags
+A paragraph is tagged by one or more emoji at its start, after any heading, quote or list marker and checkbox:
+`- [ ] ⭐ renew passport`, `❓ which ferry?`, `## 💡 Idea`. To Do is the Markdown checkbox itself.
+An emoji anywhere else in the line is just text. The tag *set* (names, order, Ctrl+2…9) lives in `library.json` →
+`tags`; a tag emoji that isn't in the set still counts and is shown by its emoji. The OneNote importer writes
+⭐ ❓ ❗ and checkboxes the same way.

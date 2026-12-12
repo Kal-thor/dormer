@@ -1,0 +1,1516 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+import QtQuick
+import QtQuick.Controls as QQC2
+import QtQuick.Layouts
+import QtQuick.Dialogs
+import QtCore
+import org.kde.kirigami as Kirigami
+import Dormer
+
+Kirigami.ApplicationWindow {
+    id: root
+
+    width: Kirigami.Units.gridUnit * 72
+    height: Kirigami.Units.gridUnit * 46
+    minimumWidth: Kirigami.Units.gridUnit * 30
+    minimumHeight: Kirigami.Units.gridUnit * 20
+    title: pageDoc.loaded
+        ? i18nc("@title:window %1 is the page title", "%1 — Dormer", pageDoc.title.length > 0 ? pageDoc.title : i18n("Untitled page"))
+        : i18nc("@title:window", "Dormer")
+
+    // Path of the node the user last picked (notebook dir, section dir or page file).
+    property string currentPath: ""
+    // Derived context for the tab/pane layouts; refreshed by updateContext().
+    property string currentSectionPath: ""
+    property string currentNotebookPath: ""
+
+    // Sidebar layout presets. Add one by adding a Component below and an entry here.
+    readonly property var layouts: [
+        { key: "tree", label: i18nc("@option:radio sidebar layout", "Tree"), component: treeLayout },
+        { key: "tabs", label: i18nc("@option:radio sidebar layout", "Section tabs"), component: tabsLayout },
+        { key: "panes", label: i18nc("@option:radio sidebar layout", "Two panes"), component: panesLayout }
+    ]
+    // Page look presets. Add one with a single entry; "custom" opens a colour picker.
+    readonly property var pagePatterns: [
+        { key: "plain", label: i18nc("@item:inmenu page pattern", "Plain") },
+        { key: "ruled", label: i18nc("@item:inmenu page pattern", "Ruled") },
+        { key: "grid", label: i18nc("@item:inmenu page pattern", "Grid") },
+        { key: "dots", label: i18nc("@item:inmenu page pattern", "Dots") }
+    ]
+    readonly property var pageSpacings: [
+        { key: 20, label: i18nc("@item:inmenu line spacing", "Narrow") },
+        { key: 28, label: i18nc("@item:inmenu line spacing", "Medium") },
+        { key: 40, label: i18nc("@item:inmenu line spacing", "Wide") }
+    ]
+    readonly property var pagePapers: [
+        { key: "theme", label: i18nc("@item:inmenu page colour", "Follow colour scheme") },
+        { key: "paper", label: i18nc("@item:inmenu page colour", "Warm paper"), color: "#fbf8ef" },
+        { key: "white", label: i18nc("@item:inmenu page colour", "White"), color: "#ffffff" },
+        { key: "night", label: i18nc("@item:inmenu page colour", "Night"), color: "#1d2027" },
+        { key: "custom", label: i18nc("@item:inmenu page colour", "Custom…") }
+    ]
+    readonly property var pageDefaults: ({ pattern: settings.pagePattern, spacing: settings.pageSpacing,
+                                           paper: settings.pagePaper, paperColor: settings.pagePaperColor })
+    function setPageDefaults(bg) {
+        settings.pagePattern = bg.pattern
+        settings.pageSpacing = bg.spacing
+        settings.pagePaper = bg.paper
+        settings.pagePaperColor = bg.paperColor
+    }
+
+    function layoutComponent(key) {
+        for (const l of layouts)
+            if (l.key === key)
+                return l.component
+        return treeLayout
+    }
+
+    function updateContext() {
+        const idx = lib.indexForPath(root.currentPath)
+        root.currentSectionPath = lib.pathAt(lib.sectionOf(idx))
+        root.currentNotebookPath = lib.pathAt(lib.notebookOf(idx))
+    }
+
+    property alias appSettings: settings
+    readonly property bool libraryLocked: lib.environmentOverride
+    readonly property string defaultLibraryPath: lib.defaultPath
+    readonly property string libraryPath: lib.rootPath
+    readonly property var autosaveDelays: [
+        { key: 300, label: i18nc("@item:inlistbox autosave delay", "Right away (0.3 s)") },
+        { key: 800, label: i18nc("@item:inlistbox autosave delay", "A moment (0.8 s)") },
+        { key: 3000, label: i18nc("@item:inlistbox autosave delay", "A pause in typing (3 s)") }
+    ]
+
+    function setLibraryPath(path) {
+        pageDoc.save()
+        pageDoc.path = ""
+        settings.libraryPath = path
+        lib.rootPath = path.length > 0 ? path : lib.defaultPath
+        lib.ensureStarterContent()
+        root.currentPath = ""
+        open(lib.firstPage(lib.firstIndex()))
+        showPassiveNotification(i18n("Notebook folder: %1", lib.rootPath))
+    }
+
+    Settings {
+        id: settings
+        category: "Session"
+        property string lastPath: ""
+        property real sidebarWidth: Kirigami.Units.gridUnit * 16
+        property string layout: "panes"
+        // New Page / Subpage / Section buttons in the window header (they're also on the ribbon's Insert tab)
+        property bool headerNewButtons: false
+        // the notebook/section name written sideways on a collapsed pane
+        property bool railNames: false
+        // clicking the ribbon tab that's already open folds its tools away
+        property bool ribbonFoldOnClick: true
+        // collapsed sidebar panes (remembered)
+        property bool tabsNotebooksCollapsed: false
+        property bool panesNotebooksCollapsed: false
+        property bool panesListsCollapsed: false
+        property string panesExpanded: "[]"
+        // default page look (a page can override it; stored in the page file)
+        property string pagePattern: "plain"
+        property real pageSpacing: 28
+        property string pagePaper: "theme"
+        property string pagePaperColor: "#f4f1e8"
+        property string libraryPath: ""
+        property int autosaveDelay: 800
+        property int historyMinutes: 10
+        property int historyKeepDays: 0
+        property string historyStyle: "panel"
+    }
+
+    Library {
+        id: lib
+        onErrorOccurred: (message) => root.showPassiveNotification(message)
+        // anything restructured (moves, trash, restore, sync changes on reload): catch up the index
+        onModelReset: searchIndex.refresh()
+    }
+
+    SearchIndex {
+        id: searchIndex
+        rootPath: lib.rootPath
+    }
+
+    SearchPopup {
+        id: searchPopup
+        parent: QQC2.Overlay.overlay
+        x: parent ? parent.width - width - Kirigami.Units.largeSpacing : 0
+        y: Kirigami.Units.gridUnit * 3
+        index: searchIndex
+        notebookPath: root.currentNotebookPath
+        sectionPath: root.currentSectionPath
+        onOpenRequested: (path, query) => {
+            root.open(lib.indexForPath(path))
+            canvas.showFind(query)
+        }
+    }
+
+    // ---- used by the ribbon (FormatBar) ----
+    readonly property bool historyOpen: history.open
+    readonly property bool ribbonFoldOnClick: settings.ribbonFoldOnClick
+    // ---- tags ----
+    readonly property var tagDefinitions: lib.tagDefinitions
+    readonly property alias searchIndex: searchIndex
+    property bool tagsOpen: false
+    function toggleTags() { tagsOpen = !tagsOpen }
+    onTagsOpenChanged: if (tagsOpen) linksOpen = false
+    // ---- Linked from (backlinks) ----
+    property bool linksOpen: false
+    function toggleLinks() { linksOpen = !linksOpen }
+    onLinksOpenChanged: if (linksOpen) tagsOpen = false
+    readonly property string currentPageId: pageDoc.loaded ? pageDoc.pageId : ""
+    readonly property string currentPageTitle: pageDoc.loaded ? pageDoc.title : ""
+    // a row from the Linked from panel: open that page at the paragraph
+    function revealLinkSource(r) {
+        if (history.open)
+            history.close()
+        nav.visit(() => {
+            if (r.path !== pageDoc.path)
+                root.open(lib.indexForPath(r.path))
+            pendingReveal = { objectId: r.objectId, source: true, hash: r.hash, text: r.group === "mentions" ? currentPageTitle : r.text }
+            revealTimer.tries = 0
+            revealTimer.restart()
+        })
+    }
+    // [[New title → "Create page": a page in the current section, not opened. Returns its id.
+    function createLinkedPage(title) {
+        const sec = lib.indexForPath(currentSectionPath)
+        if (!sec.valid)
+            return ""
+        const idx = lib.createPage(sec, title)
+        if (!idx.valid)
+            return ""
+        searchIndex.pageSaved("", lib.pathAt(idx))
+        return lib.idAt(idx)
+    }
+    // unlinked mentions → links (rows from the panel); other pages are edited on disk, with history
+    function linkMentions(rows) {
+        const url = LinkHelper.itemUrl("page", pageDoc.pageId)
+        let count = 0
+        const pages = new Set()
+        for (const r of rows) {
+            if (r.path === pageDoc.path)
+                continue
+            const n = LinkHelper.linkMentions(r.path, currentPageTitle, url, r.objectId)
+            if (n > 0) {
+                count += n
+                pages.add(r.path)
+                searchIndex.pageSaved(r.path, r.path)
+            }
+        }
+        showPassiveNotification(count > 0 ? i18np("Linked %1 mention", "Linked %1 mentions", count)
+                                          + " " + i18np("on %1 page.", "on %1 pages.", pages.size)
+                                          + " " + i18n("Each page's History can undo it.")
+                                          : i18n("Nothing to link: the text changed since."))
+    }
+    function customizeTags() { tagsDialog.open() }
+    property var pendingReveal: null
+    function revealTag(t) {
+        if (history.open)
+            history.close()
+        if (t.path !== pageDoc.path)
+            root.open(lib.indexForPath(t.path))
+        pendingReveal = t
+        revealTimer.tries = 0
+        revealTimer.restart()
+    }
+    Timer {
+        id: revealTimer
+        property int tries: 0
+        interval: 40
+        onTriggered: {
+            const t = root.pendingReveal
+            if (!t)
+                return
+            const done = t.source ? canvas.revealSource(t.objectId, t.hash, t.text)
+                       : t.hash !== undefined ? canvas.revealParagraph(t.objectId, t.paragraph, t.hash)
+                       : canvas.revealObject(t.objectId, t.text)
+            if (done || ++tries > 25)
+                root.pendingReveal = null
+            else
+                restart()
+        }
+    }
+    // ---- links inside the library (dormer://…, see core/links.h) ----
+    readonly property var kindNames: ["notebook", "section", "page", "group"]
+    function pageList() { return lib.pageList() }
+    // Copy Link to Page / Section / Section Group / Notebook
+    function copyItemLink(path) {
+        const idx = lib.indexForPath(path)
+        if (!idx.valid)
+            return
+        if (path === pageDoc.path)
+            pageDoc.save()
+        const kind = lib.kindAt(idx)
+        const name = lib.nameAt(idx)
+        LinkHelper.copyLink(LinkHelper.itemUrl(kindNames[kind], lib.idAt(idx)), name)
+        showPassiveNotification(i18n("Link to “%1” copied. Paste it anywhere with Ctrl+V.", name || i18n("Untitled")))
+    }
+    // the name a pasted or picked link shows: the page (section, notebook) title
+    function linkName(url) {
+        const l = LinkHelper.parse(url)
+        const info = l.valid ? lib.describeId(l.id) : ({})
+        return info.name || url
+    }
+    // hover text for a link
+    function describeLink(url) {
+        const l = LinkHelper.parse(url)
+        if (!l.valid)
+            return url
+        const info = lib.describeId(l.id)
+        if (!info.path)
+            return i18n("Missing: the linked item isn't in your notebooks (deleted, or in the trash)")
+        const where = info.where ? "  (" + info.where + ")" : ""
+        if (l.object)
+            return i18n("Paragraph on “%1”", info.name || i18n("Untitled")) + where
+        if (info.kind === "page")
+            return i18n("Page “%1”", info.name || i18n("Untitled")) + where
+        if (info.kind === "notebook")
+            return i18n("Notebook “%1”", info.name)
+        return i18n("Section “%1”", info.name) + where
+    }
+    // Ctrl+click on a dormer:// link: open the page (or section/notebook), select the paragraph. Alt+Left goes back.
+    function followLink(url) {
+        const l = LinkHelper.parse(url)
+        if (!l.valid)
+            return
+        const info = lib.describeId(l.id)
+        if (!info.path) {
+            showPassiveNotification(i18n("The linked page isn't in your notebooks any more. It may be in the trash (⋮ → Trash…)."))
+            return
+        }
+        if (history.open)
+            history.close()
+        nav.visit(() => {
+            if (info.path !== pageDoc.path)
+                root.open(lib.indexForPath(info.path))
+            if (l.object) {
+                pendingReveal = { objectId: l.object, paragraph: l.paragraph, hash: l.hash }
+                revealTimer.tries = 0
+                revealTimer.restart()
+            }
+        })
+    }
+    // Back / forward between pages visited through links (Alt+Left / Alt+Right, or the header's Back button)
+    QtObject {
+        id: nav
+        property var back: []
+        property var forward: []
+        function here() { return pageDoc.loaded ? { id: pageDoc.pageId, y: canvas.scrollY } : null }
+        function visit(go) {
+            const h = here()
+            go()
+            if (h && h.id !== pageDoc.pageId) {
+                back = back.concat([h]).slice(-50)
+                forward = []
+            }
+        }
+        function jump(from, to) {
+            while (from.length > 0) {
+                const t = from[from.length - 1]
+                from = from.slice(0, -1)
+                const path = lib.pathForId(t.id)
+                if (path.length === 0)
+                    continue // deleted since
+                const h = here()
+                if (h)
+                    to = to.concat([h])
+                if (history.open)
+                    history.close()
+                root.open(lib.indexForPath(path))
+                Qt.callLater(() => canvas.scrollY = t.y)
+                return [from, to]
+            }
+            return [from, to]
+        }
+        function goBack() { const r = jump(back, forward); back = r[0]; forward = r[1] }
+        function goForward() { const r = jump(forward, back); forward = r[0]; back = r[1] }
+    }
+    // Kirigami's PageRow owns Back/Forward (Alt+Left/Right) for its own pages; two shortcuts on one key are ambiguous
+    // and neither fires. So its two are switched off and these do both jobs (page layers like Settings first).
+    Shortcut {
+        sequences: [StandardKey.Back]
+        onActivated: root.pageStack.layers.depth > 1 || nav.back.length === 0 ? root.pageStack.goBack() : nav.goBack()
+    }
+    Shortcut {
+        sequences: [StandardKey.Forward]
+        onActivated: root.pageStack.layers.depth > 1 || nav.forward.length === 0 ? root.pageStack.goForward() : nav.goForward()
+    }
+    function disableKirigamiBackShortcuts() {
+        let n = 0
+        for (const o of root.pageStack.resources)
+            if (o && String(o).startsWith("QQuickShortcut")) {
+                o.enabled = false
+                ++n
+            }
+        if (n !== 2)
+            console.warn("Dormer: expected Kirigami's two Back/Forward shortcuts in PageRow, found", n)
+    }
+
+    // A new page in the current section listing these tagged notes, grouped as shown in the summary.
+    // Headings name the tag after the text ("Important (⭐)"), so the summary page doesn't count as tagged itself.
+    function createTagSummaryPage(rows, group, scopeLabel) {
+        const sec = lib.indexForPath(root.currentSectionPath)
+        if (!sec.valid)
+            return
+        const label = (tag) => tag === "todo" ? i18n("To Do") : ((tagDefinitions.find(d => d.emoji === tag) || { label: tag }).label)
+        const esc = (s) => s.replace(/([\\`*_\[\]#<>|])/g, "\\$1")
+        let md = i18n("Collected %1 from %2.", new Date().toLocaleString(Qt.locale(), Locale.ShortFormat), scopeLabel) + "\n"
+        let last = null
+        for (const t of rows) {
+            if (t.group !== last) {
+                const g = group === "tag" ? label(t.tag) + (t.tag === "todo" ? "" : " (" + t.tag + ")") : t.group
+                md += "\n## " + esc(g) + "\n\n"
+                last = t.group
+            }
+            const mark = group === "tag" ? (t.tag === "todo" ? (t.done ? "☑ " : "☐ ") : "")
+                                         : (t.tag === "todo" ? (t.done ? "☑ " : "☐ ") : label(t.tag) + ": ")
+            md += "- " + mark + esc(t.text) + " — *" + esc(t.title || i18n("Untitled")) + "*\n"
+        }
+        root.open(lib.createPage(sec, ""))
+        pageDoc.title = i18n("Tags summary")
+        pageDoc.setMarkdown(pageDoc.addTextBox(Kirigami.Units.gridUnit * 3, Kirigami.Units.gridUnit * 8, Kirigami.Units.gridUnit * 30), md)
+    }
+    Shortcut { sequence: "Ctrl+Shift+T"; onActivated: root.toggleTags() }
+    Shortcut { sequence: "Ctrl+Shift+B"; onActivated: root.toggleLinks() }
+    TagsDialog { id: tagsDialog; library: lib }
+    Component { id: tagsPanelComp; TagsPanel { app: root } }
+    Component { id: linksPanelComp; LinksPanel { app: root } }
+    readonly property int historyMinutes: settings.historyMinutes
+    readonly property string layoutKey: settings.layout
+    // Full page view: only the page, no notebooks/sections/pages (F11)
+    property bool focusMode: false
+    function toggleHistory() { history.open ? history.close() : history.show() }
+    function openTrash() { trashDialog.open() }
+    function newSection() { sectionDialog.open() }
+    function openSearch(term) { searchPopup.start(term === undefined ? canvas.findTerm : term) }
+    function openSettings() { root.pageStack.layers.push(Qt.createComponent("Dormer", "SettingsPage"), { app: root }) }
+    function setLayout(key) { settings.layout = key }
+    Shortcut { sequence: "F11"; onActivated: root.focusMode = !root.focusMode }
+    Component {
+        id: focusLayout
+        Item {
+            property alias canvasSlot: slot
+            Item { id: slot; anchors.fill: parent }
+        }
+    }
+
+    // ---- drag and drop between panes ----
+    // Lists start a drag here; panes that accept drops register with dropInfo(scenePos, kind, path).
+    QtObject {
+        id: dragCtl
+        property string kind: ""     // "page" or "section" (sections and groups)
+        property string path: ""
+        property string name: ""
+        property string icon: ""
+        property point scenePos: Qt.point(0, 0)
+        property var source: null    // the list it started in: no floating label while still inside it
+        property bool outside: false
+        property var hover: null     // {owner, path, where, …} from a drop target
+        property var targets: []
+        readonly property bool active: path.length > 0
+        function register(t) { targets = targets.filter(x => x !== t).concat([t]) }
+        function unregister(t) { targets = targets.filter(x => x !== t) }
+        function start(k, p, n, i, pos, src) {
+            kind = k; name = n; icon = i; source = src || null; path = p
+            move(pos)
+        }
+        function move(pos) {
+            scenePos = pos
+            if (source && source.contains_)
+                outside = !source.contains_(pos)
+            else
+                outside = true
+            let h = null
+            for (const t of targets) {
+                h = t.dropInfo(pos, kind, path)
+                if (h)
+                    break
+            }
+            hover = h
+        }
+        function finish(pos) {
+            move(pos)
+            const h = hover, k = kind, p = path
+            cancel()
+            if (h)
+                root.performDrop(k, p, h)
+        }
+        function cancel() { path = ""; hover = null; source = null; outside = false }
+    }
+    function performDrop(kind, path, h) {
+        if (kind === "page") {
+            const name = lib.nameAt(lib.indexForPath(h.path))
+            restructure(() => { lib.movePage(path, h.path, "") })
+            showPassiveNotification(i18n("Moved to %1", name))
+        } else {
+            restructure(() => { lib.moveContainerItem(path, h.path, h.where) })
+        }
+    }
+    function moveNotebook(path, beforePath) {
+        if (beforePath.length > 0)
+            moveContainer(path, beforePath, Library.Before)
+        else
+            moveContainer(path, lib.pathAt(lib.index(lib.rowCount() - 1, 0)), Library.After)
+    }
+    function moveContainer(path, refPath, where) {
+        restructure(() => { lib.moveContainerItem(path, refPath, where) })
+    }
+    // what's being dragged follows the pointer once it leaves its own list
+    Rectangle {
+        parent: QQC2.Overlay.overlay
+        z: 1000
+        visible: dragCtl.active && dragCtl.outside
+        x: dragCtl.scenePos.x + Kirigami.Units.largeSpacing
+        y: dragCtl.scenePos.y + Kirigami.Units.smallSpacing
+        width: ghostRow.implicitWidth + Kirigami.Units.largeSpacing * 2
+        height: ghostRow.implicitHeight + Kirigami.Units.smallSpacing * 2
+        radius: Kirigami.Units.cornerRadius
+        color: Kirigami.Theme.backgroundColor
+        border.color: dragCtl.hover ? Kirigami.Theme.highlightColor : Kirigami.Theme.disabledTextColor
+        opacity: dragCtl.hover ? 0.95 : 0.7
+        RowLayout {
+            id: ghostRow
+            anchors.centerIn: parent
+            Kirigami.Icon {
+                source: dragCtl.hover ? dragCtl.icon : "dialog-cancel"
+                Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                Layout.preferredHeight: Kirigami.Units.iconSizes.small
+            }
+            QQC2.Label { text: dragCtl.name }
+        }
+    }
+
+    // ---- OneNote import (converter: importer/, runs in a separate process) ----
+    OneNoteImport {
+        id: oneNote
+        onFinished: (summary) => {
+            lib.reload()
+            const nb = lib.indexForPath(summary.notebook)
+            const first = lib.firstPage(nb)
+            if (first.valid)
+                root.open(first)
+            importResult.summary = summary
+            importResult.open()
+        }
+        onFailed: (message) => {
+            importResult.summary = { error: message }
+            importResult.open()
+        }
+    }
+    function importOneNote(path) {
+        if (oneNote.start(path, lib.rootPath))
+            root.showPassiveNotification(i18n("Importing from OneNote…"))
+    }
+    FileDialog {
+        id: oneNoteFileDialog
+        title: i18nc("@title:window", "Import OneNote Notebook")
+        fileMode: FileDialog.OpenFile
+        nameFilters: [i18n("OneNote notebooks (*.onetoc2 *.onepkg *.one)"), i18n("All files (*)")]
+        onAccepted: root.importOneNote(selectedFile.toString())
+    }
+    FolderDialog {
+        id: oneNoteFolderDialog
+        title: i18nc("@title:window", "Import OneNote Notebook Folder")
+        onAccepted: root.importOneNote(selectedFolder.toString())
+    }
+    Kirigami.PromptDialog {
+        id: importResult
+        objectName: "importResult"
+        property var summary: ({})
+        readonly property bool ok: summary.error === undefined
+        title: ok ? i18nc("@title:dialog", "Imported “%1”", summary.name || "") : i18nc("@title:dialog", "Import failed")
+        subtitle: {
+            if (!ok)
+                return summary.error
+            let parts = [i18np("%1 section", "%1 sections", summary.sections), i18np("%1 page", "%1 pages", summary.pages)]
+            if (summary.images > 0) parts.push(i18np("%1 picture", "%1 pictures", summary.images))
+            if (summary.tables > 0) parts.push(i18np("%1 table", "%1 tables", summary.tables))
+            if (summary.strokes > 0) parts.push(i18np("%1 ink stroke", "%1 ink strokes", summary.strokes))
+            if (summary.attachments > 0) parts.push(i18np("%1 attachment", "%1 attachments", summary.attachments))
+            let text = parts.join(", ") + "."
+            const w = summary.warnings || []
+            if (w.length > 0)
+                text += "\n\n" + i18np("1 thing could not be imported:", "%1 things could not be imported:", w.length)
+                      + "\n• " + w.slice(0, 6).join("\n• ") + (w.length > 6 ? "\n…" : "")
+            return text
+        }
+        standardButtons: Kirigami.Dialog.Ok
+    }
+
+    // ---- page history ----
+    // Viewer presets. Add one with a Component + an entry.
+    readonly property var historyStyles: [
+        { key: "panel", label: i18nc("@item:inlistbox history viewer", "List beside the page") },
+        { key: "timeline", label: i18nc("@item:inlistbox history viewer", "Timeline above the page") }
+    ]
+    readonly property var historyIntervals: [
+        { key: 0, label: i18nc("@item:inlistbox history", "Off") },
+        { key: 5, label: i18nc("@item:inlistbox history", "Every 5 minutes") },
+        { key: 10, label: i18nc("@item:inlistbox history", "Every 10 minutes") },
+        { key: 30, label: i18nc("@item:inlistbox history", "Every 30 minutes") },
+        { key: 60, label: i18nc("@item:inlistbox history", "Every hour") }
+    ]
+    readonly property var historyRetention: [
+        { key: 0, label: i18nc("@item:inlistbox keep history", "Forever (thinned out over time)") },
+        { key: 365, label: i18nc("@item:inlistbox keep history", "1 year") },
+        { key: 180, label: i18nc("@item:inlistbox keep history", "6 months") },
+        { key: 30, label: i18nc("@item:inlistbox keep history", "1 month") }
+    ]
+    PageHistory { id: pageHistory }
+    PageDocument { id: previewDoc }
+    QtObject {
+        id: history
+        property bool open: false
+        property string file: ""   // "" = the current page
+        readonly property var versions: pageHistory.versions
+        function show() {
+            if (!pageDoc.loaded)
+                return
+            pageDoc.save()
+            pageHistory.pagePath = pageDoc.path
+            pageHistory.reload()
+            file = ""
+            open = true
+        }
+        function close() {
+            open = false
+            file = ""
+        }
+        function select(f) {
+            if (f.length > 0 && !previewDoc.loadSnapshot(f, pageDoc.path))
+                return
+            file = f
+        }
+        function restore() {
+            if (file.length === 0)
+                return
+            const when = label(timeOf(file))
+            if (pageDoc.restoreVersion(file)) {
+                close()
+                root.showPassiveNotification(i18n("Restored the version from %1. Ctrl+Z undoes it.", when))
+            }
+        }
+        function timeOf(f) {
+            for (const v of versions)
+                if (v.file === f)
+                    return v.time
+            return null
+        }
+        function label(t) {
+            if (!t)
+                return ""
+            const d = new Date(t)
+            const today = new Date()
+            const yesterday = new Date(); yesterday.setDate(today.getDate() - 1)
+            const time = d.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+            if (d.toDateString() === today.toDateString())
+                return i18nc("history: today at %1", "Today %1", time)
+            if (d.toDateString() === yesterday.toDateString())
+                return i18nc("history: yesterday at %1", "Yesterday %1", time)
+            return d.toLocaleDateString(Qt.locale(), Locale.ShortFormat) + "  " + time
+        }
+        function summary(v) {
+            let parts = []
+            if (v.title && v.title !== pageDoc.title)
+                parts.push(i18n("titled “%1”", v.title))
+            if (v.preview)
+                parts.push(v.preview)
+            else if (v.strokes > 0)
+                parts.push(i18np("%1 ink stroke", "%1 ink strokes", v.strokes))
+            else if (v.objects === 0)
+                parts.push(i18n("(empty page)"))
+            return parts.join(" — ")
+        }
+    }
+    Connections {
+        target: pageDoc
+        // another page opened: leave history
+        function onPathChanged() { if (history.open) history.close() }
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: history.open
+        onActivated: history.close()
+    }
+    Component { id: historyPanelComp; HistoryPanel { controller: history } }
+    Component { id: historyTimelineComp; HistoryTimeline { controller: history } }
+
+    PageDocument {
+        id: pageDoc
+        autosaveDelay: settings.autosaveDelay
+        historyMinutes: settings.historyMinutes
+        historyKeepDays: settings.historyKeepDays
+        onSaved: (oldPath, newPath, title) => {
+            searchIndex.pageSaved(oldPath, newPath)
+            lib.pageRenamed(oldPath, newPath, title)
+            if (root.currentPath === oldPath) {
+                root.currentPath = newPath
+                root.updateContext()
+            }
+            settings.lastPath = root.currentPath
+        }
+        onSaveFailed: (message) => root.showPassiveNotification(i18n("Could not save: %1", message))
+    }
+
+    function open(index) {
+        if (!index || !index.valid)
+            return
+        let pageIndex = lib.kindAt(index) === Library.Page ? index : lib.firstPage(index)
+        root.currentPath = lib.pathAt(index)
+        pageDoc.path = pageIndex.valid ? lib.pathAt(pageIndex) : ""
+        if (pageIndex.valid)
+            root.currentPath = lib.pathAt(pageIndex)
+        updateContext()
+        if (layoutLoader.item && layoutLoader.item.select)
+            layoutLoader.item.select(pageIndex.valid ? pageIndex : index)
+        settings.lastPath = root.currentPath
+    }
+
+    // ---- rename / delete (anything in the library) ----
+    function renameNode(path, name) {
+        name = name.trim()
+        if (name.length === 0)
+            return
+        if (path === pageDoc.path) {
+            pageDoc.title = name
+            pageDoc.save()
+            return
+        }
+        pageDoc.save()
+        const oldPage = pageDoc.path
+        const newPath = lib.renameNode(lib.indexForPath(path), name)
+        if (oldPage.startsWith(path + "/")) {
+            const moved = newPath + oldPage.substring(path.length)
+            pageDoc.path = moved
+            root.currentPath = moved
+        } else if (root.currentPath === path) {
+            root.currentPath = newPath
+        }
+        root.updateContext()
+        settings.lastPath = root.currentPath
+        if (layoutLoader.item && layoutLoader.item.select)
+            layoutLoader.item.select(root.currentIndex())
+    }
+
+    function removeNode(path) {
+        const idx = lib.indexForPath(path)
+        const kind = lib.kindAt(idx)
+        const name = lib.nameAt(idx)
+        // where to go afterwards: the parent section/notebook of what was removed
+        const fallback = kind === Library.Page ? lib.pathAt(lib.sectionOf(idx))
+                       : kind === Library.Section ? lib.pathAt(lib.notebookOf(idx)) : ""
+        const affectsOpen = pageDoc.path === path || pageDoc.path.startsWith(path + "/")
+            || (kind === Library.Page && lib.pathAt(lib.indexForPath(pageDoc.path)).length > 0
+                && isDescendantPage(path, pageDoc.path))
+        pageDoc.save()
+        if (affectsOpen)
+            pageDoc.path = ""
+        if (!lib.removeNode(idx))
+            return
+        showPassiveNotification(i18n("“%1” moved to the trash folder", name))
+        if (affectsOpen || root.currentPath === path) {
+            let next = lib.indexForPath(fallback)
+            if (!next.valid)
+                next = lib.firstPage(lib.firstIndex())
+            if (next.valid)
+                open(next)
+            else {
+                root.currentPath = ""
+                updateContext()
+            }
+        } else if (layoutLoader.item && layoutLoader.item.select) {
+            layoutLoader.item.select(root.currentIndex())
+        }
+    }
+
+    function isDescendantPage(parentPath, path) {
+        let idx = lib.indexForPath(path)
+        while (idx.valid) {
+            if (lib.pathAt(idx) === parentPath)
+                return true
+            idx = idx.parent
+        }
+        return false
+    }
+
+    // ---- structure: reorder / nest / move (the open page is saved first and reloaded after) ----
+    function restructure(op) {
+        pageDoc.save()
+        const openId = pageDoc.pageId
+        op()
+        // find the open page again by id: moves can change its path
+        const target = lib.pathForId(openId)
+        pageDoc.path = ""
+        pageDoc.path = target
+        if (target.length > 0)
+            root.currentPath = target
+        updateContext()
+        settings.lastPath = root.currentPath
+        if (layoutLoader.item && layoutLoader.item.select)
+            layoutLoader.item.select(root.currentIndex())
+    }
+    function movePage(path, delta) {
+        const idx = lib.indexForPath(path)
+        restructure(() => { lib.moveNode(idx, idx.row + delta) })
+    }
+    function setPageLevel(path, delta) {
+        const idx = lib.indexForPath(path)
+        restructure(() => { lib.changePageLevel(idx, delta) })
+    }
+    function dropPage(path, beforePath) {
+        restructure(() => { lib.placePageBefore(path, beforePath) })
+    }
+    function moveSectionTo(path, row) {
+        restructure(() => { lib.moveNode(lib.indexForPath(path), row) })
+    }
+    function movePageToSection(path, sectionPath) {
+        const name = lib.nameAt(lib.indexForPath(sectionPath))
+        restructure(() => { lib.movePageToSection(lib.indexForPath(path), lib.indexForPath(sectionPath)) })
+        showPassiveNotification(i18n("Moved to %1", name))
+    }
+
+    function showNodeMenu(path) {
+        nodeMenu.path = path
+        nodeMenu.kind = lib.kindAt(lib.indexForPath(path))
+        nodeMenu.popup()
+    }
+
+    function askRename(path) {
+        renameDialog.path = path
+        renameDialog.open()
+    }
+
+    function askRemove(path) {
+        const idx = lib.indexForPath(path)
+        if (lib.kindAt(idx) === Library.Page) {
+            removeNode(path)
+            return
+        }
+        removeDialog.path = path
+        removeDialog.open()
+    }
+
+    function currentIndex() {
+        return lib.indexForPath(root.currentPath)
+    }
+
+    function newPage(asSubpage) {
+        let cur = currentIndex()
+        let parent = asSubpage && lib.kindAt(cur) === Library.Page ? cur : lib.sectionOf(cur)
+        if (!parent.valid)
+            parent = lib.sectionOf(lib.firstPage(lib.firstIndex()))
+        if (!parent.valid) {
+            sectionDialog.open()
+            return
+        }
+        let idx = lib.createPage(parent, "")
+        if (idx.valid) {
+            open(idx)
+            canvas.focusTitle()
+        }
+    }
+
+    QQC2.Menu {
+        id: nodeMenu
+        property string path: ""
+        property int kind: -1
+        QQC2.MenuItem {
+            visible: nodeMenu.kind === Library.Page
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "New Subpage")
+            icon.name: "format-indent-more"
+            onTriggered: { root.open(lib.indexForPath(nodeMenu.path)); root.newPage(true) }
+        }
+        QQC2.MenuItem {
+            text: i18nc("@action:inmenu", "Rename…")
+            icon.name: "edit-rename"
+            onTriggered: root.askRename(nodeMenu.path)
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind === Library.Notebook || nodeMenu.kind === Library.Group
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "New Section…")
+            icon.name: "view-pim-notes"
+            onTriggered: { sectionDialog.notebookPath = nodeMenu.path; sectionDialog.open() }
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind !== Library.Page
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "New Section Group…")
+            icon.name: "folder-new"
+            // on a section: the group goes next to it
+            onTriggered: { sectionDialog.notebookPath = nodeMenu.path; sectionDialog.makeGroup = true; sectionDialog.open() }
+        }
+        QQC2.MenuItem {
+            text: nodeMenu.kind === Library.Page ? i18nc("@action:inmenu", "Copy Link to Page")
+                : nodeMenu.kind === Library.Section ? i18nc("@action:inmenu", "Copy Link to Section")
+                : nodeMenu.kind === Library.Group ? i18nc("@action:inmenu", "Copy Link to Section Group")
+                : i18nc("@action:inmenu", "Copy Link to Notebook")
+            icon.name: "insert-link"
+            onTriggered: root.copyItemLink(nodeMenu.path)
+        }
+        QQC2.MenuSeparator { visible: nodeMenu.kind !== Library.Notebook; height: visible ? implicitHeight : 0 }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind !== Library.Notebook
+            height: visible ? implicitHeight : 0
+            text: nodeMenu.kind === Library.Section ? i18nc("@action:inmenu", "Move Left") : i18nc("@action:inmenu", "Move Up")
+            icon.name: nodeMenu.kind === Library.Section ? "go-previous" : "go-up"
+            onTriggered: nodeMenu.kind === Library.Section ? root.moveSectionTo(nodeMenu.path, lib.indexForPath(nodeMenu.path).row - 1)
+                                                           : root.movePage(nodeMenu.path, -1)
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind !== Library.Notebook
+            height: visible ? implicitHeight : 0
+            text: nodeMenu.kind === Library.Section ? i18nc("@action:inmenu", "Move Right") : i18nc("@action:inmenu", "Move Down")
+            icon.name: nodeMenu.kind === Library.Section ? "go-next" : "go-down"
+            onTriggered: nodeMenu.kind === Library.Section ? root.moveSectionTo(nodeMenu.path, lib.indexForPath(nodeMenu.path).row + 1)
+                                                           : root.movePage(nodeMenu.path, +1)
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind === Library.Page
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "Make Subpage")
+            icon.name: "format-indent-more"
+            onTriggered: root.setPageLevel(nodeMenu.path, +1)
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind === Library.Page
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "Promote Subpage")
+            icon.name: "format-indent-less"
+            onTriggered: root.setPageLevel(nodeMenu.path, -1)
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind === Library.Page
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "Move to Section…")
+            icon.name: "go-jump"
+            onTriggered: { moveDialog.path = nodeMenu.path; moveDialog.open() }
+        }
+        QQC2.MenuSeparator {}
+        QQC2.MenuItem {
+            text: nodeMenu.kind === Library.Page ? i18nc("@action:inmenu", "Delete Page")
+                : nodeMenu.kind === Library.Section ? i18nc("@action:inmenu", "Delete Section…")
+                : nodeMenu.kind === Library.Group ? i18nc("@action:inmenu", "Delete Section Group…")
+                : i18nc("@action:inmenu", "Delete Notebook…")
+            icon.name: "edit-delete"
+            onTriggered: root.askRemove(nodeMenu.path)
+        }
+    }
+
+    Kirigami.Dialog {
+        id: moveDialog
+        property string path: ""
+        title: i18nc("@title:dialog", "Move “%1” to…", lib.nameAt(lib.indexForPath(path)))
+        preferredWidth: Kirigami.Units.gridUnit * 22
+        preferredHeight: Kirigami.Units.gridUnit * 20
+        standardButtons: Kirigami.Dialog.Cancel
+        ListView {
+            id: moveList
+            clip: true
+            model: NodeListModel { library: lib; allSections: true }
+            delegate: QQC2.ItemDelegate {
+                required property string name
+                required property string path
+                required property string color
+                width: ListView.view.width
+                text: name
+                enabled: path !== lib.pathAt(lib.sectionOf(lib.indexForPath(moveDialog.path)))
+                icon.name: "view-pim-notes"
+                icon.color: color
+                onClicked: {
+                    moveDialog.close()
+                    root.movePageToSection(moveDialog.path, path)
+                }
+            }
+        }
+    }
+
+    Kirigami.Dialog {
+        id: trashDialog
+        property var items: []
+        title: i18nc("@title:dialog", "Trash")
+        preferredWidth: Kirigami.Units.gridUnit * 28
+        preferredHeight: Kirigami.Units.gridUnit * 22
+        standardButtons: Kirigami.Dialog.Close
+        onOpened: items = lib.trashItems()
+        ListView {
+            clip: true
+            model: trashDialog.items
+            Kirigami.PlaceholderMessage {
+                anchors.centerIn: parent
+                visible: trashDialog.items.length === 0
+                icon.name: "user-trash"
+                text: i18n("The trash is empty")
+            }
+            delegate: QQC2.ItemDelegate {
+                id: trashRow
+                required property var modelData
+                width: ListView.view.width
+                contentItem: RowLayout {
+                    Kirigami.Icon {
+                        source: trashRow.modelData.kind === Library.Page ? "note"
+                              : trashRow.modelData.kind === Library.Section ? "view-pim-notes" : "folder-notes"
+                        Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                        Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                    }
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        elide: Text.ElideRight
+                        text: trashRow.modelData.notebook.length > 0
+                            ? i18nc("item name, notebook", "%1  (%2)", trashRow.modelData.name, trashRow.modelData.notebook)
+                            : trashRow.modelData.name
+                    }
+                    QQC2.ToolButton {
+                        icon.name: "edit-undo"
+                        text: i18nc("@action:button", "Restore")
+                        onClicked: {
+                            const name = trashRow.modelData.name
+                            const back = lib.restoreFromTrash(trashRow.modelData.path)
+                            if (back.length > 0) {
+                                root.open(lib.indexForPath(back))
+                                root.showPassiveNotification(i18n("“%1” restored", name))
+                            }
+                            // last: resetting the model destroys this delegate
+                            trashDialog.items = lib.trashItems()
+                        }
+                    }
+                    QQC2.ToolButton {
+                        icon.name: "edit-delete-remove"
+                        display: QQC2.AbstractButton.IconOnly
+                        text: i18nc("@action:button", "Delete Permanently")
+                        QQC2.ToolTip.text: text
+                        QQC2.ToolTip.visible: hovered
+                        onClicked: { purgeDialog.item = trashRow.modelData; purgeDialog.open() }
+                    }
+                }
+            }
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: purgeDialog
+        property var item: ({})
+        title: i18nc("@title:dialog", "Delete Permanently")
+        subtitle: i18n("“%1” will be erased from disk. This cannot be undone.", item.name || "")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onAccepted: {
+            lib.deleteFromTrash(item.path)
+            trashDialog.items = lib.trashItems()
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: renameDialog
+        property string path: ""
+        title: i18nc("@title:dialog", "Rename")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onOpened: {
+            renameField.text = lib.nameAt(lib.indexForPath(path))
+            renameField.forceActiveFocus()
+            renameField.selectAll()
+        }
+        onAccepted: root.renameNode(path, renameField.text)
+        QQC2.TextField {
+            id: renameField
+            onAccepted: renameDialog.accept()
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: removeDialog
+        property string path: ""
+        readonly property int kind: lib.kindAt(lib.indexForPath(path))
+        title: kind === Library.Section ? i18nc("@title:dialog", "Delete Section")
+             : kind === Library.Group ? i18nc("@title:dialog", "Delete Section Group")
+             : i18nc("@title:dialog", "Delete Notebook")
+        subtitle: i18n("“%1” and everything in it will be moved to the “_trash” folder. Nothing is erased from disk.",
+                       lib.nameAt(lib.indexForPath(path)))
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onAccepted: root.removeNode(path)
+    }
+
+    Kirigami.PromptDialog {
+        id: sectionDialog
+        title: makeGroup ? i18nc("@title:dialog", "New Section Group") : i18nc("@title:dialog", "New Section")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        // notebook or group to add to ("" = where the current page is)
+        property string notebookPath: ""
+        property bool makeGroup: false
+        onClosed: { notebookPath = ""; makeGroup = false }
+        onOpened: { sectionName.text = ""; sectionName.forceActiveFocus() }
+        onAccepted: {
+            if (makeGroup) {
+                const where = notebookPath.length > 0 ? lib.indexForPath(notebookPath) : lib.sectionOf(root.currentIndex())
+                const g = lib.createGroup(where, sectionName.text)
+                if (g.valid) {
+                    // a group starts with one section and page, so there's somewhere to write
+                    const s = lib.createSection(g, i18n("New Section"))
+                    if (s.valid) {
+                        root.open(lib.createPage(s, ""))
+                        canvas.focusTitle()
+                    }
+                }
+                return
+            }
+            let nb = notebookPath.length > 0 ? lib.indexForPath(notebookPath) : lib.sectionOf(root.currentIndex())
+            if (!nb.valid)
+                nb = lib.notebookOf(root.currentIndex())
+            if (!nb.valid)
+                nb = lib.firstIndex()
+            if (!nb.valid)
+                nb = lib.createNotebook(i18n("My Notebook"))
+            let sec = lib.createSection(nb, sectionName.text)
+            if (sec.valid) {
+                root.open(lib.createPage(sec, ""))
+                canvas.focusTitle()
+            }
+        }
+        QQC2.TextField {
+            id: sectionName
+            placeholderText: sectionDialog.makeGroup ? i18n("Group name") : i18n("Section name")
+            onAccepted: sectionDialog.accept()
+        }
+    }
+
+    Kirigami.PromptDialog {
+        id: notebookDialog
+        title: i18nc("@title:dialog", "New Notebook")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onOpened: { notebookName.text = ""; notebookName.forceActiveFocus() }
+        onAccepted: {
+            let nb = lib.createNotebook(notebookName.text)
+            if (!nb.valid)
+                return
+            let sec = lib.createSection(nb, i18n("New Section"))
+            root.open(lib.createPage(sec, ""))
+            canvas.focusTitle()
+        }
+        QQC2.TextField {
+            id: notebookName
+            placeholderText: i18n("Notebook name")
+            onAccepted: notebookDialog.accept()
+        }
+    }
+
+    pageStack.initialPage: Kirigami.Page {
+        id: mainPage
+        padding: 0
+        title: {
+            let sec = lib.sectionOf(lib.indexForPath(root.currentPath))
+            let nb = lib.notebookOf(sec)
+            return sec.valid ? lib.nameAt(nb) + "  ›  " + lib.nameAt(sec) : i18n("Dormer")
+        }
+
+        actions: [
+            Kirigami.Action {
+                text: i18nc("@action:button", "Back")
+                icon.name: "go-previous"
+                visible: nav.back.length > 0
+                tooltip: i18n("Back to the page you came from (Alt+Left)")
+                onTriggered: nav.goBack()
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button", "Search")
+                icon.name: "search"
+                shortcut: "Ctrl+E"
+                tooltip: i18n("Search all notebooks (Ctrl+E)")
+                onTriggered: searchPopup.start(canvas.findTerm)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button", "New Page")
+                // shown in the header only if enabled in Settings; otherwise in the ⋮ menu (shortcuts always work)
+                displayHint: settings.headerNewButtons ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.AlwaysHide
+                icon.name: "document-new"
+                shortcut: StandardKey.New
+                onTriggered: root.newPage(false)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button", "New Subpage")
+                // shown in the header only if enabled in Settings; otherwise in the ⋮ menu (shortcuts always work)
+                displayHint: settings.headerNewButtons ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.AlwaysHide
+                icon.name: "format-indent-more"
+                shortcut: "Ctrl+Shift+N"
+                enabled: lib.kindAt(root.currentIndex()) === Library.Page
+                onTriggered: root.newPage(true)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button", "New Section")
+                // shown in the header only if enabled in Settings; otherwise in the ⋮ menu (shortcuts always work)
+                displayHint: settings.headerNewButtons ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.AlwaysHide
+                icon.name: "tab-new"
+                shortcut: "Ctrl+T"
+                onTriggered: sectionDialog.open()
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button", "New Notebook")
+                icon.name: "folder-new"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                onTriggered: notebookDialog.open()
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Rename Page…")
+                icon.name: "edit-rename"
+                shortcut: "F2"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: pageDoc.loaded
+                onTriggered: root.askRename(pageDoc.path)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Copy Link to Page")
+                icon.name: "insert-link"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: pageDoc.loaded
+                onTriggered: root.copyItemLink(pageDoc.path)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Delete Page")
+                icon.name: "edit-delete"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: pageDoc.loaded
+                onTriggered: root.askRemove(pageDoc.path)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Move Page Up")
+                icon.name: "go-up"
+                shortcut: "Alt+Shift+Up"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: pageDoc.loaded
+                onTriggered: root.movePage(pageDoc.path, -1)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Move Page Down")
+                icon.name: "go-down"
+                shortcut: "Alt+Shift+Down"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: pageDoc.loaded
+                onTriggered: root.movePage(pageDoc.path, +1)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Make Subpage")
+                icon.name: "format-indent-more"
+                shortcut: "Ctrl+Alt+]"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: pageDoc.loaded
+                onTriggered: root.setPageLevel(pageDoc.path, +1)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Promote Subpage")
+                icon.name: "format-indent-less"
+                shortcut: "Ctrl+Alt+["
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: pageDoc.loaded
+                onTriggered: root.setPageLevel(pageDoc.path, -1)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Page History…")
+                icon.name: "view-history"
+                shortcut: "Ctrl+Shift+H"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: pageDoc.loaded
+                onTriggered: history.open ? history.close() : history.show()
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Move Page to Section…")
+                icon.name: "go-jump"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: pageDoc.loaded
+                onTriggered: { moveDialog.path = pageDoc.path; moveDialog.open() }
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Trash…")
+                icon.name: "user-trash"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                onTriggered: trashDialog.open()
+            },
+            Kirigami.Action {
+                id: layoutMenu
+                text: i18nc("@action:inmenu", "Sidebar Layout")
+                icon.name: "view-split-left-right"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Import from OneNote")
+                icon.name: "document-import"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                visible: oneNote.available
+                enabled: !oneNote.busy
+                Kirigami.Action {
+                    text: i18nc("@action:inmenu", "Notebook File…")
+                    icon.name: "document-open"
+                    onTriggered: oneNoteFileDialog.open()
+                }
+                Kirigami.Action {
+                    text: i18nc("@action:inmenu", "Notebook Folder…")
+                    icon.name: "folder-open"
+                    onTriggered: oneNoteFolderDialog.open()
+                }
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Settings…")
+                icon.name: "configure"
+                shortcut: StandardKey.Preferences
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                onTriggered: root.pageStack.layers.push(Qt.createComponent("Dormer", "SettingsPage"), { app: root })
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button", "Open Notebook Folder")
+                visible: Qt.platform.os !== "android"
+                icon.name: "folder-open"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                onTriggered: Qt.openUrlExternally("file://" + lib.rootPath)
+            }
+        ]
+
+        Loader {
+            id: layoutLoader
+            anchors.fill: parent
+            sourceComponent: root.focusMode ? focusLayout : root.layoutComponent(settings.layout)
+            onLoaded: if (item.select) item.select(root.currentIndex())
+        }
+
+        // One canvas, re-parented into whichever layout is active.
+        PageCanvas {
+            id: canvas
+            app: root
+            document: history.open && history.file.length > 0 ? previewDoc : pageDoc
+            topComponent: history.open && settings.historyStyle === "timeline" ? historyTimelineComp : null
+            sideComponent: history.open && settings.historyStyle === "panel" ? historyPanelComp
+                         : root.tagsOpen ? tagsPanelComp : root.linksOpen ? linksPanelComp : null
+            readOnlyText: history.file.length > 0
+                ? i18n("Viewing the version from %1 (read-only). Restore it to bring it back.", history.label(history.timeOf(history.file)))
+                : ""
+            patterns: root.pagePatterns
+            spacings: root.pageSpacings
+            papers: root.pagePapers
+            defaults: root.pageDefaults
+            onMakeDefault: (bg) => root.setPageDefaults(bg)
+            onSearchEverywhere: (term) => searchPopup.start(term)
+            parent: layoutLoader.item ? layoutLoader.item.canvasSlot : null
+            anchors.fill: parent
+        }
+    }
+
+    Instantiator {
+        model: root.layouts
+        delegate: Kirigami.Action {
+            required property var modelData
+            text: modelData.label
+            checkable: true
+            checked: settings.layout === modelData.key
+            QQC2.ActionGroup.group: layoutGroup
+            onTriggered: settings.layout = modelData.key
+        }
+        onObjectAdded: (index, object) => layoutMenu.children.push(object)
+    }
+    QQC2.ActionGroup { id: layoutGroup }
+
+    // ---- layout presets ----
+    Component {
+        id: treeLayout
+        QQC2.SplitView {
+            property alias canvasSlot: slot
+            function select(index) { sidebar.select(index) }
+            Sidebar {
+                id: sidebar
+                library: lib
+                QQC2.SplitView.preferredWidth: settings.sidebarWidth
+                QQC2.SplitView.minimumWidth: Kirigami.Units.gridUnit * 10
+                onWidthChanged: if (width > 0) settings.sidebarWidth = width
+                onActivated: (index) => root.open(index)
+                onContextRequested: (path) => root.showNodeMenu(path)
+                Component.onCompleted: expandAll()
+            }
+            Item { id: slot; QQC2.SplitView.fillWidth: true }
+        }
+    }
+
+    Component {
+        id: tabsLayout
+        // Notebooks | Pages | section tabs over the page. Notebooks fold into a thin strip.
+        QQC2.SplitView {
+            property alias canvasSlot: slot
+            CollapsedRail {
+                showText: settings.railNames
+                visible: settings.tabsNotebooksCollapsed
+                text: lib.nameAt(lib.indexForPath(root.currentNotebookPath))
+                toolTip: i18n("Show notebooks")
+                QQC2.SplitView.minimumWidth: implicitWidth
+                QQC2.SplitView.maximumWidth: implicitWidth
+                onExpandRequested: settings.tabsNotebooksCollapsed = false
+            }
+            NavList {
+                visible: !settings.tabsNotebooksCollapsed
+                library: lib
+                dnd: dragCtl
+                acceptSections: true // drop a section tab here to move it to that notebook
+                dragKind: "notebook"
+                reorderable: true
+                onDropped: (path, beforePath) => root.moveNotebook(path, beforePath)
+                heading: i18n("Notebooks")
+                collapseText: i18n("Hide notebooks")
+                currentPath: root.currentNotebookPath
+                addText: i18n("Notebook")
+                QQC2.SplitView.preferredWidth: Kirigami.Units.gridUnit * 10
+                QQC2.SplitView.minimumWidth: Kirigami.Units.gridUnit * 6
+                onActivated: (path) => root.open(lib.indexForPath(path))
+                onContextRequested: (path) => root.showNodeMenu(path)
+                onAddRequested: notebookDialog.open()
+                onCollapseRequested: settings.tabsNotebooksCollapsed = true
+            }
+            NavList {
+                library: lib
+                dnd: dragCtl
+                heading: i18n("Pages")
+                parentPath: root.currentSectionPath
+                flatten: true
+                reorderable: true
+                onDropped: (path, beforePath) => root.dropPage(path, beforePath)
+                currentPath: pageDoc.path
+                addText: i18n("Add page")
+                QQC2.SplitView.preferredWidth: Kirigami.Units.gridUnit * 12
+                QQC2.SplitView.minimumWidth: Kirigami.Units.gridUnit * 7
+                onActivated: (path) => root.open(lib.indexForPath(path))
+                onContextRequested: (path) => root.showNodeMenu(path)
+                onAddRequested: root.newPage(false)
+            }
+            ColumnLayout {
+                spacing: 0
+                QQC2.SplitView.fillWidth: true
+                SectionTabs {
+                    Layout.fillWidth: true
+                    library: lib
+                    notebookPath: root.currentNotebookPath
+                    currentPath: root.currentSectionPath
+                    onActivated: (path) => root.open(lib.indexForPath(path))
+                    onContextRequested: (path) => root.showNodeMenu(path)
+                    onAddRequested: sectionDialog.open()
+                    dnd: dragCtl
+                    onMovedNear: (path, refPath, where) => root.moveContainer(path, refPath, where)
+                }
+                Item { id: slot; Layout.fillWidth: true; Layout.fillHeight: true }
+            }
+        }
+    }
+
+    Component {
+        id: panesLayout
+        // Two panes: notebooks with their sections folding out underneath | pages of the section | page.
+        // Each pane folds into a thin strip with its own button.
+        QQC2.SplitView {
+            property alias canvasSlot: slot
+            CollapsedRail {
+                showText: settings.railNames
+                objectName: "notebooksRail"
+                visible: settings.panesNotebooksCollapsed
+                text: {
+                    const n = lib.nameAt(lib.indexForPath(root.currentNotebookPath))
+                    const s = lib.nameAt(lib.indexForPath(root.currentSectionPath))
+                    return s.length > 0 ? n + "  ›  " + s : n
+                }
+                toolTip: i18n("Show notebooks")
+                QQC2.SplitView.minimumWidth: implicitWidth
+                QQC2.SplitView.maximumWidth: implicitWidth
+                onExpandRequested: settings.panesNotebooksCollapsed = false
+            }
+            NotebookTree {
+                visible: !settings.panesNotebooksCollapsed
+                library: lib
+                dnd: dragCtl
+                currentNotebookPath: root.currentNotebookPath
+                currentSectionPath: root.currentSectionPath
+                expandedJson: settings.panesExpanded
+                onExpandedJsonChanged: settings.panesExpanded = expandedJson
+                collapseText: i18n("Hide notebooks")
+                QQC2.SplitView.preferredWidth: Kirigami.Units.gridUnit * 11
+                QQC2.SplitView.minimumWidth: Kirigami.Units.gridUnit * 7
+                onSectionActivated: (path) => root.open(lib.indexForPath(path))
+                onContextRequested: (path) => root.showNodeMenu(path)
+                onAddNotebookRequested: notebookDialog.open()
+                onAddSectionRequested: (where) => { sectionDialog.notebookPath = where; sectionDialog.open() }
+                onAddGroupRequested: (where) => { sectionDialog.notebookPath = where; sectionDialog.makeGroup = true; sectionDialog.open() }
+                onCollapseRequested: settings.panesNotebooksCollapsed = true
+            }
+            CollapsedRail {
+                showText: settings.railNames
+                objectName: "pagesRail"
+                visible: settings.panesListsCollapsed
+                text: pageDoc.title
+                toolTip: i18n("Show pages")
+                QQC2.SplitView.minimumWidth: implicitWidth
+                QQC2.SplitView.maximumWidth: implicitWidth
+                onExpandRequested: settings.panesListsCollapsed = false
+            }
+            NavList {
+                visible: !settings.panesListsCollapsed
+                library: lib
+                dnd: dragCtl
+                heading: lib.nameAt(lib.indexForPath(root.currentSectionPath)) || i18n("Pages")
+                collapseText: i18n("Hide pages")
+                parentPath: root.currentSectionPath
+                flatten: true
+                reorderable: true
+                onDropped: (path, beforePath) => root.dropPage(path, beforePath)
+                currentPath: pageDoc.path
+                addText: i18n("Page")
+                QQC2.SplitView.preferredWidth: Kirigami.Units.gridUnit * 11
+                QQC2.SplitView.minimumWidth: Kirigami.Units.gridUnit * 6
+                onActivated: (path) => root.open(lib.indexForPath(path))
+                onContextRequested: (path) => root.showNodeMenu(path)
+                onAddRequested: root.newPage(false)
+                onCollapseRequested: settings.panesListsCollapsed = true
+            }
+            Item { id: slot; QQC2.SplitView.fillWidth: true }
+        }
+    }
+
+    // ---- smoke test (DORMER_SMOKE_OPEN_ALL=1): visit every page, also with the find bar on, then quit ----
+    Timer {
+        id: smoke
+        property var pages: []
+        property int at: 0
+        interval: 250
+        repeat: true
+        function collect(parent) {
+            for (let r = 0; r < lib.rowCount(parent); ++r) {
+                const idx = lib.index(r, 0, parent)
+                if (lib.kindAt(idx) === Library.Page)
+                    pages.push(lib.pathAt(idx))
+                collect(idx)
+            }
+        }
+        onTriggered: {
+            if (at >= pages.length * 2) {
+                stop()
+                console.warn("SMOKE done", pages.length, "pages")
+                Qt.quit()
+                return
+            }
+            if (at === pages.length)
+                canvas.showFind("a") // second round with highlighters attached
+            root.open(lib.indexForPath(pages[at % pages.length]))
+            ++at
+        }
+    }
+
+    Component.onCompleted: {
+        disableKirigamiBackShortcuts()
+        if (Qt.application.arguments.indexOf("--import") >= 0) {
+            const a = Qt.application.arguments
+            Qt.callLater(() => root.importOneNote(a[a.indexOf("--import") + 1]))
+        }
+        if (typeof smokeOpenAll !== "undefined" && smokeOpenAll) {
+            Qt.callLater(() => { smoke.collect(lib.index(-1, -1)); smoke.start() })
+        }
+        if (!lib.environmentOverride && settings.libraryPath.length > 0)
+            lib.rootPath = settings.libraryPath
+        lib.ensureStarterContent()
+        let idx = lib.indexForPath(settings.lastPath)
+        if (!idx.valid)
+            idx = lib.firstPage(lib.firstIndex())
+        open(idx)
+    }
+}

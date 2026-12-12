@@ -1,0 +1,10 @@
+[Desktop Entry]
+Type=Application
+Name=Dormer
+GenericName=Notebook
+Comment=Free-form notebooks with sections, pages and ink
+Exec=@KDE_INSTALL_FULL_BINDIR@/dormer
+Icon=@DORMER_APP_ID@
+Categories=Qt;KDE;Office;
+Keywords=notes;notebook;onenote;ink;
+StartupNotify=true

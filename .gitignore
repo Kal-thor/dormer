@@ -1,0 +1,16 @@
+build/
+*.user
+.cache/
+build-android/
+/importer/target/
+/third_party/
+
+# local only: dev notes, design explorations, tools tied to the developer's own session
+/private/
+/docs/HANDOFF.md
+/tools/livetest.py
+/tools/vinput.py
+/tools/vpen.py
+*.kate-swp
+*.swp
+__pycache__/

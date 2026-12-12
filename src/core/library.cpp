@@ -1,0 +1,1188 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+#include "library.h"
+#include "storage.h"
+#include "ulid.h"
+#include "tags.h"
+
+#include <QDir>
+#include <QFile>
+#include <QFileInfo>
+#include <QHash>
+#include <QJsonObject>
+#include <QStandardPaths>
+#include <algorithm>
+#include <climits>
+#include <functional>
+
+using namespace Qt::StringLiterals;
+
+namespace {
+const QStringList kSectionColors = {u"#7E57C2"_s, u"#2E86DE"_s, u"#27AE60"_s, u"#E1A23B"_s, u"#E8663D"_s, u"#C2477F"_s, u"#16A2B8"_s};
+const QString kUntitledPage = u"Untitled page"_s;
+
+bool isHidden(const QString &name)
+{
+    return name.startsWith(u'.') || name.startsWith(u'_');
+}
+
+// Stable order: ids listed in `order` first (in that order), the rest after, by `fallbackKey`.
+template<typename T, typename Key>
+void sortByOrder(std::vector<std::unique_ptr<T>> &items, const QJsonArray &order, Key fallbackKey)
+{
+    QHash<QString, int> pos;
+    for (int i = 0; i < order.size(); ++i)
+        pos.insert(order.at(i).toString(), i);
+    std::stable_sort(items.begin(), items.end(), [&](const auto &a, const auto &b) {
+        const int pa = pos.value(a->id, INT_MAX), pb = pos.value(b->id, INT_MAX);
+        if (pa != pb)
+            return pa < pb;
+        return fallbackKey(*a) < fallbackKey(*b);
+    });
+}
+}
+
+int Library::Node::row() const
+{
+    if (!parent)
+        return 0;
+    for (size_t i = 0; i < parent->children.size(); ++i)
+        if (parent->children[i].get() == this)
+            return int(i);
+    return 0;
+}
+
+Library::Library(QObject *parent)
+    : QAbstractItemModel(parent)
+    , m_root(std::make_unique<Node>())
+    , m_rootPath(defaultRootPath())
+{
+    reload();
+}
+
+Library::~Library() = default;
+
+QString Library::defaultRootPath()
+{
+    const QString env = qEnvironmentVariable("DORMER_LIBRARY");
+    if (!env.isEmpty())
+        return QDir::cleanPath(QDir(env).absolutePath());
+    return QStandardPaths::writableLocation(QStandardPaths::DocumentsLocation) + u"/Dormer"_s;
+}
+
+void Library::setRootPath(const QString &path)
+{
+    const QString clean = QDir::cleanPath(QDir(path).absolutePath());
+    if (clean == m_rootPath)
+        return;
+    m_rootPath = clean;
+    Q_EMIT rootPathChanged();
+    Q_EMIT tagDefinitionsChanged();
+    reload();
+}
+
+// ---- model ----
+Library::Node *Library::nodeAt(const QModelIndex &index) const
+{
+    return index.isValid() ? static_cast<Node *>(index.internalPointer()) : nullptr;
+}
+
+QModelIndex Library::indexOf(const Node *node) const
+{
+    if (!node || node == m_root.get())
+        return {};
+    return createIndex(node->row(), 0, const_cast<Node *>(node));
+}
+
+QModelIndex Library::index(int row, int column, const QModelIndex &parent) const
+{
+    const Node *p = parent.isValid() ? nodeAt(parent) : m_root.get();
+    if (column != 0 || row < 0 || row >= int(p->children.size()))
+        return {};
+    return createIndex(row, 0, p->children[row].get());
+}
+
+QModelIndex Library::parent(const QModelIndex &child) const
+{
+    const Node *n = nodeAt(child);
+    if (!n || !n->parent || n->parent == m_root.get())
+        return {};
+    return indexOf(n->parent);
+}
+
+int Library::rowCount(const QModelIndex &parent) const
+{
+    if (parent.column() > 0)
+        return 0;
+    const Node *p = parent.isValid() ? nodeAt(parent) : m_root.get();
+    return int(p->children.size());
+}
+
+int Library::columnCount(const QModelIndex &) const
+{
+    return 1;
+}
+
+QVariant Library::data(const QModelIndex &index, int role) const
+{
+    const Node *n = nodeAt(index);
+    if (!n)
+        return {};
+    switch (role) {
+    case Qt::DisplayRole:
+    case NameRole:
+        return n->name;
+    case KindRole:
+        return int(n->kind);
+    case IdRole:
+        return n->id;
+    case PathRole:
+        return n->path;
+    case ColorRole:
+        return n->color;
+    case IconNameRole:
+        switch (n->kind) {
+        case Notebook: return u"folder-notes"_s;
+        case Section: return u"view-pim-notes"_s;
+        case Page: return u"note"_s;
+        case Group: return u"folder"_s;
+        }
+    }
+    return {};
+}
+
+QHash<int, QByteArray> Library::roleNames() const
+{
+    return {{Qt::DisplayRole, "display"}, {NameRole, "name"}, {KindRole, "kind"}, {IdRole, "nodeId"}, {PathRole, "path"}, {ColorRole, "color"}, {IconNameRole, "iconName"}};
+}
+
+// ---- tags ----
+QVariantList Library::defaultTagDefinitions() const
+{
+    return Tags::defaults();
+}
+
+QVariantList Library::tagDefinitions() const
+{
+    const QJsonArray a = Storage::readJson(m_rootPath + u'/' + QLatin1String(Storage::LibraryFile)).value(u"tags"_s).toArray();
+    if (a.isEmpty())
+        return Tags::defaults();
+    return a.toVariantList();
+}
+
+void Library::setTagDefinitions(const QVariantList &defs)
+{
+    const QString file = m_rootPath + u'/' + QLatin1String(Storage::LibraryFile);
+    QJsonObject obj = Storage::readJson(file);
+    obj.insert(u"format"_s, u"dormer-library/1"_s);
+    QJsonArray clean;
+    for (const QVariant &v : defs) {
+        const QVariantMap m = v.toMap();
+        const QString e = m.value(u"emoji"_s).toString().trimmed();
+        if (!e.isEmpty())
+            clean.append(QJsonObject{{u"emoji"_s, e}, {u"label"_s, m.value(u"label"_s).toString().trimmed()}});
+    }
+    if (clean.isEmpty())
+        obj.remove(u"tags"_s); // back to the built-ins
+    else
+        obj.insert(u"tags"_s, clean);
+    QDir().mkpath(m_rootPath);
+    if (Storage::writeJson(file, obj))
+        Q_EMIT tagDefinitionsChanged();
+}
+
+// ---- loading ----
+void Library::reload()
+{
+    beginResetModel();
+    m_root->children.clear();
+    const QDir root(m_rootPath);
+    if (root.exists()) {
+        for (const QString &entry : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+            if (isHidden(entry))
+                continue;
+            if (auto nb = loadNotebook(root.filePath(entry))) {
+                nb->parent = m_root.get();
+                m_root->children.push_back(std::move(nb));
+            }
+        }
+        // library.json lists the notebook order (drag and drop); unlisted ones follow, by name
+        const QJsonArray order = Storage::readJson(root.filePath(QLatin1String(Storage::LibraryFile))).value(u"notebooks"_s).toArray();
+        sortByOrder(m_root->children, order, [](const Node &n) { return n.name.toLower(); });
+    }
+    endResetModel();
+}
+
+std::unique_ptr<Library::Node> Library::loadNotebook(const QString &dir) const
+{
+    bool ok = false;
+    const QJsonObject json = Storage::readJson(dir + u'/' + QLatin1String(Storage::NotebookFile), &ok);
+    if (!ok)
+        return {};
+    auto nb = std::make_unique<Node>();
+    nb->kind = Notebook;
+    nb->path = QDir::cleanPath(dir);
+    nb->id = json.value(u"id"_s).toString();
+    nb->name = json.value(u"name"_s).toString(QFileInfo(dir).fileName());
+    nb->color = json.value(u"color"_s).toString();
+
+    loadContainerChildren(nb.get(), json);
+    return nb;
+}
+
+void Library::loadContainerChildren(Node *container, const QJsonObject &json) const
+{
+    const QDir d(container->path);
+    std::vector<std::unique_ptr<Node>> items;
+    for (const QString &entry : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        if (isHidden(entry))
+            continue;
+        if (auto s = loadSection(d.filePath(entry)))
+            items.push_back(std::move(s));
+        else if (auto g = loadGroup(d.filePath(entry)))
+            items.push_back(std::move(g));
+    }
+    sortByOrder(items, json.value(u"sections"_s).toArray(), [](const Node &n) { return n.name.toLower(); });
+    for (auto &s : items) {
+        s->parent = container;
+        container->children.push_back(std::move(s));
+    }
+}
+
+std::unique_ptr<Library::Node> Library::loadGroup(const QString &dir) const
+{
+    bool ok = false;
+    const QJsonObject json = Storage::readJson(dir + u'/' + QLatin1String(Storage::GroupFile), &ok);
+    if (!ok)
+        return {};
+    auto g = std::make_unique<Node>();
+    g->kind = Group;
+    g->path = QDir::cleanPath(dir);
+    g->id = json.value(u"id"_s).toString();
+    g->name = json.value(u"name"_s).toString(QFileInfo(dir).fileName());
+    g->color = json.value(u"color"_s).toString();
+    loadContainerChildren(g.get(), json);
+    return g;
+}
+
+QString Library::metaFile(const Node *n)
+{
+    const char *f = n->kind == Notebook ? Storage::NotebookFile : n->kind == Group ? Storage::GroupFile : Storage::SectionFile;
+    return n->path + u'/' + QLatin1String(f);
+}
+
+// The notebook or group that holds sections at `n`'s level.
+Library::Node *Library::containerOf(Node *n)
+{
+    if (n && (n->kind == Notebook || n->kind == Group))
+        return n;
+    while (n && n->kind != Section)
+        n = n->parent;
+    return n ? n->parent : nullptr;
+}
+
+std::unique_ptr<Library::Node> Library::loadSection(const QString &dir) const
+{
+    bool ok = false;
+    const QJsonObject json = Storage::readJson(dir + u'/' + QLatin1String(Storage::SectionFile), &ok);
+    if (!ok)
+        return {};
+    auto sec = std::make_unique<Node>();
+    sec->kind = Section;
+    sec->path = QDir::cleanPath(dir);
+    sec->id = json.value(u"id"_s).toString();
+    sec->name = json.value(u"name"_s).toString(QFileInfo(dir).fileName());
+    sec->color = json.value(u"color"_s).toString();
+
+    const QDir d(dir);
+    std::vector<std::unique_ptr<Node>> pages;
+    for (const QString &entry : d.entryList({u"*"_s + QLatin1String(Storage::PageSuffix)}, QDir::Files, QDir::Name)) {
+        bool pok = false;
+        const QJsonObject pj = Storage::readJson(d.filePath(entry), &pok);
+        if (!pok)
+            continue;
+        auto p = std::make_unique<Node>();
+        p->kind = Page;
+        p->path = QDir::cleanPath(d.filePath(entry));
+        p->id = pj.value(u"id"_s).toString();
+        p->name = pj.value(u"title"_s).toString();
+        if (p->name.isEmpty())
+            p->name = kUntitledPage;
+        p->parentPageId = pj.value(u"parent"_s).toString();
+        p->created = pj.value(u"created"_s).toString();
+        pages.push_back(std::move(p));
+    }
+    sortByOrder(pages, json.value(u"pages"_s).toArray(), [](const Node &n) { return n.created; });
+
+    // Nest subpages under a parent that appears earlier in the order (this also rules out cycles).
+    QHash<QString, Node *> placed;
+    for (auto &p : pages) {
+        Node *raw = p.get();
+        Node *target = sec.get();
+        if (!raw->parentPageId.isEmpty())
+            if (Node *pp = placed.value(raw->parentPageId))
+                target = pp;
+        raw->parent = target;
+        target->children.push_back(std::move(p));
+        if (!raw->id.isEmpty())
+            placed.insert(raw->id, raw);
+    }
+    return sec;
+}
+
+// ---- creation ----
+bool Library::appendToOrder(const QString &jsonPath, const QString &key, const QString &id)
+{
+    QJsonObject obj = Storage::readJson(jsonPath);
+    QJsonArray arr = obj.value(key).toArray();
+    arr.append(id);
+    obj.insert(key, arr);
+    QString err;
+    if (!Storage::writeJson(jsonPath, obj, &err)) {
+        Q_EMIT errorOccurred(err);
+        return false;
+    }
+    return true;
+}
+
+QModelIndex Library::createNotebook(const QString &name)
+{
+    QDir root(m_rootPath);
+    if (!root.mkpath(u"."_s)) {
+        Q_EMIT errorOccurred(u"Cannot create %1"_s.arg(m_rootPath));
+        return {};
+    }
+    const QString display = name.trimmed().isEmpty() ? u"Notebook"_s : name.trimmed();
+    const QString dirName = Storage::uniqueName(root, Storage::sanitize(display, u"Notebook"_s));
+    if (!root.mkdir(dirName))
+        return {};
+    auto nb = std::make_unique<Node>();
+    nb->kind = Notebook;
+    nb->id = Ulid::generate();
+    nb->name = display;
+    nb->path = QDir::cleanPath(root.filePath(dirName));
+    const QJsonObject json{{u"format"_s, QLatin1String(Storage::NotebookFormat)},
+                           {u"id"_s, nb->id},
+                           {u"name"_s, display},
+                           {u"color"_s, QString()},
+                           {u"created"_s, Storage::nowIso()},
+                           {u"sections"_s, QJsonArray()}};
+    QString err;
+    if (!Storage::writeJson(nb->path + u'/' + QLatin1String(Storage::NotebookFile), json, &err)) {
+        Q_EMIT errorOccurred(err);
+        return {};
+    }
+    // a new notebook goes at the end of the order
+    auto &kids = m_root->children;
+    const int row = int(kids.size());
+    beginInsertRows({}, row, row);
+    nb->parent = m_root.get();
+    Node *raw = nb.get();
+    kids.insert(kids.begin() + row, std::move(nb));
+    endInsertRows();
+    writeOrder(m_root.get());
+    return indexOf(raw);
+}
+
+QModelIndex Library::createGroup(const QModelIndex &inContainer, const QString &name)
+{
+    Node *c = containerOf(nodeAt(inContainer));
+    if (!c || c->path.isEmpty())
+        return {};
+    QDir dir(c->path);
+    const QString display = name.trimmed().isEmpty() ? u"New Group"_s : name.trimmed();
+    const QString dirName = Storage::uniqueName(dir, Storage::sanitize(display, u"Group"_s));
+    if (!dir.mkdir(dirName))
+        return {};
+    auto g = std::make_unique<Node>();
+    g->kind = Group;
+    g->id = Ulid::generate();
+    g->name = display;
+    g->path = QDir::cleanPath(dir.filePath(dirName));
+    const QJsonObject json{{u"format"_s, QLatin1String(Storage::GroupFormat)},
+                           {u"id"_s, g->id},
+                           {u"name"_s, display},
+                           {u"color"_s, QString()},
+                           {u"created"_s, Storage::nowIso()},
+                           {u"sections"_s, QJsonArray()}};
+    QString err;
+    if (!Storage::writeJson(metaFile(g.get()), json, &err)) {
+        Q_EMIT errorOccurred(err);
+        return {};
+    }
+    appendToOrder(metaFile(c), u"sections"_s, g->id);
+    const int row = int(c->children.size());
+    beginInsertRows(indexOf(c), row, row);
+    g->parent = c;
+    Node *raw = g.get();
+    c->children.push_back(std::move(g));
+    endInsertRows();
+    return indexOf(raw);
+}
+
+QModelIndex Library::createSection(const QModelIndex &inContainer, const QString &name)
+{
+    Node *nb = containerOf(nodeAt(inContainer));
+    if (!nb || nb->path.isEmpty())
+        return {};
+    QDir dir(nb->path);
+    const QString display = name.trimmed().isEmpty() ? u"New Section"_s : name.trimmed();
+    const QString dirName = Storage::uniqueName(dir, Storage::sanitize(display, u"Section"_s));
+    if (!dir.mkdir(dirName))
+        return {};
+    auto sec = std::make_unique<Node>();
+    sec->kind = Section;
+    sec->id = Ulid::generate();
+    sec->name = display;
+    sec->path = QDir::cleanPath(dir.filePath(dirName));
+    sec->color = kSectionColors.at(int(nb->children.size()) % kSectionColors.size());
+    const QJsonObject json{{u"format"_s, QLatin1String(Storage::SectionFormat)},
+                           {u"id"_s, sec->id},
+                           {u"name"_s, display},
+                           {u"color"_s, sec->color},
+                           {u"created"_s, Storage::nowIso()},
+                           {u"pages"_s, QJsonArray()}};
+    QString err;
+    if (!Storage::writeJson(sec->path + u'/' + QLatin1String(Storage::SectionFile), json, &err)) {
+        Q_EMIT errorOccurred(err);
+        return {};
+    }
+    appendToOrder(metaFile(nb), u"sections"_s, sec->id);
+    const int row = int(nb->children.size());
+    beginInsertRows(indexOf(nb), row, row);
+    sec->parent = nb;
+    Node *raw = sec.get();
+    nb->children.push_back(std::move(sec));
+    endInsertRows();
+    return indexOf(raw);
+}
+
+QModelIndex Library::createPage(const QModelIndex &parent, const QString &title)
+{
+    return createPage(parent, title, QJsonArray());
+}
+
+QModelIndex Library::createPage(const QModelIndex &parent, const QString &title, const QJsonArray &objects)
+{
+    Node *p = nodeAt(parent);
+    if (!p)
+        return {};
+    Node *sec = ancestor(p, Section);
+    if (!sec)
+        return {};
+    Node *treeParent = p->kind == Page ? p : sec;
+
+    auto page = std::make_unique<Node>();
+    page->kind = Page;
+    page->id = Ulid::generate();
+    page->name = title.trimmed().isEmpty() ? kUntitledPage : title.trimmed();
+    page->path = QDir::cleanPath(sec->path + u'/' + Storage::pageFileName(page->name, page->id));
+    page->parentPageId = p->kind == Page ? p->id : QString();
+    page->created = Storage::nowIso();
+    const QJsonObject json{{u"format"_s, QLatin1String(Storage::PageFormat)},
+                           {u"id"_s, page->id},
+                           {u"title"_s, title.trimmed()},
+                           {u"created"_s, page->created},
+                           {u"modified"_s, page->created},
+                           {u"parent"_s, page->parentPageId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(page->parentPageId)},
+                           {u"objects"_s, objects}};
+    QString err;
+    if (!Storage::writeJson(page->path, json, &err)) {
+        Q_EMIT errorOccurred(err);
+        return {};
+    }
+    appendToOrder(sec->path + u'/' + QLatin1String(Storage::SectionFile), u"pages"_s, page->id);
+    const int row = int(treeParent->children.size());
+    beginInsertRows(indexOf(treeParent), row, row);
+    page->parent = treeParent;
+    Node *raw = page.get();
+    treeParent->children.push_back(std::move(page));
+    endInsertRows();
+    return indexOf(raw);
+}
+
+bool Library::ensureStarterContent()
+{
+    if (!m_root->children.empty())
+        return false;
+    const QModelIndex nb = createNotebook(u"My Notebook"_s);
+    const QModelIndex sec = createSection(nb, u"Quick Notes"_s);
+    const QJsonArray objects{QJsonObject{
+        {u"id"_s, Ulid::generate()},
+        {u"type"_s, u"text"_s},
+        {u"x"_s, 48},
+        {u"y"_s, 140},
+        {u"w"_s, 440},
+        {u"z"_s, 1},
+        {u"md"_s, u"**Welcome to Dormer.**\n\nClick anywhere on a page to start typing. Drag a box by the bar on top to move it, "
+                  u"or by its right edge to make it wider.\n\nThere is no save button: everything is saved as you go."_s}}};
+    return createPage(sec, u"Welcome"_s, objects).isValid();
+}
+
+// ---- lookup ----
+Library::Node *Library::findByPath(Node *from, const QString &path) const
+{
+    if (from != m_root.get() && from->path == path)
+        return from;
+    for (auto &c : from->children)
+        if (Node *n = findByPath(c.get(), path))
+            return n;
+    return nullptr;
+}
+
+Library::Node *Library::ancestor(Node *n, Kind kind)
+{
+    while (n && n->kind != kind)
+        n = n->parent;
+    // the invisible root has kind Notebook but no path
+    return (n && !n->path.isEmpty()) ? n : nullptr;
+}
+
+QModelIndex Library::indexForPath(const QString &path) const
+{
+    if (path.isEmpty())
+        return {};
+    return indexOf(findByPath(m_root.get(), QDir::cleanPath(path)));
+}
+
+QString Library::pathForId(const QString &id) const
+{
+    if (id.isEmpty())
+        return {};
+    std::function<Node *(Node *)> find = [&](Node *n) -> Node * {
+        if (n != m_root.get() && n->id == id)
+            return n;
+        for (auto &c : n->children)
+            if (Node *f = find(c.get()))
+                return f;
+        return nullptr;
+    };
+    const Node *n = find(m_root.get());
+    return n ? n->path : QString();
+}
+
+QString Library::whereOf(const Node *n)
+{
+    // notebook › group › section of a page (or the containers above a section/group)
+    QStringList parts;
+    for (const Node *p = n->parent; p && !p->path.isEmpty(); p = p->parent)
+        if (p->kind != Page)
+            parts.prepend(p->name);
+    return parts.join(u"  ›  "_s);
+}
+
+QVariantMap Library::describeId(const QString &id) const
+{
+    if (id.isEmpty())
+        return {};
+    std::function<const Node *(const Node *)> find = [&](const Node *n) -> const Node * {
+        if (n != m_root.get() && n->id.compare(id, Qt::CaseInsensitive) == 0)
+            return n;
+        for (const auto &c : n->children)
+            if (const Node *f = find(c.get()))
+                return f;
+        return nullptr;
+    };
+    const Node *n = find(m_root.get());
+    if (!n)
+        return {};
+    static const char *names[] = {"notebook", "section", "page", "group"};
+    return {{u"id"_s, n->id}, {u"kind"_s, QString::fromLatin1(names[n->kind])}, {u"name"_s, n->name},
+            {u"path"_s, n->path}, {u"where"_s, whereOf(n)}};
+}
+
+QVariantList Library::pageList() const
+{
+    QVariantList out;
+    std::function<void(const Node *, int)> walk = [&](const Node *n, int depth) {
+        for (const auto &c : n->children) {
+            if (c->kind == Page)
+                out.append(QVariantMap{{u"id"_s, c->id}, {u"title"_s, c->name}, {u"path"_s, c->path},
+                                       {u"where"_s, whereOf(c.get())}, {u"depth"_s, depth}});
+            walk(c.get(), c->kind == Page ? depth + 1 : 0);
+        }
+    };
+    walk(m_root.get(), 0);
+    return out;
+}
+
+QModelIndex Library::notebookOf(const QModelIndex &index) const
+{
+    return indexOf(ancestor(nodeAt(index), Notebook));
+}
+
+QModelIndex Library::sectionOf(const QModelIndex &index) const
+{
+    return indexOf(ancestor(nodeAt(index), Section));
+}
+
+QModelIndex Library::firstPage(const QModelIndex &index) const
+{
+    std::function<Node *(Node *)> dfs = [&](Node *n) -> Node * {
+        if (n->kind == Page)
+            return n;
+        for (auto &c : n->children)
+            if (Node *f = dfs(c.get()))
+                return f;
+        return nullptr;
+    };
+    Node *start = index.isValid() ? nodeAt(index) : m_root.get();
+    return start ? indexOf(dfs(start)) : QModelIndex();
+}
+
+QModelIndex Library::firstIndex() const
+{
+    return index(0, 0);
+}
+
+int Library::kindAt(const QModelIndex &index) const
+{
+    const Node *n = nodeAt(index);
+    return n ? int(n->kind) : -1;
+}
+
+QString Library::pathAt(const QModelIndex &index) const
+{
+    const Node *n = nodeAt(index);
+    return n ? n->path : QString();
+}
+
+QString Library::nameAt(const QModelIndex &index) const
+{
+    const Node *n = nodeAt(index);
+    return n ? n->name : QString();
+}
+
+QString Library::idAt(const QModelIndex &index) const
+{
+    const Node *n = nodeAt(index);
+    return n ? n->id : QString();
+}
+
+static bool removeFromOrder(const QString &jsonPath, const QString &key, const QStringList &ids)
+{
+    QJsonObject obj = Storage::readJson(jsonPath);
+    QJsonArray arr = obj.value(key).toArray();
+    QJsonArray kept;
+    for (const QJsonValue &v : arr)
+        if (!ids.contains(v.toString()))
+            kept.append(v);
+    obj.insert(key, kept);
+    return Storage::writeJson(jsonPath, obj);
+}
+
+QString Library::renameNode(const QModelIndex &index, const QString &name)
+{
+    Node *n = nodeAt(index);
+    const QString display = name.trimmed();
+    if (!n || display.isEmpty())
+        return n ? n->path : QString();
+    QString newPath = n->path;
+    if (n->kind == Page) {
+        QJsonObject obj = Storage::readJson(n->path);
+        obj.insert(u"title"_s, display);
+        obj.insert(u"modified"_s, Storage::nowIso());
+        const QString wanted = QFileInfo(n->path).absolutePath() + u'/' + Storage::pageFileName(display, n->id);
+        if (wanted != n->path && !QFile::exists(wanted)) {
+            if (!Storage::writeJson(n->path, obj) || !Storage::movePageFiles(n->path, wanted))
+                return n->path;
+            newPath = wanted;
+        } else if (!Storage::writeJson(n->path, obj)) {
+            return n->path;
+        }
+    } else {
+        const QString file = metaFile(n);
+        QJsonObject obj = Storage::readJson(file);
+        obj.insert(u"name"_s, display);
+        if (!Storage::writeJson(file, obj))
+            return n->path;
+        QDir parentDir = QFileInfo(n->path).dir();
+        const QString base = Storage::sanitize(display, n->kind == Notebook ? u"Notebook"_s : n->kind == Group ? u"Group"_s : u"Section"_s);
+        if (base != QFileInfo(n->path).fileName()) {
+            const QString target = parentDir.filePath(Storage::uniqueName(parentDir, base));
+            if (QDir().rename(n->path, target))
+                newPath = QDir::cleanPath(target);
+        }
+    }
+    reload();
+    return newPath;
+}
+
+bool Library::removeNode(const QModelIndex &index)
+{
+    Node *n = nodeAt(index);
+    if (!n)
+        return false;
+    Node *nb = ancestor(n, Notebook);
+    const QString trashParent = n->kind == Notebook ? m_rootPath : (nb ? nb->path : QString());
+    if (trashParent.isEmpty())
+        return false;
+    QDir trash(trashParent + u"/_trash"_s);
+    trash.mkpath(u"."_s);
+
+    bool ok = true;
+    if (n->kind == Page) {
+        QStringList ids;
+        const QString fromSection = QDir(nb->path).relativeFilePath(ancestor(n, Section)->path); // "Group/Section" for grouped sections
+        const QString at = Storage::nowIso();
+        std::function<void(Node *)> collect = [&](Node *p) {
+            ids << p->id;
+            QJsonObject obj = Storage::readJson(p->path);
+            obj.insert(u"trash"_s, QJsonObject{{u"from"_s, fromSection}, {u"at"_s, at}});
+            Storage::writeJson(p->path, obj);
+            const QFileInfo fi(p->path);
+            const QString stem = fi.fileName().chopped(int(qstrlen(Storage::PageSuffix)));
+            ok &= Storage::movePageFiles(p->path, trash.filePath(Storage::uniqueName(trash, stem, QLatin1String(Storage::PageSuffix))));
+            for (auto &c : p->children)
+                collect(c.get());
+        };
+        collect(n);
+        if (Node *sec = ancestor(n, Section))
+            removeFromOrder(sec->path + u'/' + QLatin1String(Storage::SectionFile), u"pages"_s, ids);
+    } else {
+        const QString id = n->id;
+        const QString meta_ = metaFile(n);
+        Node *container = n->parent;
+        QJsonObject meta = Storage::readJson(meta_);
+        meta.insert(u"trash"_s, QJsonObject{{u"at"_s, Storage::nowIso()}});
+        Storage::writeJson(meta_, meta);
+        ok = QDir().rename(n->path, trash.filePath(Storage::uniqueName(trash, QFileInfo(n->path).fileName())));
+        if (ok && n->kind != Notebook && container)
+            removeFromOrder(metaFile(container), u"sections"_s, {id});
+    }
+    reload();
+    if (!ok)
+        Q_EMIT errorOccurred(u"Some files could not be moved to the trash"_s);
+    return ok;
+}
+
+// ---- structure ----
+std::unique_ptr<Library::Node> Library::detach(Node *n)
+{
+    auto &kids = n->parent->children;
+    for (auto it = kids.begin(); it != kids.end(); ++it) {
+        if (it->get() == n) {
+            auto owned = std::move(*it);
+            kids.erase(it);
+            return owned;
+        }
+    }
+    return {};
+}
+
+bool Library::writeOrder(Node *n)
+{
+    if (!n)
+        return false;
+    if (n == m_root.get()) {
+        QJsonArray ids;
+        for (auto &c : n->children)
+            ids.append(c->id);
+        const QString file = m_rootPath + u'/' + QLatin1String(Storage::LibraryFile);
+        QJsonObject obj = Storage::readJson(file);
+        obj.insert(u"format"_s, u"dormer-library/1"_s);
+        obj.insert(u"notebooks"_s, ids);
+        return Storage::writeJson(file, obj);
+    }
+    if (n->kind == Notebook || n->kind == Group) {
+        QJsonArray ids;
+        for (auto &c : n->children)
+            ids.append(c->id);
+        const QString file = metaFile(n);
+        QJsonObject obj = Storage::readJson(file);
+        obj.insert(u"sections"_s, ids);
+        return Storage::writeJson(file, obj);
+    }
+    Node *sec = ancestor(n, Section);
+    if (!sec)
+        return false;
+    QJsonArray ids;
+    std::function<void(Node *)> dfs = [&](Node *p) {
+        for (auto &c : p->children) {
+            ids.append(c->id);
+            dfs(c.get());
+        }
+    };
+    dfs(sec);
+    const QString file = sec->path + u'/' + QLatin1String(Storage::SectionFile);
+    QJsonObject obj = Storage::readJson(file);
+    obj.insert(u"pages"_s, ids);
+    return Storage::writeJson(file, obj);
+}
+
+bool Library::setPageParent(Node *page, const QString &parentId)
+{
+    QJsonObject obj = Storage::readJson(page->path);
+    obj.insert(u"parent"_s, parentId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(parentId));
+    page->parentPageId = parentId;
+    return Storage::writeJson(page->path, obj);
+}
+
+bool Library::moveNode(const QModelIndex &index, int toRow)
+{
+    Node *n = nodeAt(index);
+    if (!n || n->kind == Notebook || !n->parent)
+        return false;
+    Node *parent = n->parent;
+    toRow = std::clamp(toRow, 0, int(parent->children.size()) - 1);
+    if (toRow == n->row())
+        return true;
+    auto owned = detach(n);
+    parent->children.insert(parent->children.begin() + toRow, std::move(owned));
+    const bool ok = writeOrder(parent);
+    reload();
+    return ok;
+}
+
+bool Library::placePageBefore(const QString &pagePath, const QString &beforePath)
+{
+    Node *page = findByPath(m_root.get(), QDir::cleanPath(pagePath));
+    if (!page || page->kind != Page)
+        return false;
+    Node *sec = ancestor(page, Section);
+    Node *before = beforePath.isEmpty() ? nullptr : findByPath(m_root.get(), QDir::cleanPath(beforePath));
+    if (before == page)
+        return true;
+    if (before && (before->kind != Page || ancestor(before, Section) != sec))
+        return false;
+    // can't drop a page inside its own subtree
+    for (Node *p = before; p; p = p->parent)
+        if (p == page)
+            return false;
+    auto owned = detach(page);
+    Node *newParent = before ? before->parent : sec;
+    if (before) {
+        const int row = before->row();
+        newParent->children.insert(newParent->children.begin() + row, std::move(owned));
+    } else {
+        newParent->children.push_back(std::move(owned));
+    }
+    page->parent = newParent;
+    bool ok = setPageParent(page, newParent->kind == Page ? newParent->id : QString());
+    ok &= writeOrder(sec);
+    reload();
+    return ok;
+}
+
+bool Library::changePageLevel(const QModelIndex &index, int delta)
+{
+    Node *page = nodeAt(index);
+    if (!page || page->kind != Page)
+        return false;
+    Node *sec = ancestor(page, Section);
+    if (delta > 0) {
+        const int row = page->row();
+        if (row == 0)
+            return false; // nothing above to nest under
+        Node *newParent = page->parent->children[row - 1].get();
+        auto owned = detach(page);
+        newParent->children.push_back(std::move(owned));
+        page->parent = newParent;
+        setPageParent(page, newParent->id);
+    } else {
+        Node *oldParent = page->parent;
+        if (oldParent->kind != Page)
+            return false; // already top level
+        Node *grand = oldParent->parent;
+        const int at = oldParent->row() + 1;
+        auto owned = detach(page);
+        grand->children.insert(grand->children.begin() + at, std::move(owned));
+        page->parent = grand;
+        setPageParent(page, grand->kind == Page ? grand->id : QString());
+    }
+    const bool ok = writeOrder(sec);
+    reload();
+    return ok;
+}
+
+QString Library::movePageToSection(const QModelIndex &pageIndex, const QModelIndex &sectionIndex)
+{
+    Node *page = nodeAt(pageIndex);
+    Node *target = ancestor(nodeAt(sectionIndex), Section);
+    if (!page || page->kind != Page || !target)
+        return {};
+    Node *from = ancestor(page, Section);
+    if (from == target)
+        return page->path;
+    QDir dir(target->path);
+    const QString fromRoot = Storage::notebookRootFor(page->path);
+    const QString toRoot = Storage::notebookRootFor(dir.filePath(QLatin1String(Storage::SectionFile)));
+    QString newTopPath;
+    QStringList ids;
+    bool ok = true;
+    std::function<void(Node *, bool)> moveFiles = [&](Node *p, bool top) {
+        ids << p->id;
+        const QString stem = QFileInfo(p->path).fileName().chopped(int(qstrlen(Storage::PageSuffix)));
+        const QString dest = dir.filePath(Storage::uniqueName(dir, stem, QLatin1String(Storage::PageSuffix)));
+        if (top) {
+            QJsonObject obj = Storage::readJson(p->path);
+            obj.insert(u"parent"_s, QJsonValue(QJsonValue::Null));
+            ok &= Storage::writeJson(p->path, obj);
+            newTopPath = QDir::cleanPath(dest);
+        }
+        ok &= Storage::copyPageAssets(p->path, fromRoot, toRoot); // images go along to a new notebook
+        ok &= Storage::movePageFiles(p->path, dest);
+        for (auto &c : p->children)
+            moveFiles(c.get(), false);
+    };
+    moveFiles(page, true);
+    removeFromOrder(from->path + u'/' + QLatin1String(Storage::SectionFile), u"pages"_s, ids);
+    for (const QString &id : std::as_const(ids))
+        appendToOrder(target->path + u'/' + QLatin1String(Storage::SectionFile), u"pages"_s, id);
+    reload();
+    if (!ok)
+        Q_EMIT errorOccurred(u"Some files could not be moved"_s);
+    return newTopPath;
+}
+
+// ---- drag and drop ----
+namespace {
+// Page history lives per notebook (.history/<page id>): take it along when a page changes notebook.
+void moveHistory(const QStringList &pageIds, const QString &fromRoot, const QString &toRoot)
+{
+    if (QDir(fromRoot) == QDir(toRoot))
+        return;
+    QDir to(toRoot + u"/.history"_s);
+    for (const QString &id : pageIds) {
+        const QString src = fromRoot + u"/.history/"_s + id;
+        if (id.isEmpty() || !QDir(src).exists() || QDir(to.filePath(id)).exists())
+            continue;
+        to.mkpath(u"."_s);
+        QDir().rename(src, to.filePath(id));
+    }
+}
+}
+
+QString Library::movePage(const QString &pagePath, const QString &sectionPath, const QString &beforePath)
+{
+    Node *page = findByPath(m_root.get(), QDir::cleanPath(pagePath));
+    Node *target = findByPath(m_root.get(), QDir::cleanPath(sectionPath));
+    if (!page || page->kind != Page || !target || target->kind != Section)
+        return {};
+    QString path = page->path;
+    if (ancestor(page, Section) != target) {
+        QStringList ids;
+        std::function<void(Node *)> collect = [&](Node *p) {
+            ids << p->id;
+            for (auto &c : p->children)
+                collect(c.get());
+        };
+        collect(page);
+        const QString fromRoot = ancestor(page, Notebook)->path;
+        const QString toRoot = ancestor(target, Notebook)->path;
+        path = movePageToSection(indexOf(page), indexOf(target));
+        if (path.isEmpty())
+            return {};
+        moveHistory(ids, fromRoot, toRoot);
+    }
+    if (!beforePath.isEmpty())
+        placePageBefore(path, beforePath);
+    return path;
+}
+
+bool Library::resolveDrop(Node *n, Node *ref, int where, Node **container, int *row) const
+{
+    if (n && ref && n->kind == Notebook && n != m_root.get()) {
+        // notebooks: only reordered among themselves
+        if (ref->kind != Notebook || ref == m_root.get() || where == Into)
+            return false;
+        int r = ref->row() + (where == After ? 1 : 0);
+        if (n->row() < r)
+            --r;
+        *container = m_root.get();
+        *row = r;
+        return true;
+    }
+    if (!n || !ref || (n->kind != Section && n->kind != Group))
+        return false;
+    Node *c = nullptr;
+    int r = 0;
+    if (where == Into) {
+        if (ref->kind != Notebook && ref->kind != Group)
+            return false;
+        c = ref;
+        r = int(c->children.size());
+    } else {
+        if (ref->kind != Section && ref->kind != Group)
+            return false;
+        c = ref->parent;
+        r = ref->row() + (where == After ? 1 : 0);
+    }
+    // never into itself or its own subtree
+    for (Node *p = c; p; p = p->parent)
+        if (p == n)
+            return false;
+    if (n->parent == c && n->row() < r)
+        --r; // it leaves its old slot first
+    *container = c;
+    *row = r;
+    return true;
+}
+
+bool Library::canMoveContainerItem(const QString &path, const QString &refPath, int where) const
+{
+    Node *c = nullptr;
+    int r = 0;
+    return resolveDrop(findByPath(m_root.get(), QDir::cleanPath(path)), findByPath(m_root.get(), QDir::cleanPath(refPath)), where, &c, &r);
+}
+
+QString Library::moveContainerItem(const QString &path, const QString &refPath, int where)
+{
+    Node *n = findByPath(m_root.get(), QDir::cleanPath(path));
+    Node *ref = findByPath(m_root.get(), QDir::cleanPath(refPath));
+    Node *container = nullptr;
+    int row = 0;
+    if (!resolveDrop(n, ref, where, &container, &row))
+        return {};
+    Node *oldContainer = n->parent;
+    QString newPath = n->path;
+    if (container != oldContainer) {
+        // the folder moves: into the new notebook/group's folder
+        QDir dest(container->path);
+        const QString target = QDir::cleanPath(dest.filePath(Storage::uniqueName(dest, QFileInfo(n->path).fileName())));
+        const QString fromRoot = ancestor(n, Notebook)->path;
+        const QString toRoot = ancestor(container, Notebook)->path;
+        if (!QDir().rename(n->path, target)) {
+            Q_EMIT errorOccurred(u"Could not move %1"_s.arg(n->name));
+            return {};
+        }
+        newPath = target;
+        if (fromRoot != toRoot) {
+            // pictures and history come along to the other notebook
+            QStringList ids;
+            std::function<void(Node *, const QString &)> pages = [&](Node *p, const QString &dir) {
+                for (auto &c : p->children) {
+                    if (c->kind == Page) {
+                        ids << c->id;
+                        Storage::copyPageAssets(dir + u'/' + QFileInfo(c->path).fileName(), fromRoot, toRoot);
+                        pages(c.get(), dir);
+                    } else {
+                        pages(c.get(), dir + u'/' + QFileInfo(c->path).fileName());
+                    }
+                }
+            };
+            pages(n, target);
+            moveHistory(ids, fromRoot, toRoot);
+        }
+    }
+    auto owned = detach(n);
+    n->parent = container;
+    container->children.insert(container->children.begin() + std::clamp(row, 0, int(container->children.size())), std::move(owned));
+    bool ok = writeOrder(container);
+    if (oldContainer != container)
+        ok &= writeOrder(oldContainer);
+    reload();
+    if (!ok)
+        Q_EMIT errorOccurred(u"Could not save the new order"_s);
+    return newPath;
+}
+
+// ---- trash ----
+QVariantList Library::trashItems() const
+{
+    QVariantList out;
+    auto scan = [&](const QString &trashDir, const QString &notebookName) {
+        QDir d(trashDir);
+        if (!d.exists())
+            return;
+        for (const QString &f : d.entryList({u"*"_s + QLatin1String(Storage::PageSuffix)}, QDir::Files, QDir::Time)) {
+            const QJsonObject o = Storage::readJson(d.filePath(f));
+            out.append(QVariantMap{{u"name"_s, o.value(u"title"_s).toString(f)}, {u"kind"_s, int(Page)},
+                                   {u"path"_s, d.filePath(f)}, {u"notebook"_s, notebookName},
+                                   {u"trashed"_s, o.value(u"trash"_s).toObject().value(u"at"_s).toString()}});
+        }
+        for (const QString &sub : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time)) {
+            const QString p = d.filePath(sub);
+            const bool isSection = QFile::exists(p + u'/' + QLatin1String(Storage::SectionFile));
+            const bool isGroup = QFile::exists(p + u'/' + QLatin1String(Storage::GroupFile));
+            const QJsonObject o = Storage::readJson(p + u'/' + QLatin1String(isSection ? Storage::SectionFile : isGroup ? Storage::GroupFile : Storage::NotebookFile));
+            out.append(QVariantMap{{u"name"_s, o.value(u"name"_s).toString(sub)}, {u"kind"_s, int(isSection ? Section : isGroup ? Group : Notebook)},
+                                   {u"path"_s, p}, {u"notebook"_s, notebookName},
+                                   {u"trashed"_s, o.value(u"trash"_s).toObject().value(u"at"_s).toString()}});
+        }
+    };
+    scan(m_rootPath + u"/_trash"_s, QString());
+    for (auto &nb : m_root->children)
+        scan(nb->path + u"/_trash"_s, nb->name);
+    return out;
+}
+
+QString Library::restoreFromTrash(const QString &trashPath)
+{
+    const QFileInfo fi(trashPath);
+    QDir trashDir = fi.dir();
+    QDir home = trashDir; // the folder that holds _trash: a notebook, or the library root
+    home.cdUp();
+    QString result;
+    if (fi.isFile()) {
+        // page: back into the section it came from, else the notebook's first section
+        QJsonObject obj = Storage::readJson(trashPath);
+        const QString fromSection = obj.value(u"trash"_s).toObject().value(u"from"_s).toString();
+        obj.remove(u"trash"_s);
+        QString secDir = home.filePath(fromSection);
+        if (fromSection.isEmpty() || !QFile::exists(secDir + u'/' + QLatin1String(Storage::SectionFile))) {
+            secDir.clear();
+            // the notebook's first section, also looking inside groups
+            std::function<Node *(Node *)> firstSection = [&](Node *c) -> Node * {
+                for (auto &k : c->children) {
+                    if (k->kind == Section)
+                        return k.get();
+                    if (k->kind == Group)
+                        if (Node *s = firstSection(k.get()))
+                            return s;
+                }
+                return nullptr;
+            };
+            if (Node *nb = findByPath(m_root.get(), QDir::cleanPath(home.absolutePath())))
+                if (Node *s = firstSection(nb))
+                    secDir = s->path;
+        }
+        if (secDir.isEmpty()) {
+            Q_EMIT errorOccurred(u"No section to restore the page into"_s);
+            return {};
+        }
+        // its parent may not exist any more; Library::loadSection then shows it at top level
+        QDir sd(secDir);
+        const QString stem = fi.fileName().chopped(int(qstrlen(Storage::PageSuffix)));
+        result = sd.filePath(Storage::uniqueName(sd, stem, QLatin1String(Storage::PageSuffix)));
+        if (!Storage::writeJson(trashPath, obj) || !Storage::movePageFiles(trashPath, result))
+            return {};
+        appendToOrder(secDir + u'/' + QLatin1String(Storage::SectionFile), u"pages"_s, obj.value(u"id"_s).toString());
+    } else {
+        const bool isSection = QFile::exists(trashPath + u'/' + QLatin1String(Storage::SectionFile));
+        const bool isGroup = QFile::exists(trashPath + u'/' + QLatin1String(Storage::GroupFile));
+        const QString mf = trashPath + u'/' + QLatin1String(isSection ? Storage::SectionFile : isGroup ? Storage::GroupFile : Storage::NotebookFile);
+        QJsonObject meta = Storage::readJson(mf);
+        meta.remove(u"trash"_s);
+        Storage::writeJson(mf, meta);
+        result = home.filePath(Storage::uniqueName(home, fi.fileName()));
+        if (!QDir().rename(trashPath, result))
+            return {};
+        if (isSection || isGroup)
+            appendToOrder(home.filePath(QLatin1String(Storage::NotebookFile)), u"sections"_s, meta.value(u"id"_s).toString());
+    }
+    reload();
+    return QDir::cleanPath(result);
+}
+
+bool Library::deleteFromTrash(const QString &trashPath)
+{
+    const QFileInfo fi(trashPath);
+    if (fi.dir().dirName() != u"_trash"_s)
+        return false; // only ever delete inside a trash folder
+    if (fi.isFile()) {
+        Storage::removePageFiles(trashPath);
+        return !QFile::exists(trashPath);
+    }
+    return QDir(trashPath).removeRecursively();
+}
+
+void Library::pageRenamed(const QString &oldPath, const QString &newPath, const QString &title)
+{
+    Node *n = findByPath(m_root.get(), QDir::cleanPath(oldPath));
+    if (!n)
+        return;
+    n->path = QDir::cleanPath(newPath);
+    n->name = title.trimmed().isEmpty() ? kUntitledPage : title.trimmed();
+    const QModelIndex idx = indexOf(n);
+    Q_EMIT dataChanged(idx, idx);
+}

@@ -1,0 +1,124 @@
+# Core sources: Qt-only, no KDE, no D-Bus, so they build on Linux, Windows and Android.
+set(DORMER_CORE_SOURCES
+    core/ulid.cpp core/ulid.h
+    core/storage.cpp core/storage.h
+    core/library.cpp core/library.h
+    core/pagedocument.cpp core/pagedocument.h
+    core/searchindex.cpp core/searchindex.h
+    core/pagehistory.cpp core/pagehistory.h
+    core/tags.cpp core/tags.h
+    core/links.cpp core/links.h
+    core/styledtext.cpp core/styledtext.h
+    core/printout.cpp core/printout.h
+    core/onenoteimport.cpp core/onenoteimport.h
+    core/nodelistmodel.cpp core/nodelistmodel.h
+)
+
+qt_add_executable(dormer main.cpp)
+
+qt_add_qml_module(dormer
+    URI Dormer
+    VERSION 1.0
+    QML_FILES
+        qml/Main.qml
+        qml/Sidebar.qml
+        qml/PageCanvas.qml
+        qml/TextBox.qml
+        qml/ImageBox.qml
+        qml/TableBox.qml
+        qml/TablePicker.qml
+        qml/SearchPopup.qml
+        qml/FindBar.qml
+        qml/CollapsedRail.qml
+        qml/NotebookTree.qml
+        qml/HistoryPanel.qml
+        qml/TagsPanel.qml
+        qml/LinksPanel.qml
+        qml/ColorSplitButton.qml
+        qml/FontButton.qml
+        qml/SizeButton.qml
+        qml/TagsDialog.qml
+        qml/HistoryTimeline.qml
+        qml/NavList.qml
+        qml/SectionTabs.qml
+        qml/FormatBar.qml
+        qml/SettingsPage.qml
+    SOURCES
+        ${DORMER_CORE_SOURCES}
+        ui/textbridge.cpp ui/textbridge.h
+        ui/textformatter.cpp ui/textformatter.h
+        ui/pagepattern.cpp ui/pagepattern.h
+        ui/inkcanvas.cpp ui/inkcanvas.h
+        ui/findhighlighter.cpp ui/findhighlighter.h
+        ui/linkhelper.cpp ui/linkhelper.h
+        ui/spelling.cpp ui/spelling.h
+)
+
+target_include_directories(dormer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/core ${CMAKE_CURRENT_SOURCE_DIR}/ui)
+target_compile_definitions(dormer PRIVATE DORMER_APP_ID="${DORMER_APP_ID}" DORMER_VERSION="${PROJECT_VERSION}")
+target_link_libraries(dormer PRIVATE
+    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Widgets Qt6::Sql
+    KF6::I18n KF6::CoreAddons KF6::I18nQml
+)
+# File printouts (optional: Qt PDF renders the pages)
+find_package(Qt6 QUIET COMPONENTS Pdf)
+if(TARGET Qt6::Pdf)
+    target_link_libraries(dormer PRIVATE Qt6::Pdf)
+    target_compile_definitions(dormer PRIVATE HAVE_QTPDF)
+endif()
+# Spell checking (optional: without Sonnet the Spelling singleton just reports itself unavailable)
+find_package(KF6Sonnet QUIET)
+if(KF6Sonnet_FOUND)
+    target_link_libraries(dormer PRIVATE KF6::SonnetCore)
+    target_compile_definitions(dormer PRIVATE HAVE_SONNET)
+endif()
+
+# App icon: themed install on Linux, plus a resource copy for Windows/Android window icons.
+qt_add_resources(dormer "appicon" PREFIX "/icons" BASE "${CMAKE_SOURCE_DIR}/data/icons"
+    FILES "${CMAKE_SOURCE_DIR}/data/icons/${DORMER_APP_ID}.svg")
+install(FILES
+    ${CMAKE_SOURCE_DIR}/data/icons/${DORMER_APP_ID}.svg
+    ${CMAKE_SOURCE_DIR}/data/icons/${DORMER_APP_ID}-stone-cracked.svg
+    ${CMAKE_SOURCE_DIR}/data/icons/${DORMER_APP_ID}-obsidian.svg
+    ${CMAKE_SOURCE_DIR}/data/icons/${DORMER_APP_ID}-obsidian-cracked.svg
+    DESTINATION ${KDE_INSTALL_FULL_ICONDIR}/hicolor/scalable/apps COMPONENT DormerIcons)
+
+install(TARGETS dormer ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
+configure_file(${DORMER_APP_ID}.desktop.in ${CMAKE_CURRENT_BINARY_DIR}/${DORMER_APP_ID}.desktop @ONLY)
+install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${DORMER_APP_ID}.desktop DESTINATION ${KDE_INSTALL_APPDIR})
+
+# OneNote import converter (importer/, Rust). Optional: built when cargo is found, placed next to the app binary.
+option(DORMER_ONENOTE_IMPORT "Build the OneNote import converter (needs Rust/cargo)" ON)
+if(DORMER_ONENOTE_IMPORT AND NOT ANDROID)
+    find_program(CARGO_EXECUTABLE cargo HINTS "$ENV{HOME}/.cargo/bin" "$ENV{USERPROFILE}/.cargo/bin")
+    if(CARGO_EXECUTABLE)
+        set(_imp_target_dir "${CMAKE_BINARY_DIR}/importer-target")
+        set(_imp_bin "${_imp_target_dir}/release/dormer-import${CMAKE_EXECUTABLE_SUFFIX}")
+        file(GLOB_RECURSE _imp_sources CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/importer/src/*.rs")
+        add_custom_command(
+            OUTPUT "${_imp_bin}"
+            COMMAND ${CMAKE_COMMAND} -E env CARGO_TARGET_DIR=${_imp_target_dir}
+                    ${CARGO_EXECUTABLE} build --release --quiet --manifest-path ${CMAKE_SOURCE_DIR}/importer/Cargo.toml
+            DEPENDS ${_imp_sources} "${CMAKE_SOURCE_DIR}/importer/Cargo.toml"
+            COMMENT "Building dormer-import (Rust)"
+            USES_TERMINAL VERBATIM)
+        add_custom_target(dormer-import ALL
+            COMMAND ${CMAKE_COMMAND} -E copy_if_different "${_imp_bin}" "$<TARGET_FILE_DIR:dormer>/"
+            DEPENDS "${_imp_bin}")
+        install(PROGRAMS "${_imp_bin}" DESTINATION ${KDE_INSTALL_BINDIR})
+        message(STATUS "OneNote import: enabled (${CARGO_EXECUTABLE})")
+    else()
+        message(STATUS "OneNote import: cargo not found, the converter is not built")
+    endif()
+endif()
+
+# Android packaging (see android/README.md and tools/android-build.sh). No effect on desktop builds.
+if(ANDROID)
+    include(ECMAddAndroidApk)
+    find_package(KF6KirigamiAddons 1.0 REQUIRED)
+    target_link_libraries(dormer PRIVATE KF6::Kirigami)
+    # Icons used by the QML (regenerated by tools/android-build.sh) are bundled into the APK.
+    include(${CMAKE_SOURCE_DIR}/android/breeze-icons.cmake)
+    kirigami_package_breeze_icons(ICONS ${KIRIGAMI_ADDONS_ICONS} ${DORMER_ANDROID_ICONS})
+    ecm_add_android_apk(dormer ANDROID_DIR ${CMAKE_SOURCE_DIR}/android/package)
+endif()

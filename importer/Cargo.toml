@@ -1,0 +1,22 @@
+[package]
+name = "dormer-import"
+version = "0.1.0"
+edition = "2024"
+license = "GPL-3.0-or-later"
+description = "Converts OneNote notebooks (.onetoc2 / .one / .onepkg) into Dormer's open notebook format"
+publish = false
+
+[dependencies]
+# MPL-2.0, https://github.com/msiemens/onenote.rs. Parses the formats Microsoft documents in [MS-ONESTORE]/[MS-ONE].
+onenote_parser = { version = "2.1.1", features = ["onepkg"] }
+typed-path = "0.12"
+serde_json = "1"          # default Map is a BTreeMap: keys come out sorted, like Dormer writes them
+sha2 = "0.10"
+imagesize = "0.13"
+getrandom = "0.3"
+serde = "1"
+time = "0.3"
+
+[profile.release]
+lto = "thin"
+strip = true
