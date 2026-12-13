@@ -31,6 +31,12 @@ Item {
     objectName: "table:" + objId
     x: posX
     y: posY
+    // lasso drag/resize preview (the move itself is saved on release)
+    transform: Translate {
+        readonly property point d: table.page.lassoOffset ? table.page.lassoOffset(table.objId, table.posX, table.posY) : Qt.point(0, 0)
+        x: d.x
+        y: d.y
+    }
     z: zOrder + (focusedCell >= 0 || table.activeFocus ? 100000 : 0)
     width: grid.width
     height: grid.height

@@ -44,6 +44,9 @@ QQC2.ToolBar {
     signal insertFileRequested()
     signal insertPrintoutRequested()
     readonly property bool inkTool: tool === "pen" || tool === "highlighter"
+    // lasso with strokes selected: the swatches restyle the selection ("pen"/"highlighter" palette)
+    property string restyleTool: ""
+    readonly property string paletteTool: inkTool ? tool : restyleTool
     readonly property bool inkSel: canvas && canvas.inkLayer ? canvas.inkLayer.hasSelection : false
 
     // ---- text styling (core/styledtext.h): presets; the colour buttons remember the last pick ----
@@ -181,6 +184,8 @@ QQC2.ToolBar {
         focusPolicy: Qt.NoFocus
         checkable: true
         checked: current
+        // clicking a checkable button breaks the binding; put it back (restyling a lasso selection checks nothing)
+        onToggled: checked = Qt.binding(() => sw.current)
         implicitWidth: implicitHeight
         contentItem: Item {
             Rectangle {
@@ -640,40 +645,40 @@ QQC2.ToolBar {
                 ToolChoice { key: "pen"; icon.name: "draw-freehand"; text: i18n("Pen"); tip: i18n("Pen (Ctrl+Alt+D)") }
                 ToolChoice { key: "highlighter"; icon.name: "draw-highlight"; text: i18n("Highlighter"); tip: i18n("Highlighter (Ctrl+Alt+H)") }
                 ToolChoice { key: "eraser"; icon.name: "draw-eraser"; text: i18n("Eraser"); tip: i18n("Stroke eraser (Ctrl+Alt+E); flipping a pen also erases") }
-                ToolChoice { key: "lasso"; icon.name: "edit-select-lasso"; text: i18n("Lasso"); tip: i18n("Lasso select (Ctrl+Alt+S): draw around ink or click a stroke, then drag it, or resize it from the corner") }
+                ToolChoice { key: "lasso"; icon.name: "edit-select-lasso"; text: i18n("Lasso"); tip: i18n("Lasso select (Ctrl+Alt+S): draw around ink, text or pictures (or click one), then drag, resize from the corner, or recolour ink") }
                 Sep { visible: bar.tool === "lasso" }
                 Btn {
                     visible: bar.tool === "lasso"
                     enabled: bar.inkSel
-                    icon.name: "edit-cut"; text: i18n("Cut Ink"); tip: i18n("Cut the selected ink (Ctrl+X)")
+                    icon.name: "edit-cut"; text: i18n("Cut Selection"); tip: i18n("Cut what the lasso selected (Ctrl+X)")
                     onClicked: bar.canvas.inkLayer.cutSelection()
                 }
                 Btn {
                     visible: bar.tool === "lasso"
                     enabled: bar.inkSel
-                    icon.name: "edit-copy"; text: i18n("Copy Ink"); tip: i18n("Copy the selected ink (Ctrl+C)")
+                    icon.name: "edit-copy"; text: i18n("Copy Selection"); tip: i18n("Copy what the lasso selected (Ctrl+C)")
                     onClicked: bar.canvas.inkLayer.copySelection()
                 }
                 Btn {
                     visible: bar.tool === "lasso"
                     enabled: bar.inkSel
-                    icon.name: "edit-duplicate"; text: i18n("Duplicate Ink"); tip: i18n("Duplicate the selected ink (Ctrl+D)")
+                    icon.name: "edit-duplicate"; text: i18n("Duplicate Selection"); tip: i18n("Duplicate what the lasso selected (Ctrl+D)")
                     onClicked: bar.canvas.inkLayer.duplicateSelection()
                 }
                 Btn {
                     visible: bar.tool === "lasso"
                     enabled: bar.inkSel
-                    icon.name: "edit-delete"; text: i18n("Delete Ink"); tip: i18n("Delete the selected ink (Delete)")
+                    icon.name: "edit-delete"; text: i18n("Delete Selection"); tip: i18n("Delete what the lasso selected (Delete)")
                     onClicked: bar.canvas.inkLayer.deleteSelection()
                 }
                 Btn {
                     visible: bar.tool === "lasso"
-                    icon.name: "edit-select-all"; text: i18n("Select All Ink"); tip: i18n("Select all the ink on the page (Ctrl+A)")
+                    icon.name: "edit-select-all"; text: i18n("Select Everything"); tip: i18n("Select all ink, text, pictures and tables on the page (Ctrl+A)")
                     onClicked: bar.canvas.inkLayer.selectAll()
                 }
-                Sep { visible: bar.inkTool }
+                Sep { visible: bar.paletteTool !== "" }
                 Repeater {
-                    model: bar.inkTool ? (bar.tool === "pen" ? bar.penColors : bar.highlighterColors) : []
+                    model: bar.paletteTool === "pen" ? bar.penColors : bar.paletteTool === "highlighter" ? bar.highlighterColors : []
                     Swatch {
                         required property var modelData
                         swatch: modelData.key === "custom" ? bar.currentCustomColor : modelData.color
@@ -682,9 +687,9 @@ QQC2.ToolBar {
                         onClicked: modelData.key === "custom" ? bar.customColorRequested() : bar.colorPicked(modelData.key)
                     }
                 }
-                Sep { visible: bar.inkTool }
+                Sep { visible: bar.paletteTool !== "" }
                 Repeater {
-                    model: bar.inkTool ? (bar.tool === "pen" ? bar.penWidths : bar.highlighterWidths) : []
+                    model: bar.paletteTool === "pen" ? bar.penWidths : bar.paletteTool === "highlighter" ? bar.highlighterWidths : []
                     QQC2.ToolButton {
                         id: wb
                         required property var modelData
@@ -696,13 +701,16 @@ QQC2.ToolBar {
                             Rectangle {
                                 anchors.centerIn: parent
                                 width: Kirigami.Units.iconSizes.small + 2
-                                height: Math.max(1.5, Math.min(Kirigami.Units.iconSizes.small, wb.modelData.key * (bar.tool === "pen" ? 1.2 : 0.45)))
+                                height: Math.max(1.5, Math.min(Kirigami.Units.iconSizes.small, wb.modelData.key * (bar.paletteTool === "pen" ? 1.2 : 0.45)))
                                 radius: height / 2
                                 color: Kirigami.Theme.textColor
-                                opacity: bar.tool === "pen" ? 1 : 0.6
+                                opacity: bar.paletteTool === "pen" ? 1 : 0.6
                             }
                         }
-                        onClicked: bar.widthPicked(modelData.key)
+                        onClicked: {
+                            bar.widthPicked(modelData.key)
+                            checked = Qt.binding(() => bar.currentWidth === wb.modelData.key)
+                        }
                         QQC2.ToolTip.text: modelData.label
                         QQC2.ToolTip.visible: hovered
                         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
@@ -713,7 +721,7 @@ QQC2.ToolBar {
                     leftPadding: Kirigami.Units.largeSpacing
                     text: bar.tool === "eraser" ? i18n("Drag over strokes to remove them")
                         : bar.tool === "lasso" ? (bar.inkSel ? i18n("Drag to move · corner to resize · arrows nudge")
-                                                             : i18n("Draw around ink to select it"))
+                                                             : i18n("Draw around ink, text or pictures to select them"))
                         : i18n("Pick a pen to draw")
                     opacity: 0.7
                 }

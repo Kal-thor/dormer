@@ -12,7 +12,9 @@
 #include "storage.h"
 #include "ulid.h"
 
+#include <QBuffer>
 #include <QDir>
+#include <QImage>
 #include <QFile>
 #include <QJsonArray>
 #include <QSignalSpy>
@@ -536,6 +538,121 @@ private Q_SLOTS:
         again.setPath(doc.path());
         QCOMPARE(again.strokeCount(), 2);
         QCOMPARE(again.strokesBounds({b}), doc.strokesBounds({b}));
+    }
+
+    // Lasso with boxes: strokes and objects move, delete, copy and paste together; ink restyles; pictures follow
+    // a paste into another notebook.
+    void lassoMixed()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex sec = lib.createSection(lib.createNotebook(u"NB"_s), u"S"_s);
+        const QModelIndex sec2 = lib.createSection(lib.createNotebook(u"Other"_s), u"S2"_s);
+        const QString path = lib.pathAt(lib.createPage(sec, u"Mixed"_s));
+        const QString path2 = lib.pathAt(lib.createPage(sec2, u"Target"_s));
+        PageDocument doc;
+        doc.setPath(path);
+        const QString text = doc.addTextBox(100, 100, 200);
+        doc.setMarkdown(text, u"hello"_s);
+        QImage px(40, 20, QImage::Format_RGB32);
+        px.fill(Qt::red);
+        QByteArray png;
+        QBuffer buf(&png);
+        buf.open(QIODevice::WriteOnly);
+        px.save(&buf, "PNG");
+        const QString pic = doc.addImageData(png, u"png"_s, px.size(), 300, 100);
+        QVERIFY(!pic.isEmpty());
+        PageDocument::Stroke s;
+        s.tool = u"pen"_s;
+        s.color = QColor(u"#202020"_s);
+        s.width = 2.5;
+        s.pts = {100, 300, .5f, 0, 200, 300, .5f, 10};
+        doc.addStroke(s);
+        PageDocument::Stroke h = s;
+        h.tool = u"highlighter"_s;
+        h.width = 18;
+        h.pts = {100, 340, 1, 0, 200, 340, 1, 10};
+        doc.addStroke(h);
+        const QString pen = doc.strokes().at(0).id, hl = doc.strokes().at(1).id;
+
+        // the object rule: most of the rectangle inside the loop
+        const QPolygonF loop({QPointF(50, 50), QPointF(260, 50), QPointF(260, 200), QPointF(50, 200)});
+        QVERIFY(PageDocument::rectInPolygon(QRectF(100, 100, 120, 40), loop));
+        QVERIFY(!PageDocument::rectInPolygon(QRectF(200, 100, 200, 40), loop)); // mostly outside
+        QVERIFY(!PageDocument::rectInPolygon(QRectF(600, 600, 10, 10), loop));
+
+        // move everything as one undo step
+        const qreal picW = doc.data(doc.index(doc.rowOf(pic)), PageDocument::BoxWidthRole).toReal();
+        const QRectF penBefore = doc.strokesBounds({pen}), hlBefore = doc.strokesBounds({hl});
+        doc.transformSelection({pen}, {text, pic}, QTransform::fromTranslate(10, 20));
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosXRole).toReal(), 110.0);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(pic)), PageDocument::PosYRole).toReal(), 120.0);
+        QCOMPARE(doc.strokesBounds({pen}), penBefore.translated(10, 20));
+        QCOMPARE(doc.strokesBounds({hl}), hlBefore); // not selected
+        doc.undo();
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosXRole).toReal(), 100.0);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(pic)), PageDocument::PosYRole).toReal(), 100.0);
+        QCOMPARE(doc.markdownOf(text), u"hello"_s);
+
+        // resize: pictures scale, text boxes only move, about the anchor
+        doc.transformSelection({}, {text, pic}, QTransform().translate(100, 100).scale(2, 2).translate(-100, -100), 2);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(pic)), PageDocument::PosXRole).toReal(), 500.0);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(pic)), PageDocument::BoxWidthRole).toReal(), std::round(picW * 2));
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::BoxWidthRole).toReal(), 200.0);
+        doc.undo();
+
+        // restyle: colour for all selected strokes, width only for the named tool
+        doc.setStrokeStyle({pen, hl}, QColor(u"#d93b3b"_s), 4, u"pen"_s);
+        QCOMPARE(doc.strokes().at(0).color, QColor(u"#d93b3b"_s));
+        QCOMPARE(doc.strokes().at(1).color, QColor(u"#d93b3b"_s));
+        QCOMPARE(doc.strokes().at(0).width, 4.0);
+        QCOMPARE(doc.strokes().at(1).width, 18.0);
+        QSignalSpy inkSpy(&doc, &PageDocument::strokesChanged);
+        doc.undo(); // one step for both, and the ink layer hears about it
+        QCOMPARE(inkSpy.count(), 1);
+        QCOMPARE(doc.strokes().at(0).color, QColor(u"#202020"_s));
+        QCOMPARE(doc.strokes().at(0).width, 2.5);
+        const bool couldUndo = doc.canUndo();
+        doc.setStrokeStyle({pen}, QColor(u"#202020"_s)); // no change: no undo step
+        QCOMPARE(doc.canUndo(), couldUndo);
+
+        // copy + paste on the same page: new ids, objects on top, one undo step
+        const QJsonObject sel = doc.selectionJson({pen}, {text, pic});
+        QCOMPARE(sel.value(u"objects"_s).toArray().size(), 2);
+        const int rows = doc.rowCount();
+        const QVariantMap ids = doc.insertSelection(sel, QPointF(16, 16));
+        QCOMPARE(ids.value(u"objects"_s).toStringList().size(), 2);
+        QCOMPARE(ids.value(u"strokes"_s).toStringList().size(), 1);
+        QCOMPARE(doc.rowCount(), rows + 2);
+        const QString textCopy = ids.value(u"objects"_s).toStringList().first();
+        QVERIFY(textCopy != text);
+        QCOMPARE(doc.markdownOf(textCopy), u"hello"_s);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(textCopy)), PageDocument::PosXRole).toReal(), 116.0);
+        doc.undo();
+        QCOMPARE(doc.rowCount(), rows);
+        QCOMPARE(doc.strokeCount(), 2);
+
+        // delete mixed: one step
+        doc.removeSelection({pen}, {text, pic});
+        QCOMPARE(doc.rowCount(), rows - 2);
+        QCOMPARE(doc.strokeCount(), 1);
+        doc.undo();
+        QCOMPARE(doc.rowCount(), rows);
+        QCOMPARE(doc.strokeCount(), 2);
+        QVERIFY(doc.save());
+
+        // paste into another notebook: the picture file comes along
+        const QString src = doc.data(doc.index(doc.rowOf(pic)), PageDocument::ImageUrlRole).toUrl().toLocalFile();
+        QVERIFY(QFile::exists(src));
+        PageDocument other;
+        other.setPath(path2);
+        const QVariantMap got = other.insertSelection(sel, QPointF());
+        const QString picCopy = got.value(u"objects"_s).toStringList().last();
+        const QString dest = other.data(other.index(other.rowOf(picCopy)), PageDocument::ImageUrlRole).toUrl().toLocalFile();
+        QVERIFY(dest.startsWith(Storage::notebookRootFor(path2)));
+        QVERIFY(QFile::exists(dest));
+        QVERIFY(other.save());
     }
 
     void images()

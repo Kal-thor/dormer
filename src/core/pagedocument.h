@@ -180,6 +180,19 @@ public:
     QJsonArray strokesJson(const QStringList &ids) const;
     // Adds copies of `strokes` (new ids) shifted by `offset`; returns the new ids.
     QStringList insertStrokes(const QJsonArray &strokes, const QPointF &offset);
+    // Mixed selections (lasso: strokes plus text boxes, pictures, tables), each call one undo step.
+    // Objects move with the transform (top-left corner); on resize (scale != 1) pictures scale too, text and tables only move.
+    void transformSelection(const QStringList &strokeIds, const QStringList &objectIds, const QTransform &transform, qreal scale = 1);
+    void removeSelection(const QStringList &strokeIds, const QStringList &objectIds);
+    // {"strokes": [...], "objects": [...], "root": notebook folder (so pictures can follow to another notebook)}
+    QJsonObject selectionJson(const QStringList &strokeIds, const QStringList &objectIds) const;
+    // Adds copies (new ids, objects on top) shifted by offset; copies _assets files from another notebook.
+    // Returns {strokes: [ids], objects: [ids]}.
+    QVariantMap insertSelection(const QJsonObject &selection, const QPointF &offset);
+    // Recolour (valid colour) and/or re-width (width > 0, only strokes made with `widthTool`) strokes; one undo step.
+    void setStrokeStyle(const QStringList &ids, const QColor &color, qreal width = 0, const QString &widthTool = QString());
+    // lasso rule for objects: at least 60 % of a 3×3 grid of points over the rectangle inside the polygon
+    static bool rectInPolygon(const QRectF &rect, const QPolygonF &polygon);
     Q_INVOKABLE int strokeCount() const { return int(m_strokes.size()); }
     Q_INVOKABLE QString markdownOf(const QString &id) const;
     // Writes now (normally the autosave timer does this). Renames the file when the title changed.

@@ -36,9 +36,22 @@ void InkCanvas::setDocument(PageDocument *doc)
             for (const auto &s : m_doc->strokes())
                 if (m_selected.contains(s.id))
                     keep << s.id;
-            setSelection(keep);
+            setSelection(keep, m_selObjects);
             update();
         });
+    if (m_doc) {
+        // boxes moved, resized, removed or rebuilt (undo): re-read their rects once QML has laid them out
+        const auto later = [this] {
+            if (m_rectsQueued)
+                return;
+            m_rectsQueued = true;
+            QMetaObject::invokeMethod(this, [this] { m_rectsQueued = false; refreshObjectRects(); }, Qt::QueuedConnection);
+        };
+        connect(m_doc, &QAbstractItemModel::dataChanged, this, later);
+        connect(m_doc, &QAbstractItemModel::modelReset, this, later);
+        connect(m_doc, &QAbstractItemModel::rowsRemoved, this, later);
+        connect(m_doc, &QAbstractItemModel::rowsInserted, this, later);
+    }
     clearSelection();
     update();
     Q_EMIT documentChanged();
@@ -151,6 +164,19 @@ void InkCanvas::paint(QPainter *p)
     const QRectF visible(m_offset / m_zoom, QSizeF(width(), height()) / m_zoom);
     const bool sel = !m_selected.isEmpty();
     const QTransform base = p->transform();
+    // selected boxes: a tinted frame (the boxes themselves are moved by QML through previewShift/Scale)
+    if (!m_selObjects.isEmpty()) {
+        QColor fill = m_selColor;
+        fill.setAlphaF(0.10);
+        for (const QString &id : std::as_const(m_selObjects)) {
+            const QRectF r = m_preview.mapRect(m_objRects.value(id));
+            if (r.isEmpty())
+                continue;
+            p->setPen(QPen(m_selColor, 1.5 / m_zoom));
+            p->setBrush(fill);
+            p->drawRect(r);
+        }
+    }
     const auto draw = [&](const PageDocument::Stroke &s) {
         if (sel && m_selected.contains(s.id)) {
             p->setTransform(m_preview * base); // dragged/resized live; committed on release
@@ -193,7 +219,7 @@ void InkCanvas::paint(QPainter *p)
 
     // selection box, handle and the lasso line are drawn in view pixels
     p->resetTransform();
-    if (sel) {
+    if (hasSelection()) {
         const QRectF r = selectionViewRect();
         QPen dash(m_selColor, 1, Qt::DashLine);
         p->setPen(dash);
@@ -224,7 +250,7 @@ QRectF InkCanvas::selectionViewRect() const
 
 InkCanvas::Hit InkCanvas::hitSelection(const QPointF &viewPos) const
 {
-    if (m_selected.isEmpty())
+    if (!hasSelection())
         return Hit::Outside;
     const QRectF r = selectionViewRect();
     if (QRectF(r.bottomRight() - QPointF(9, 9), QSizeF(18, 18)).contains(viewPos))
@@ -234,13 +260,44 @@ InkCanvas::Hit InkCanvas::hitSelection(const QPointF &viewPos) const
 
 void InkCanvas::updateSelectionBounds()
 {
-    m_selBounds = m_doc ? m_doc->strokesBounds(m_selected) : QRectF();
+    QRectF r = m_doc ? m_doc->strokesBounds(m_selected) : QRectF();
+    for (const QString &id : std::as_const(m_selObjects)) {
+        const QRectF o = m_objRects.value(id);
+        if (!o.isEmpty())
+            r = r.isNull() ? o : r.united(o);
+    }
+    m_selBounds = r;
 }
 
-void InkCanvas::setSelection(QStringList ids)
+void InkCanvas::setObjectRects(const QVariantList &rects)
 {
-    const bool changed = ids != m_selected;
+    m_objRects.clear();
+    for (const QVariant &v : rects) {
+        const QVariantMap m = v.toMap();
+        m_objRects.insert(m.value(QStringLiteral("id")).toString(),
+                          QRectF(m.value(QStringLiteral("x")).toReal(), m.value(QStringLiteral("y")).toReal(),
+                                 m.value(QStringLiteral("w")).toReal(), m.value(QStringLiteral("h")).toReal()));
+    }
+}
+
+void InkCanvas::refreshObjectRects()
+{
+    Q_EMIT objectRectsNeeded(); // QML calls setObjectRects() right here
+    if (!m_selObjects.isEmpty()) {
+        QStringList keep;
+        for (const QString &id : std::as_const(m_selObjects))
+            if (m_objRects.contains(id))
+                keep << id;
+        setSelection(m_selected, keep);
+        update();
+    }
+}
+
+void InkCanvas::setSelection(QStringList ids, QStringList objectIds)
+{
+    const bool changed = ids != m_selected || objectIds != m_selObjects;
     m_selected = std::move(ids);
+    m_selObjects = std::move(objectIds);
     updateSelectionBounds();
     if (changed) {
         update();
@@ -248,9 +305,47 @@ void InkCanvas::setSelection(QStringList ids)
     }
 }
 
-void InkCanvas::select(const QStringList &ids)
+void InkCanvas::setPreview(const QPointF &shift, const QPointF &anchor, qreal scale)
 {
-    setSelection(ids);
+    m_previewShift = shift;
+    m_previewAnchor = anchor;
+    m_previewScale = scale;
+    m_preview = QTransform::fromTranslate(shift.x(), shift.y());
+    if (scale != 1)
+        m_preview = QTransform().translate(anchor.x(), anchor.y()).scale(scale, scale).translate(-anchor.x(), -anchor.y());
+    update();
+    Q_EMIT previewChanged();
+}
+
+QString InkCanvas::selectionStrokeTool() const
+{
+    QString tool;
+    if (m_doc)
+        for (const auto &s : m_doc->strokes())
+            if (m_selected.contains(s.id)) {
+                if (s.tool == QLatin1String("pen"))
+                    return s.tool;
+                tool = s.tool;
+            }
+    return tool;
+}
+
+void InkCanvas::select(const QStringList &ids, const QStringList &objectIds)
+{
+    refreshObjectRects();
+    setSelection(ids, objectIds);
+}
+
+void InkCanvas::recolorSelection(const QColor &color)
+{
+    if (m_doc && !m_selected.isEmpty() && color.isValid())
+        m_doc->setStrokeStyle(m_selected, color);
+}
+
+void InkCanvas::rewidthSelection(qreal width, const QString &tool)
+{
+    if (m_doc && !m_selected.isEmpty() && width > 0)
+        m_doc->setStrokeStyle(m_selected, QColor(), width, tool);
 }
 
 void InkCanvas::selectAll()
@@ -259,36 +354,45 @@ void InkCanvas::selectAll()
     if (m_doc)
         for (const auto &s : m_doc->strokes())
             ids << s.id;
-    setSelection(ids);
+    refreshObjectRects();
+    setSelection(ids, m_objRects.keys());
 }
 
 void InkCanvas::clearSelection()
 {
-    m_preview = {};
-    setSelection({});
+    if (!m_preview.isIdentity())
+        setPreview({}, {}, 1);
+    setSelection({}, {});
 }
 
 void InkCanvas::deleteSelection()
 {
-    if (!m_doc || m_selected.isEmpty())
+    if (!m_doc || !hasSelection())
         return;
-    const QStringList ids = m_selected;
+    const QStringList ids = m_selected, objs = m_selObjects;
     clearSelection();
-    m_doc->removeStrokes(ids);
+    m_doc->removeSelection(ids, objs);
 }
 
 static const char *inkMime = "application/x-dormer-ink";
 
 void InkCanvas::copySelection()
 {
-    if (!m_doc || m_selected.isEmpty())
+    if (!m_doc || !hasSelection())
         return;
-    const QJsonArray strokes = m_doc->strokesJson(m_selected);
+    const QJsonObject sel = m_doc->selectionJson(m_selected, m_selObjects);
     auto *mime = new QMimeData;
-    mime->setData(QLatin1String(inkMime), QJsonDocument(QJsonObject{{QStringLiteral("strokes"), strokes}}).toJson(QJsonDocument::Compact));
-    // a picture of it too, for other apps (2x, transparent)
-    const QRectF b = m_selBounds;
-    if (b.isValid() && b.width() * b.height() < 4000.0 * 4000.0) {
+    mime->setData(QLatin1String(inkMime), QJsonDocument(sel).toJson(QJsonDocument::Compact));
+    // the boxes' text, for other apps
+    QStringList texts;
+    for (const QJsonValue &v : sel.value(QStringLiteral("objects")).toArray())
+        if (v.toObject().value(QStringLiteral("type")).toString() == QLatin1String("text"))
+            texts << v.toObject().value(QStringLiteral("md")).toString();
+    if (!texts.isEmpty())
+        mime->setText(texts.join(QStringLiteral("\n\n")));
+    // a picture of the ink too, for other apps (2x, transparent)
+    const QRectF b = m_doc->strokesBounds(m_selected);
+    if (!m_selected.isEmpty() && b.isValid() && b.width() * b.height() < 4000.0 * 4000.0) {
         QImage img((b.size() * 2).toSize() + QSize(2, 2), QImage::Format_ARGB32_Premultiplied);
         img.fill(Qt::transparent);
         QPainter ip(&img);
@@ -321,22 +425,25 @@ void InkCanvas::cutSelection()
 
 void InkCanvas::duplicateSelection()
 {
-    if (!m_doc || m_selected.isEmpty())
+    if (!m_doc || !hasSelection())
         return;
-    const qreal step = 16;
-    setSelection(m_doc->insertStrokes(m_doc->strokesJson(m_selected), QPointF(step, step)));
+    const QVariantMap ids = m_doc->insertSelection(m_doc->selectionJson(m_selected, m_selObjects), QPointF(16, 16));
+    refreshObjectRects();
+    setSelection(ids.value(QStringLiteral("strokes")).toStringList(), ids.value(QStringLiteral("objects")).toStringList());
 }
 
 void InkCanvas::nudge(qreal dx, qreal dy)
 {
-    if (!m_doc || m_selected.isEmpty())
+    if (!m_doc || !hasSelection())
         return;
     dx = std::max(dx, -m_selBounds.left()); // never off the top/left of the page
     dy = std::max(dy, -m_selBounds.top());
     if (dx == 0 && dy == 0)
         return;
-    m_doc->moveStrokes(m_selected, dx, dy);
+    m_doc->transformSelection(m_selected, m_selObjects, QTransform::fromTranslate(dx, dy));
+    refreshObjectRects();
     updateSelectionBounds();
+    update();
 }
 
 bool InkCanvas::canPaste() const
@@ -351,17 +458,27 @@ bool InkCanvas::pasteInk()
     if (!m_doc || !m_doc->isLoaded() || !mime || !mime->hasFormat(QLatin1String(inkMime)))
         return false;
     const QByteArray data = mime->data(QLatin1String(inkMime));
-    const QJsonArray strokes = QJsonDocument::fromJson(data).object().value(QStringLiteral("strokes")).toArray();
-    if (strokes.isEmpty())
+    const QJsonObject sel = QJsonDocument::fromJson(data).object();
+    const QJsonArray strokes = sel.value(QStringLiteral("strokes")).toArray();
+    const QJsonArray objects = sel.value(QStringLiteral("objects")).toArray();
+    if (strokes.isEmpty() && objects.isEmpty())
         return false;
     // where it came from
     QRectF b;
+    const auto grow = [&b](qreal x, qreal y) {
+        const QRectF pt(x, y, 0.01, 0.01);
+        b = b.isNull() ? pt : b.united(pt);
+    };
     for (const QJsonValue &v : strokes) {
         const QJsonArray pts = v.toObject().value(QStringLiteral("pts")).toArray();
-        for (int i = 0; i + 1 < pts.size(); i += 4) {
-            const QRectF pt(pts[i].toDouble(), pts[i + 1].toDouble(), 0.01, 0.01);
-            b = b.isNull() ? pt : b.united(pt);
-        }
+        for (int i = 0; i + 1 < pts.size(); i += 4)
+            grow(pts[i].toDouble(), pts[i + 1].toDouble());
+    }
+    for (const QJsonValue &v : objects) {
+        const QJsonObject o = v.toObject();
+        grow(o.value(QStringLiteral("x")).toDouble(), o.value(QStringLiteral("y")).toDouble());
+        grow(o.value(QStringLiteral("x")).toDouble() + o.value(QStringLiteral("w")).toDouble(),
+             o.value(QStringLiteral("y")).toDouble() + o.value(QStringLiteral("h")).toDouble(40));
     }
     // repeated pastes step down-right; a cut pastes back in place first
     if (data == m_lastPaste)
@@ -374,7 +491,9 @@ bool InkCanvas::pasteInk()
     const QRectF visible(m_offset / m_zoom, QSizeF(width(), height()) / m_zoom);
     if (!visible.intersects(b.translated(offset))) // copied somewhere else: bring it into view
         offset = visible.topLeft() + QPointF(40, 40) / m_zoom - b.topLeft();
-    setSelection(m_doc->insertStrokes(strokes, offset));
+    const QVariantMap ids = m_doc->insertSelection(sel, offset);
+    refreshObjectRects();
+    setSelection(ids.value(QStringLiteral("strokes")).toStringList(), ids.value(QStringLiteral("objects")).toStringList());
     return true;
 }
 
@@ -405,15 +524,14 @@ void InkCanvas::begin(const QPointF &viewPos, qreal pressure, qint64 time, const
     const QPointF pos = toPage(viewPos);
     if (m_tool == QLatin1String("lasso")) {
         m_dragStart = pos;
-        m_preview = {};
-        m_previewScale = 1;
+        setPreview({}, {}, 1);
         switch (hitSelection(viewPos)) {
         case Hit::Handle: m_drag = Drag::Resize; break;
         case Hit::Inside: m_drag = Drag::Move; break;
         default:
             m_drag = Drag::Lasso;
             m_lasso = QPolygonF{pos};
-            setSelection({});
+            setSelection({}, {});
             break;
         }
         update();
@@ -450,8 +568,7 @@ void InkCanvas::extend(const QPointF &viewPos, qreal pressure, qint64 time)
         QPointF d = pos - m_dragStart;
         d.setX(std::max(d.x(), -m_selBounds.left())); // never off the top/left of the page
         d.setY(std::max(d.y(), -m_selBounds.top()));
-        m_preview = QTransform::fromTranslate(d.x(), d.y());
-        update();
+        setPreview(d, {}, 1);
         return;
     }
     if (m_drag == Drag::Resize) {
@@ -460,9 +577,7 @@ void InkCanvas::extend(const QPointF &viewPos, qreal pressure, qint64 time)
         const QSizeF size = m_selBounds.size();
         const qreal sx = size.width() > 1 ? (pos.x() - a.x()) / size.width() : 1;
         const qreal sy = size.height() > 1 ? (pos.y() - a.y()) / size.height() : 1;
-        m_previewScale = std::clamp(std::max(sx, sy), 0.1, 20.0);
-        m_preview = QTransform().translate(a.x(), a.y()).scale(m_previewScale, m_previewScale).translate(-a.x(), -a.y());
-        update();
+        setPreview({}, a, std::clamp(std::max(sx, sy), 0.1, 20.0));
         return;
     }
     if (m_tool == QLatin1String("eraser")) {
@@ -488,23 +603,38 @@ void InkCanvas::finish()
         m_drag = Drag::None;
         if (m_doc && drag == Drag::Lasso) {
             // a closed loop selects what's mostly inside it; a click (or tiny loop) picks the stroke under it
+            refreshObjectRects();
             const QRectF area = m_lasso.boundingRect();
-            if (std::max(area.width(), area.height()) * m_zoom > 6)
-                setSelection(m_doc->strokesInPolygon(m_lasso));
-            if (m_selected.isEmpty()) {
-                const QString id = m_doc->strokeAt(m_lasso.first(), 4 / m_zoom);
-                setSelection(id.isEmpty() ? QStringList() : QStringList{id});
+            if (std::max(area.width(), area.height()) * m_zoom > 6) {
+                QStringList objs;
+                for (auto it = m_objRects.cbegin(); it != m_objRects.cend(); ++it)
+                    if (PageDocument::rectInPolygon(it.value(), m_lasso))
+                        objs << it.key();
+                setSelection(m_doc->strokesInPolygon(m_lasso), objs);
+            }
+            if (!hasSelection()) {
+                // a click: the stroke under it, else the box under it
+                const QPointF at = m_lasso.first();
+                const QString id = m_doc->strokeAt(at, 4 / m_zoom);
+                QString obj;
+                if (id.isEmpty())
+                    for (auto it = m_objRects.cbegin(); it != m_objRects.cend(); ++it)
+                        if (it.value().contains(at))
+                            obj = it.key();
+                setSelection(id.isEmpty() ? QStringList() : QStringList{id}, obj.isEmpty() ? QStringList() : QStringList{obj});
             }
             m_lasso.clear();
         } else if (m_doc && !m_preview.isIdentity()) {
             const QTransform t = m_preview;
             const qreal scale = drag == Drag::Resize ? m_previewScale : 1;
-            m_preview = {};
-            if (t.dx() != 0 || t.dy() != 0 || scale != 1)
-                m_doc->transformStrokes(m_selected, t, scale);
+            // the boxes jump to their new place in the same frame the preview ends
+            m_doc->transformSelection(m_selected, m_selObjects, t, scale);
+            setPreview({}, {}, 1);
+            refreshObjectRects();
             updateSelectionBounds();
         }
-        m_preview = {};
+        if (!m_preview.isIdentity())
+            setPreview({}, {}, 1);
         update();
         Q_EMIT drawingChanged();
         return;
@@ -571,10 +701,18 @@ void InkCanvas::mousePressEvent(QMouseEvent *e)
     if (e->button() == Qt::RightButton) {
         // right-click: menu for the selection, or for the stroke under the pointer
         if (hitSelection(e->position()) == Hit::Outside && m_doc) {
-            const QString id = m_doc->strokeAt(toPage(e->position()), 4 / m_zoom);
-            setSelection(id.isEmpty() ? QStringList() : QStringList{id});
+            const QPointF at = toPage(e->position());
+            const QString id = m_doc->strokeAt(at, 4 / m_zoom);
+            QString obj;
+            if (id.isEmpty()) {
+                refreshObjectRects();
+                for (auto it = m_objRects.cbegin(); it != m_objRects.cend(); ++it)
+                    if (it.value().contains(at))
+                        obj = it.key();
+            }
+            setSelection(id.isEmpty() ? QStringList() : QStringList{id}, obj.isEmpty() ? QStringList() : QStringList{obj});
         }
-        if (!m_selected.isEmpty())
+        if (hasSelection())
             Q_EMIT contextMenuRequested(e->position());
         e->accept();
         return;

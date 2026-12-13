@@ -856,27 +856,51 @@ QRectF PageDocument::strokesBounds(const QStringList &ids) const
 
 void PageDocument::transformStrokes(const QStringList &ids, const QTransform &t, qreal widthScale)
 {
-    if (!m_loaded || ids.isEmpty() || (t.isIdentity() && qFuzzyCompare(widthScale, 1.0)))
+    transformSelection(ids, {}, t, widthScale);
+}
+
+void PageDocument::transformSelection(const QStringList &strokeIds, const QStringList &objectIds, const QTransform &t, qreal scale)
+{
+    if (!m_loaded || m_readOnly || (t.isIdentity() && qFuzzyCompare(scale, 1.0)))
         return;
-    bool any = false;
+    bool anyStroke = false, anyObject = false;
     for (const Stroke &s : std::as_const(m_strokes))
-        any = any || ids.contains(s.id);
-    if (!any)
+        anyStroke = anyStroke || strokeIds.contains(s.id);
+    for (const Object &o : std::as_const(m_objects))
+        anyObject = anyObject || objectIds.contains(o.id);
+    if (!anyStroke && !anyObject)
         return;
-    pushUndo(); // before touching m_strokes: the snapshot shares (and then detaches) the vector
-    for (Stroke &s : m_strokes) {
-        if (!ids.contains(s.id))
-            continue;
-        for (int i = 0; i + 3 < s.pts.size(); i += 4) {
-            const QPointF p = t.map(QPointF(s.pts[i], s.pts[i + 1]));
-            s.pts[i] = float(p.x());
-            s.pts[i + 1] = float(p.y());
+    pushUndo(); // before touching the vectors: the snapshot shares (and then detaches) them
+    if (anyStroke) {
+        for (Stroke &s : m_strokes) {
+            if (!strokeIds.contains(s.id))
+                continue;
+            for (int i = 0; i + 3 < s.pts.size(); i += 4) {
+                const QPointF p = t.map(QPointF(s.pts[i], s.pts[i + 1]));
+                s.pts[i] = float(p.x());
+                s.pts[i + 1] = float(p.y());
+            }
+            s.width = std::max(0.3, s.width * scale);
+            s.updateBounds();
         }
-        s.width = std::max(0.3, s.width * widthScale);
-        s.updateBounds();
+        m_inkDirty = true;
+        Q_EMIT strokesChanged();
     }
-    m_inkDirty = true;
-    Q_EMIT strokesChanged();
+    for (int row = 0; row < m_objects.size(); ++row) {
+        Object &o = m_objects[row];
+        if (!objectIds.contains(o.id))
+            continue;
+        const QPointF p = t.map(QPointF(o.x, o.y));
+        o.x = std::max<qreal>(0, std::round(p.x()));
+        o.y = std::max<qreal>(0, std::round(p.y()));
+        QList<int> roles{PosXRole, PosYRole};
+        if (o.kind == u"image"_s && !qFuzzyCompare(scale, 1.0)) {
+            o.w = std::max<qreal>(8, std::round(o.w * scale));
+            o.h = std::max<qreal>(8, std::round(o.h * scale));
+            roles << BoxWidthRole << BoxHeightRole;
+        }
+        Q_EMIT dataChanged(index(row), index(row), roles);
+    }
     updateExtent();
     markDirty();
 }
@@ -888,19 +912,154 @@ void PageDocument::moveStrokes(const QStringList &ids, qreal dx, qreal dy)
 
 void PageDocument::removeStrokes(const QStringList &ids)
 {
-    if (!m_loaded)
+    removeSelection(ids, {});
+}
+
+void PageDocument::removeSelection(const QStringList &strokeIds, const QStringList &objectIds)
+{
+    if (!m_loaded || m_readOnly)
         return;
-    bool any = false;
+    bool anyStroke = false, anyObject = false;
     for (const Stroke &s : std::as_const(m_strokes))
-        any = any || ids.contains(s.id);
-    if (!any)
+        anyStroke = anyStroke || strokeIds.contains(s.id);
+    for (const Object &o : std::as_const(m_objects))
+        anyObject = anyObject || objectIds.contains(o.id);
+    if (!anyStroke && !anyObject)
         return;
     pushUndo();
-    m_strokes.removeIf([&](const Stroke &s) { return ids.contains(s.id); });
+    if (anyStroke) {
+        m_strokes.removeIf([&](const Stroke &s) { return strokeIds.contains(s.id); });
+        m_inkDirty = true;
+        Q_EMIT strokesChanged();
+    }
+    for (int row = int(m_objects.size()) - 1; row >= 0; --row) {
+        if (!objectIds.contains(m_objects.at(row).id))
+            continue;
+        beginRemoveRows({}, row, row);
+        m_objects.removeAt(row);
+        endRemoveRows();
+    }
+    updateExtent();
+    markDirty();
+}
+
+QJsonObject PageDocument::selectionJson(const QStringList &strokeIds, const QStringList &objectIds) const
+{
+    QJsonArray objects;
+    QVector<Object> sorted;
+    for (const Object &o : std::as_const(m_objects))
+        if (objectIds.contains(o.id))
+            sorted << o;
+    std::stable_sort(sorted.begin(), sorted.end(), [](const Object &a, const Object &b) { return a.z < b.z; });
+    for (const Object &o : std::as_const(sorted))
+        objects.append(objectToJson(o));
+    return {{u"strokes"_s, strokesJson(strokeIds)}, {u"objects"_s, objects}, {u"root"_s, notebookRoot()}};
+}
+
+QVariantMap PageDocument::insertSelection(const QJsonObject &sel, const QPointF &offset)
+{
+    QVariantMap result{{u"strokes"_s, QStringList()}, {u"objects"_s, QStringList()}};
+    if (!m_loaded || m_readOnly)
+        return result;
+    QVector<Stroke> strokes;
+    QStringList strokeIds, objectIds;
+    for (const QJsonValue &v : sel.value(u"strokes"_s).toArray()) {
+        QJsonObject o = v.toObject();
+        o.remove(u"id"_s);
+        Stroke s = strokeFromJson(o); // gets a fresh id
+        if (s.pointCount() == 0)
+            continue;
+        for (int i = 0; i + 3 < s.pts.size(); i += 4) {
+            s.pts[i] = float(s.pts[i] + offset.x());
+            s.pts[i + 1] = float(s.pts[i + 1] + offset.y());
+        }
+        s.updateBounds();
+        strokes << s;
+        strokeIds << s.id;
+    }
+    QVector<Object> objects;
+    const QJsonArray objJson = sel.value(u"objects"_s).toArray();
+    // pictures and attachments copied from another notebook come along (asset names are content hashes)
+    const QString from = sel.value(u"root"_s).toString(), to = notebookRoot();
+    if (!objJson.isEmpty() && !from.isEmpty() && !to.isEmpty() && QDir(from) != QDir(to)) {
+        const QString text = QString::fromUtf8(QJsonDocument(objJson).toJson(QJsonDocument::Compact));
+        for (const QString &name : Storage::assetRefsIn(text)) {
+            const QString rel = QStringLiteral("_assets/") + name;
+            if (name.contains(u"..") || QFile::exists(to + u'/' + rel) || !QFile::exists(from + u'/' + rel))
+                continue;
+            QDir(to).mkpath(u"_assets"_s);
+            QFile::copy(from + u'/' + rel, to + u'/' + rel);
+        }
+    }
+    for (const QJsonValue &v : objJson) {
+        QJsonObject j = v.toObject();
+        j.remove(u"id"_s);
+        Object o = objectFromJson(j);
+        o.raw.remove(u"id"_s);
+        o.x = std::max<qreal>(0, o.x + offset.x());
+        o.y = std::max<qreal>(0, o.y + offset.y());
+        objects << o;
+        objectIds << o.id;
+    }
+    if (strokes.isEmpty() && objects.isEmpty())
+        return result;
+    pushUndo();
+    if (!strokes.isEmpty()) {
+        m_strokes += strokes;
+        m_inkDirty = true;
+        Q_EMIT strokesChanged();
+    }
+    if (!objects.isEmpty()) {
+        for (Object &o : objects)
+            o.z = ++m_maxZ; // on top, in their old order
+        const int at = int(m_objects.size());
+        beginInsertRows({}, at, at + int(objects.size()) - 1);
+        m_objects += objects;
+        endInsertRows();
+    }
+    updateExtent();
+    markDirty();
+    result[u"strokes"_s] = strokeIds;
+    result[u"objects"_s] = objectIds;
+    return result;
+}
+
+void PageDocument::setStrokeStyle(const QStringList &ids, const QColor &color, qreal width, const QString &widthTool)
+{
+    if (!m_loaded || m_readOnly)
+        return;
+    const auto changes = [&](const Stroke &s) {
+        return ids.contains(s.id)
+            && ((color.isValid() && s.color != color) || (width > 0 && s.tool == widthTool && s.width != width));
+    };
+    if (std::none_of(m_strokes.cbegin(), m_strokes.cend(), changes))
+        return;
+    pushUndo();
+    for (Stroke &s : m_strokes) {
+        if (!ids.contains(s.id))
+            continue;
+        if (color.isValid())
+            s.color = color;
+        if (width > 0 && s.tool == widthTool)
+            s.width = width;
+        s.updateBounds();
+    }
     m_inkDirty = true;
     Q_EMIT strokesChanged();
     updateExtent();
     markDirty();
+}
+
+bool PageDocument::rectInPolygon(const QRectF &r, const QPolygonF &polygon)
+{
+    if (polygon.size() < 3 || !polygon.boundingRect().intersects(r))
+        return false;
+    int inside = 0;
+    for (int i = 0; i < 3; ++i)
+        for (int k = 0; k < 3; ++k)
+            inside += polygon.containsPoint(QPointF(r.left() + r.width() * (0.1 + 0.4 * i), r.top() + r.height() * (0.1 + 0.4 * k)),
+                                            Qt::WindingFill) ? 1 : 0;
+    return inside >= 6;
 }
 
 QJsonArray PageDocument::strokesJson(const QStringList &ids) const
@@ -914,33 +1073,7 @@ QJsonArray PageDocument::strokesJson(const QStringList &ids) const
 
 QStringList PageDocument::insertStrokes(const QJsonArray &strokes, const QPointF &offset)
 {
-    QStringList ids;
-    if (!m_loaded || strokes.isEmpty())
-        return ids;
-    QVector<Stroke> add;
-    for (const QJsonValue &v : strokes) {
-        QJsonObject o = v.toObject();
-        o.remove(u"id"_s);
-        Stroke s = strokeFromJson(o); // gets a fresh id
-        if (s.pointCount() == 0)
-            continue;
-        for (int i = 0; i + 3 < s.pts.size(); i += 4) {
-            s.pts[i] = float(s.pts[i] + offset.x());
-            s.pts[i + 1] = float(s.pts[i + 1] + offset.y());
-        }
-        s.updateBounds();
-        add << s;
-        ids << s.id;
-    }
-    if (add.isEmpty())
-        return ids;
-    pushUndo();
-    m_strokes += add;
-    m_inkDirty = true;
-    Q_EMIT strokesChanged();
-    updateExtent();
-    markDirty();
-    return ids;
+    return insertSelection({{u"strokes"_s, strokes}}, offset).value(u"strokes"_s).toStringList();
 }
 
 // ---------------- images ----------------

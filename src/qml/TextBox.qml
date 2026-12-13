@@ -40,6 +40,12 @@ Item {
     visible: kind === "text"
     x: posX
     y: posY
+    // lasso drag/resize preview (the move itself is saved on release)
+    transform: Translate {
+        readonly property point d: box.page.lassoOffset ? box.page.lassoOffset(box.objId, box.posX, box.posY) : Qt.point(0, 0)
+        x: d.x
+        y: d.y
+    }
     z: zOrder + (edit.activeFocus ? 100000 : 0)
     width: resizing ? resizeWidth
          : boxWidth > 0 ? boxWidth

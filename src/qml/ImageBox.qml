@@ -33,9 +33,16 @@ Item {
     objectName: "imageBox:" + objId
     x: posX
     y: posY
+    // lasso drag/resize preview (the move itself is saved on release)
+    transform: Translate {
+        readonly property point d: img.page.lassoOffset ? img.page.lassoOffset(img.objId, img.posX, img.posY) : Qt.point(0, 0)
+        x: d.x
+        y: d.y
+    }
     z: zOrder + (img.activeFocus ? 100000 : 0)
-    width: resizing ? resizeW : boxWidth
-    height: resizing ? resizeH : boxHeight
+    readonly property real lassoK: page.lassoScale ? page.lassoScale(objId) : 1
+    width: (resizing ? resizeW : boxWidth) * lassoK
+    height: (resizing ? resizeH : boxHeight) * lassoK
 
     function remove() { page.document.removeObject(objId) }
     function resetSize() {

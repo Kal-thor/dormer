@@ -19,6 +19,14 @@ class InkCanvas : public QQuickPaintedItem
     Q_PROPERTY(QColor selectionColor MEMBER m_selColor NOTIFY styleChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
     Q_PROPERTY(QStringList selection READ selection NOTIFY selectionChanged)
+    // text boxes, pictures and tables in the lasso selection (their rects come from QML: objectRectsNeeded)
+    Q_PROPERTY(QStringList selectedObjects READ selectedObjects NOTIFY selectionChanged)
+    // "pen" if any selected stroke is a pen stroke, else "highlighter" if any is, else "" (ribbon restyle swatches)
+    Q_PROPERTY(QString selectionStrokeTool READ selectionStrokeTool NOTIFY selectionChanged)
+    // live drag/resize preview for the selected boxes: offset = shift + (scale - 1) * (pos - anchor), page coordinates
+    Q_PROPERTY(QPointF previewShift READ previewShift NOTIFY previewChanged)
+    Q_PROPERTY(QPointF previewAnchor READ previewAnchor NOTIFY previewChanged)
+    Q_PROPERTY(qreal previewScale READ previewScale NOTIFY previewChanged)
     Q_PROPERTY(QColor color MEMBER m_color NOTIFY styleChanged)
     Q_PROPERTY(qreal penWidth MEMBER m_width NOTIFY styleChanged)
     Q_PROPERTY(qreal eraserRadius MEMBER m_eraserRadius NOTIFY styleChanged)
@@ -50,9 +58,19 @@ public:
     Q_INVOKABLE void penEnd();
 
     // ---- lasso selection ----
-    bool hasSelection() const { return !m_selected.isEmpty(); }
+    bool hasSelection() const { return !m_selected.isEmpty() || !m_selObjects.isEmpty(); }
     QStringList selection() const { return m_selected; }
-    Q_INVOKABLE void select(const QStringList &ids);
+    QStringList selectedObjects() const { return m_selObjects; }
+    QString selectionStrokeTool() const;
+    QPointF previewShift() const { return m_previewShift; }
+    QPointF previewAnchor() const { return m_previewAnchor; }
+    qreal previewScale() const { return m_previewScale; }
+    // QML answers objectRectsNeeded with this: [{id, x, y, w, h}] in page coordinates
+    Q_INVOKABLE void setObjectRects(const QVariantList &rects);
+    Q_INVOKABLE void select(const QStringList &ids, const QStringList &objectIds = {});
+    // recolour the selected strokes / give the selected strokes made with `tool` a new width (one undo step each)
+    Q_INVOKABLE void recolorSelection(const QColor &color);
+    Q_INVOKABLE void rewidthSelection(qreal width, const QString &tool);
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void deleteSelection();
@@ -76,6 +94,8 @@ Q_SIGNALS:
     void offsetChanged();
     void drawingChanged();
     void selectionChanged();
+    void previewChanged();
+    void objectRectsNeeded();
     // right-click on the selection (or on a stroke, which selects it first); pos in item coordinates
     void contextMenuRequested(const QPointF &pos);
 
@@ -115,16 +135,22 @@ private:
     Hit hitSelection(const QPointF &viewPos) const;
     QRectF selectionViewRect() const; // the (previewed) selection box in item coordinates
     void updateSelectionBounds();
-    void setSelection(QStringList ids);
+    void setSelection(QStringList ids, QStringList objectIds = {});
+    void setPreview(const QPointF &shift, const QPointF &anchor, qreal scale);
+    void refreshObjectRects();
     void updateCursor(const QPointF &viewPos);
     QColor m_selColor = QColor(0x3d, 0xae, 0xe9);
     QStringList m_selected;
+    QStringList m_selObjects;
+    QHash<QString, QRectF> m_objRects; // page coordinates, refreshed from QML
+    QPointF m_previewShift, m_previewAnchor;
     QRectF m_selBounds;          // page coordinates
     Drag m_drag = Drag::None;
     QPolygonF m_lasso;           // page coordinates
     QPointF m_dragStart;         // page coordinates
     QTransform m_preview;        // applied to the selection while it's dragged or resized
     qreal m_previewScale = 1;
+    bool m_rectsQueued = false;
     QByteArray m_lastPaste;      // clipboard payload pasted last, and how often in a row
     int m_pasteRepeat = 0;
 };

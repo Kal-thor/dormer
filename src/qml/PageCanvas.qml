@@ -93,6 +93,27 @@ Item {
         onActivated: ink.hasSelection ? ink.clearSelection() : canvas.pickTool("none")
     }
     readonly property alias inkLayer: ink
+    // Lasso: where every box is (page coordinates), and how the selected ones are shifted while dragged/resized
+    function objectRects() {
+        let out = []
+        for (let i = 0; i < boxes.count; ++i) {
+            const it = boxes.itemAt(i)
+            if (it && it.visible && it.width > 0)
+                out.push({ id: it.objId, x: it.x, y: it.y, w: it.width, h: it.height })
+        }
+        return out
+    }
+    function lassoOffset(id, x, y) {
+        if (ink.selectedObjects.indexOf(id) < 0)
+            return Qt.point(0, 0)
+        const s = ink.previewScale, a = ink.previewAnchor, d = ink.previewShift
+        return Qt.point(d.x + (s - 1) * (x - a.x), d.y + (s - 1) * (y - a.y))
+    }
+    function lassoScale(id) {
+        return ink.previewScale !== 1 && ink.selectedObjects.indexOf(id) >= 0 ? ink.previewScale : 1
+    }
+    // ribbon swatches while the lasso has strokes: they restyle the selection instead of the pen
+    readonly property string restyleTool: tool === "lasso" ? ink.selectionStrokeTool : ""
     // Ink pasted from Dormer arrives selected, with the lasso tool, so it can be moved straight away.
     function pasteInk() {
         if (!ink.canPaste())
@@ -848,14 +869,27 @@ Item {
         highlighterColors: canvas.highlighterColors
         penWidths: canvas.penWidths
         highlighterWidths: canvas.highlighterWidths
-        currentColorKey: canvas.isPen ? inkSettings.penColor : inkSettings.hlColor
-        currentCustomColor: canvas.isPen ? inkSettings.penCustom : inkSettings.hlCustom
-        currentWidth: canvas.isPen ? inkSettings.penWidth : inkSettings.hlWidth
+        restyleTool: canvas.restyleTool
+        currentColorKey: canvas.restyleTool !== "" ? "" : canvas.isPen ? inkSettings.penColor : inkSettings.hlColor
+        currentCustomColor: (canvas.restyleTool !== "" ? canvas.restyleTool === "pen" : canvas.isPen) ? inkSettings.penCustom : inkSettings.hlCustom
+        currentWidth: canvas.restyleTool !== "" ? -1 : canvas.isPen ? inkSettings.penWidth : inkSettings.hlWidth
         onToolPicked: (t) => canvas.pickTool(t)
-        onColorPicked: (key) => { if (canvas.isPen) inkSettings.penColor = key; else inkSettings.hlColor = key }
-        onWidthPicked: (w) => { if (canvas.isPen) inkSettings.penWidth = w; else inkSettings.hlWidth = w }
+        onColorPicked: (key) => {
+            if (canvas.restyleTool !== "")
+                ink.recolorSelection(canvas.colorFor(canvas.restyleTool === "pen" ? canvas.penColors : canvas.highlighterColors, key, ""))
+            else if (canvas.isPen) inkSettings.penColor = key
+            else inkSettings.hlColor = key
+        }
+        onWidthPicked: (w) => {
+            if (canvas.restyleTool !== "")
+                ink.rewidthSelection(w, canvas.restyleTool)
+            else if (canvas.isPen) inkSettings.penWidth = w
+            else inkSettings.hlWidth = w
+        }
         onCustomColorRequested: {
-            inkColorDialog.selectedColor = canvas.isPen ? inkSettings.penCustom : inkSettings.hlCustom
+            inkColorDialog.forSelection = canvas.restyleTool !== ""
+            const pen = inkColorDialog.forSelection ? canvas.restyleTool === "pen" : canvas.isPen
+            inkColorDialog.selectedColor = pen ? inkSettings.penCustom : inkSettings.hlCustom
             inkColorDialog.open()
         }
         onPageMenuRequested: (button) => pageMenu.popup(button, 0, button.height)
@@ -1190,6 +1224,7 @@ Item {
         // the page takes the keys (Delete, arrows, Ctrl+C…) for a selection made with the mouse or pen
         onDrawingChanged: if (drawing && tool === "lasso") canvas.forceActiveFocus()
         onContextMenuRequested: (pos) => inkMenu.popup(ink, pos.x, pos.y)
+        onObjectRectsNeeded: setObjectRects(canvas.objectRects())
 
         QQC2.Menu {
             id: inkMenu
@@ -1198,7 +1233,7 @@ Item {
             QQC2.MenuItem { text: i18n("Duplicate"); icon.name: "edit-duplicate"; onTriggered: ink.duplicateSelection() }
             QQC2.MenuItem { text: i18n("Delete"); icon.name: "edit-delete"; onTriggered: ink.deleteSelection() }
             QQC2.MenuSeparator {}
-            QQC2.MenuItem { text: i18n("Select All Ink"); icon.name: "edit-select-all"; onTriggered: ink.selectAll() }
+            QQC2.MenuItem { text: i18n("Select All"); icon.name: "edit-select-all"; onTriggered: ink.selectAll() }
         }
 
         // where the pen hovers decides the "auto" ink colour (dark over printouts)
@@ -1229,8 +1264,13 @@ Item {
 
     ColorDialog {
         id: inkColorDialog
-        title: canvas.isPen ? i18nc("@title:window", "Pen Colour") : i18nc("@title:window", "Highlighter Colour")
+        property bool forSelection: false
+        title: forSelection ? i18nc("@title:window", "Ink Colour") : canvas.isPen ? i18nc("@title:window", "Pen Colour") : i18nc("@title:window", "Highlighter Colour")
         onAccepted: {
+            if (forSelection) {
+                ink.recolorSelection(selectedColor)
+                return
+            }
             if (canvas.isPen) {
                 inkSettings.penCustom = selectedColor.toString()
                 inkSettings.penColor = "custom"
