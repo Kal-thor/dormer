@@ -52,7 +52,9 @@ QQC2.ToolButton {
     enabled: active || popup.visible
     checkable: true
     checked: popup.visible
-    text: family || i18nc("@item default font", "Default font")
+    // not `text`: the desktop style's ToolButton background paints `text` itself, under our own label (a ghost copy)
+    readonly property string label: family || i18nc("@item default font", "Default font")
+    Accessible.name: label
     font.family: family || Kirigami.Theme.defaultFont.family
     display: QQC2.AbstractButton.TextOnly
     Layout.preferredWidth: Kirigami.Units.gridUnit * 8
@@ -60,7 +62,7 @@ QQC2.ToolButton {
         spacing: Kirigami.Units.smallSpacing
         QQC2.Label {
             Layout.fillWidth: true
-            text: fontButton.text
+            text: fontButton.label
             font.family: fontButton.font.family
             elide: Text.ElideRight
             opacity: fontButton.enabled ? 1 : 0.5

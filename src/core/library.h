@@ -7,6 +7,7 @@
 #include <QJsonArray>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
+#include <functional>
 #include <memory>
 #include <vector>
 
@@ -140,6 +141,15 @@ public:
     // The template new pages in the section containing `index` start from ("" = blank).
     Q_INVOKABLE QString sectionTemplate(const QModelIndex &index) const;
     Q_INVOKABLE bool setSectionTemplate(const QModelIndex &index, const QString &templateId);
+
+    // ---- page sorting ----
+    // How the section containing `index` keeps its pages: "" = manual (drag to arrange), "title", "title-desc",
+    // "created" (oldest first), "created-desc" (newest first), "modified-desc" (recently changed first).
+    // A sorted section re-sorts as pages are added, renamed or saved; subpages are sorted under their parent.
+    Q_INVOKABLE QString sectionSort(const QModelIndex &index) const;
+    // Sorts now and keeps it sorted (the order is written to section.json too). "" goes back to manual, keeping the order.
+    Q_INVOKABLE bool setSectionSort(const QModelIndex &index, const QString &mode);
+    static QStringList sortModes();
     Q_INVOKABLE QString templatesDir() const;
     // Every section in library order: [{id, name, where ("Notebook › Group › Section"), path}]
     Q_INVOKABLE QVariantList sectionList() const;
@@ -163,6 +173,7 @@ Q_SIGNALS:
     void watchingChanged();
     void conflictsChanged();
     void templatesChanged();
+    void sectionSortChanged(const QString &sectionPath);
     // The tree changed on disk (another device): the model was reset. Find the open page again by id.
     void externallyChanged();
     // Files changed on disk (structure or not): search etc. should catch up.
@@ -176,6 +187,8 @@ private:
         QString id, name, path, color, parentPageId, created;
         QString templateId; // sections: default template for new pages
         QString daily;      // pages: the date of a daily note (yyyy-MM-dd)
+        QString sortMode;   // sections: "" = manual order
+        QString modified;   // pages (for sorting; not part of the sync digest)
         Node *parent = nullptr;
         std::vector<std::unique_ptr<Node>> children;
         int row() const;
@@ -201,6 +214,10 @@ private:
     QModelIndex createFromTemplate(const QModelIndex &parent, const QString &templateId, const QString &title, const QDate &date,
                                    const QJsonObject &extra);
     Node *findById(Node *from, const QString &id) const;
+    // Re-sorts a sorted section in place (row moves, no reset) and writes the order if it changed.
+    void resort(Node *section);
+    static std::function<bool(const Node &, const Node &)> sortLess(const QString &mode);
+    static void sortTree(Node *parent, const std::function<bool(const Node &, const Node &)> &less);
     bool writeOrder(Node *notebookOrSection);
     bool setPageParent(Node *page, const QString &parentId);
     std::unique_ptr<Node> detach(Node *n);

@@ -57,6 +57,9 @@ too. A trashed page records `trash.from` as the section's path relative to the n
 ```
 `pages` is the flat page order across all levels. Pages that aren't listed come after, sorted by `created`.
 Optional `template`: the id of the template new pages in this section start from (`builtin:…` or a user template id).
+Optional `sort`: the section keeps its pages sorted: `title`, `title-desc`, `created`, `created-desc` or `modified-desc`
+(subpages are sorted under their parent; titles in natural order, so "Page 2" comes before "Page 10"). Dormer still writes
+the sorted order into `pages`, so readers that ignore `sort` see the same order. No `sort` = manual order.
 
 ## *.page.json
 ```json

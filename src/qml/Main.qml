@@ -841,7 +841,86 @@ Kirigami.ApplicationWindow {
         if (layoutLoader.item && layoutLoader.item.select)
             layoutLoader.item.select(root.currentIndex())
     }
+    // ---- page sorting ----
+    // Section sort presets (Library::sortModes); "" = manual order. Add one in Library::sortLess + an entry here.
+    readonly property var pageSorts: [
+        { key: "", label: i18nc("@item:inmenu page order", "Manual Order (drag to arrange)") },
+        { key: "title", label: i18nc("@item:inmenu page order", "Title A → Z") },
+        { key: "title-desc", label: i18nc("@item:inmenu page order", "Title Z → A") },
+        { key: "created-desc", label: i18nc("@item:inmenu page order", "Newest First") },
+        { key: "created", label: i18nc("@item:inmenu page order", "Oldest First") },
+        { key: "modified-desc", label: i18nc("@item:inmenu page order", "Recently Changed First") }
+    ]
+    property string currentSort: ""
+    readonly property string currentSortLabel: {
+        const s = pageSorts.find(p => p.key === currentSort && p.key !== "")
+        return s ? s.label : ""
+    }
+    function refreshSort() {
+        currentSort = root.currentSectionPath.length > 0 ? lib.sectionSort(lib.indexForPath(root.currentSectionPath)) : ""
+    }
+    onCurrentSectionPathChanged: refreshSort()
+    Connections {
+        target: lib
+        function onSectionSortChanged() { root.refreshSort() }
+        function onModelReset() { root.refreshSort() }
+    }
+    function showSortMenu(sectionPath, button) {
+        sortMenu.sectionPath = sectionPath
+        sortMenu.current = lib.sectionSort(lib.indexForPath(sectionPath))
+        if (button)
+            sortMenu.popup(button, 0, button.height)
+        else
+            sortMenu.popup()
+    }
+    function setSort(sectionPath, key) {
+        if (pageDoc.dirty)
+            pageDoc.save()
+        lib.setSectionSort(lib.indexForPath(sectionPath), key)
+    }
+    // Arranging pages by hand in a sorted section switches it to manual order (keeping the sorted order as the start).
+    function ensureManual(pagePath) {
+        const idx = lib.indexForPath(pagePath)
+        if (lib.sectionSort(idx).length === 0)
+            return
+        const sec = lib.sectionOf(idx)
+        lib.setSectionSort(sec, "")
+        showPassiveNotification(i18n("“%1” is in manual order now. Sort it again from the sort button.", lib.nameAt(sec)))
+    }
+    QQC2.Menu {
+        id: sortMenu
+        property string sectionPath: ""
+        property string current: ""
+        QQC2.MenuItem {
+            enabled: false
+            text: i18nc("@title:menu", "Sort Pages in “%1”", lib.nameAt(lib.indexForPath(sortMenu.sectionPath)))
+        }
+        Repeater {
+            model: root.pageSorts
+            delegate: QQC2.MenuItem {
+                required property var modelData
+                objectName: "sort_" + (modelData.key || "manual")
+                text: modelData.label
+                checkable: true
+                // radio look, but no ButtonGroup: toggling would break the binding (stale ticks per section)
+                checked: sortMenu.current === modelData.key
+                autoExclusive: false
+                onTriggered: {
+                    checked = Qt.binding(() => sortMenu.current === modelData.key)
+                    sortMenu.current = modelData.key
+                    root.setSort(sortMenu.sectionPath, modelData.key)
+                }
+            }
+        }
+        QQC2.MenuSeparator {}
+        QQC2.MenuItem {
+            enabled: false
+            text: i18n("Sorted sections stay sorted as pages are added or renamed.\nDragging a page switches back to manual order.")
+        }
+    }
+
     function movePage(path, delta) {
+        ensureManual(path)
         const idx = lib.indexForPath(path)
         restructure(() => { lib.moveNode(idx, idx.row + delta) })
     }
@@ -850,6 +929,9 @@ Kirigami.ApplicationWindow {
         restructure(() => { lib.changePageLevel(idx, delta) })
     }
     function dropPage(path, beforePath) {
+        if (lib.pathAt(lib.sectionOf(lib.indexForPath(path))) === lib.pathAt(lib.sectionOf(lib.indexForPath(beforePath)))
+                || beforePath.length === 0)
+            ensureManual(path)
         restructure(() => { lib.placePageBefore(path, beforePath) })
     }
     function moveSectionTo(path, row) {
@@ -1136,6 +1218,13 @@ Kirigami.ApplicationWindow {
             text: i18nc("@action:inmenu", "New Page from Template…")
             icon.name: "document-new-from-template"
             onTriggered: { root.open(lib.indexForPath(nodeMenu.path)); root.newPageFromTemplate(false) }
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind === Library.Section
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "Sort Pages…")
+            icon.name: "view-sort-ascending"
+            onTriggered: root.showSortMenu(nodeMenu.path, null)
         }
         QQC2.MenuItem {
             visible: nodeMenu.kind === Library.Page
@@ -1428,6 +1517,13 @@ Kirigami.ApplicationWindow {
                 onTriggered: root.askRename(pageDoc.path)
             },
             Kirigami.Action {
+                text: i18nc("@action:inmenu", "Sort Pages…")
+                icon.name: "view-sort-ascending"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: root.currentSectionPath.length > 0
+                onTriggered: root.showSortMenu(root.currentSectionPath, null)
+            },
+            Kirigami.Action {
                 text: i18nc("@action:inmenu", "Save Page as Template…")
                 icon.name: "document-save-as-template"
                 displayHint: Kirigami.DisplayHint.AlwaysHide
@@ -1651,6 +1747,9 @@ Kirigami.ApplicationWindow {
                 onActivated: (path) => root.open(lib.indexForPath(path))
                 onContextRequested: (path) => root.showNodeMenu(path)
                 onAddRequested: root.newPage(false)
+                sortable: root.currentSectionPath.length > 0
+                sortLabel: root.currentSortLabel
+                onSortRequested: (button) => root.showSortMenu(root.currentSectionPath, button)
             }
             ColumnLayout {
                 spacing: 0
@@ -1737,6 +1836,9 @@ Kirigami.ApplicationWindow {
                 onContextRequested: (path) => root.showNodeMenu(path)
                 onAddRequested: root.newPage(false)
                 onCollapseRequested: settings.panesListsCollapsed = true
+                sortable: root.currentSectionPath.length > 0
+                sortLabel: root.currentSortLabel
+                onSortRequested: (button) => root.showSortMenu(root.currentSectionPath, button)
             }
             Item { id: slot; QQC2.SplitView.fillWidth: true }
         }

@@ -17,12 +17,14 @@ QQC2.ToolButton {
     checkable: true
     checked: popup.visible
     Layout.preferredWidth: Kirigami.Units.gridUnit * 3.2
-    text: size > 0 ? String(Math.round(size * 10) / 10) : i18nc("@item default font size, short", "Auto")
+    // not `text`: the desktop style's ToolButton background paints `text` itself, under our own label (a ghost copy)
+    readonly property string label: size > 0 ? String(Math.round(size * 10) / 10) : i18nc("@item default font size, short", "Auto")
+    Accessible.name: label
     contentItem: RowLayout {
         spacing: Kirigami.Units.smallSpacing
         QQC2.Label {
             Layout.fillWidth: true
-            text: sizeButton.text
+            text: sizeButton.label
             horizontalAlignment: Text.AlignHCenter
             opacity: sizeButton.enabled ? 1 : 0.5
         }

@@ -1069,6 +1069,96 @@ private Q_SLOTS:
     }
 
 
+
+    void sortPages()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex nb = lib.createNotebook(u"NB"_s);
+        const QModelIndex sec = lib.createSection(nb, u"S"_s);
+        const QString secPath = lib.pathAt(sec);
+        auto titles = [&](Library &l, const QModelIndex &parent) {
+            QStringList out;
+            for (int r = 0; r < l.rowCount(parent); ++r)
+                out << l.nameAt(l.index(r, 0, parent));
+            return out;
+        };
+        const QStringList made = {u"page 10"_s, u"Banana"_s, u"Page 2"_s, u"apple"_s};
+        for (const QString &t : made) {
+            lib.createPage(sec, t);
+            QTest::qWait(3); // distinct created times
+        }
+        const QModelIndex banana = lib.index(1, 0, sec);
+        lib.createPage(banana, u"zeta"_s);
+        QTest::qWait(3);
+        lib.createPage(banana, u"Alpha"_s);
+        QCOMPARE(titles(lib, sec), made);
+        QCOMPARE(lib.sectionSort(sec), QString());
+
+        QSignalSpy moved(&lib, &QAbstractItemModel::rowsMoved);
+        QSignalSpy reset(&lib, &QAbstractItemModel::modelReset);
+        QVERIFY(lib.setSectionSort(sec, u"title"_s));
+        QCOMPARE(titles(lib, sec), (QStringList{u"apple"_s, u"Banana"_s, u"Page 2"_s, u"page 10"_s})); // natural, no case
+        QVERIFY(moved.count() > 0);
+        QCOMPARE(reset.count(), 0); // rows move, nothing is reset
+        const QModelIndex b2 = lib.indexForPath(lib.pathAt(lib.index(1, 0, sec)));
+        QCOMPARE(titles(lib, b2), (QStringList{u"Alpha"_s, u"zeta"_s})); // subpages under their parent
+        QCOMPARE(lib.sectionSort(lib.index(0, 0, sec)), u"title"_s);
+
+        // new and renamed pages find their place
+        lib.createPage(sec, u"Cherry"_s);
+        QCOMPARE(titles(lib, sec), (QStringList{u"apple"_s, u"Banana"_s, u"Cherry"_s, u"Page 2"_s, u"page 10"_s}));
+        {
+            PageDocument d;
+            d.setPath(lib.pathAt(lib.index(0, 0, sec)));
+            const QString old = d.path();
+            d.setTitle(u"Zucchini"_s);
+            QVERIFY(d.save());
+            lib.pageRenamed(old, d.path(), d.title());
+        }
+        QCOMPARE(titles(lib, sec), (QStringList{u"Banana"_s, u"Cherry"_s, u"Page 2"_s, u"page 10"_s, u"Zucchini"_s}));
+
+        // the order is written, and the mode survives a reload
+        {
+            Library again;
+            again.setRootPath(dir.path());
+            const QModelIndex s2 = again.indexForPath(secPath);
+            QCOMPARE(again.sectionSort(s2), u"title"_s);
+            QCOMPARE(titles(again, s2), titles(lib, sec));
+        }
+        QVERIFY(lib.setSectionSort(sec, u"title-desc"_s));
+        QCOMPARE(titles(lib, sec).first(), u"Zucchini"_s);
+        QVERIFY(lib.setSectionSort(sec, u"created"_s));
+        QCOMPARE(titles(lib, sec), (QStringList{u"page 10"_s, u"Banana"_s, u"Page 2"_s, u"Zucchini"_s, u"Cherry"_s}));
+        QVERIFY(lib.setSectionSort(sec, u"created-desc"_s));
+        QCOMPARE(titles(lib, sec).first(), u"Cherry"_s);
+
+        // recently changed: saving a page brings it to the top
+        QVERIFY(lib.setSectionSort(sec, u"modified-desc"_s));
+        {
+            QTest::qWait(5);
+            const QModelIndex p2 = lib.index(lib.rowCount(sec) - 1, 0, sec);
+            PageDocument d;
+            d.setPath(lib.pathAt(p2));
+            const QString name = d.title();
+            d.setMarkdown(d.addTextBox(10, 200), u"changed"_s);
+            QVERIFY(d.save());
+            lib.pageRenamed(d.path(), d.path(), d.title());
+            QCOMPARE(titles(lib, sec).first(), name);
+        }
+
+        // manual: keeps the current order; nonsense modes are refused
+        const QStringList before = titles(lib, sec);
+        QVERIFY(lib.setSectionSort(sec, QString()));
+        QCOMPARE(lib.sectionSort(sec), QString());
+        QVERIFY(!lib.setSectionSort(sec, u"shoe size"_s));
+        Library again;
+        again.setRootPath(dir.path());
+        QCOMPARE(titles(again, again.indexForPath(secPath)), before);
+        QVERIFY(!Storage::readJson(secPath + u"/section.json"_s).contains(u"sort"_s));
+    }
+
     void templatesAndDaily()
     {
         // placeholders
@@ -1089,23 +1179,27 @@ private Q_SLOTS:
         lib.setRootPath(dir.path());
         QCOMPARE(lib.templates().size(), Templates::builtinList().size());
         const QModelIndex nb = lib.createNotebook(u"NB"_s);
-        const QModelIndex sec = lib.createSection(nb, u"Meetings"_s);
+        const QModelIndex sec0 = lib.createSection(nb, u"Meetings"_s);
+        const QString meetingsPath = lib.pathAt(sec0);
+        // indexes go stale on lib.reload(): look them up again by path
+        auto sec = [&] { return lib.indexForPath(meetingsPath); };
 
         // a built-in: placeholders expanded, fresh ids, table rows
-        const QModelIndex m = lib.createPageFromTemplate(sec, u"builtin:meeting"_s);
+        const QModelIndex m = lib.createPageFromTemplate(sec(), u"builtin:meeting"_s);
         QVERIFY(m.isValid());
         QVERIFY(lib.nameAt(m).startsWith(u"Meeting "_s));
+        const QString meetingPath = lib.pathAt(m);
         QVERIFY(!lib.nameAt(m).contains(u"{{"_s));
         QJsonObject pj = Storage::readJson(lib.pathAt(m));
         QVERIFY(pj.value(u"objects"_s).toArray().at(0).toObject().value(u"md"_s).toString().contains(u"## Agenda"_s));
         QVERIFY(!pj.value(u"objects"_s).toArray().at(0).toObject().value(u"id"_s).toString().isEmpty());
         QVERIFY(!pj.contains(u"template"_s));
-        const QModelIndex w = lib.createPageFromTemplate(sec, u"builtin:weekly"_s, u"My week"_s);
+        const QModelIndex w = lib.createPageFromTemplate(sec(), u"builtin:weekly"_s, u"My week"_s);
         QCOMPARE(lib.nameAt(w), u"My week"_s);
         QCOMPARE(Storage::readJson(lib.pathAt(w)).value(u"objects"_s).toArray().at(1).toObject().value(u"rows"_s).toArray().size(), 8);
 
         // save a page (text with placeholders, a picture, ink, a look) as a template
-        const QString src = lib.pathAt(lib.createPage(sec, u"Retro"_s));
+        const QString src = lib.pathAt(lib.createPage(sec(), u"Retro"_s));
         {
             PageDocument d;
             d.setPath(src);
@@ -1168,15 +1262,15 @@ private Q_SLOTS:
         QCOMPARE(lib.sectionTemplate(sec2), QString()); // the old one is gone
         QVERIFY(lib.renameTemplate(tid2, u"Retrospective"_s));
         QCOMPARE(lib.templates().last().toMap().value(u"name"_s).toString(), u"Retrospective"_s);
-        QVERIFY(lib.templatePreview(tid2, sec).value(u"objects"_s).toList().size() == 2);
+        QVERIFY(lib.templatePreview(tid2, sec()).value(u"objects"_s).toList().size() == 2);
         QVERIFY(lib.removeTemplate(tid2));
         QCOMPARE(lib.templates().size(), Templates::builtinList().size());
         QCOMPARE(lib.createPage(sec2, u"Blank"_s).isValid(), true);
 
         // daily notes: found by date, made once, kept in date order, survive reload
-        const QString journal = lib.ensureSection(sec, u"Journal"_s);
+        const QString journal = lib.ensureSection(sec(), u"Journal"_s);
         QVERIFY(!journal.isEmpty());
-        QCOMPARE(lib.ensureSection(m, u"journal"_s), journal);
+        QCOMPARE(lib.ensureSection(lib.indexForPath(meetingPath), u"journal"_s), journal); // indexes go stale on reload
         QVERIFY(!lib.dailyPage(journal, u"2026-12-12"_s, false).isValid());
         const QModelIndex d12 = lib.dailyPage(journal, u"2026-12-12"_s, true, u"yyyy-MM-dd ddd"_s, u"builtin:daily"_s);
         QVERIFY(d12.isValid());

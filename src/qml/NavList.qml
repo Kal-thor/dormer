@@ -20,6 +20,10 @@ QQC2.Control {
     property string collapseText: ""
     property string collapseIcon: "sidebar-collapse-left"
     signal collapseRequested()
+    // A sort button in the heading row (pages lists); `sortLabel` = the current sort ("" = manual order).
+    property bool sortable: false
+    property string sortLabel: ""
+    signal sortRequested(var button)
     signal activated(string path)
     signal addRequested()
     signal contextRequested(string path)
@@ -96,6 +100,20 @@ QQC2.Control {
                 text: nav.heading
                 opacity: 0.7
                 elide: Text.ElideRight
+            }
+            QQC2.ToolButton {
+                id: sortButton
+                objectName: "sortPagesButton"
+                visible: nav.sortable
+                icon.name: "view-sort-ascending"
+                display: QQC2.AbstractButton.IconOnly
+                text: i18n("Sort pages")
+                checkable: true
+                checked: nav.sortLabel.length > 0
+                onClicked: { checked = Qt.binding(() => nav.sortLabel.length > 0); nav.sortRequested(sortButton) }
+                QQC2.ToolTip.text: nav.sortLabel.length > 0 ? i18n("Sorted: %1", nav.sortLabel) : i18n("Sort pages")
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
             }
             QQC2.ToolButton {
                 visible: nav.collapseText.length > 0

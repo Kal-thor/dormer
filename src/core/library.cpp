@@ -7,6 +7,7 @@
 #include "pagehistory.h"
 #include "templates.h"
 
+#include <QCollator>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -239,7 +240,7 @@ QByteArray Library::digestOf(const Node *top) const
     static const bool debug = qEnvironmentVariableIsSet("DORMER_DEBUG_SYNC");
     const std::function<void(const Node *)> walk = [&](const Node *n) {
         const QString line = QString::number(n->kind) + u'|' + n->id + u'|' + n->name + u'|' + n->path + u'|' + n->color
-            + u'|' + n->parentPageId + u'|' + n->created + u'|' + n->templateId + u'|' + n->daily + u'\n';
+            + u'|' + n->parentPageId + u'|' + n->created + u'|' + n->templateId + u'|' + n->daily + u'|' + n->sortMode + u'\n';
         h.addData(line.toUtf8());
         if (debug)
             qInfo().noquote() << "digest" << line.trimmed();
@@ -532,6 +533,9 @@ std::unique_ptr<Library::Node> Library::loadSection(const QString &dir) const
     sec->name = json.value(u"name"_s).toString(QFileInfo(dir).fileName());
     sec->color = json.value(u"color"_s).toString();
     sec->templateId = json.value(u"template"_s).toString();
+    sec->sortMode = json.value(u"sort"_s).toString();
+    if (!sortModes().contains(sec->sortMode))
+        sec->sortMode.clear();
 
     const QDir d(dir);
     std::vector<std::unique_ptr<Node>> pages;
@@ -550,6 +554,7 @@ std::unique_ptr<Library::Node> Library::loadSection(const QString &dir) const
         p->parentPageId = pj.value(u"parent"_s).toString();
         p->created = pj.value(u"created"_s).toString();
         p->daily = pj.value(u"daily"_s).toString();
+        p->modified = pj.value(u"modified"_s).toString();
         pages.push_back(std::move(p));
     }
     sortByOrder(pages, json.value(u"pages"_s).toArray(), [](const Node &n) { return n.created; });
@@ -567,6 +572,8 @@ std::unique_ptr<Library::Node> Library::loadSection(const QString &dir) const
         if (!raw->id.isEmpty())
             placed.insert(raw->id, raw);
     }
+    if (!sec->sortMode.isEmpty())
+        sortTree(sec.get(), sortLess(sec->sortMode));
     return sec;
 }
 
@@ -728,6 +735,7 @@ QModelIndex Library::createPageWith(const QModelIndex &parent, const QString &ti
     page->parentPageId = p->kind == Page ? p->id : QString();
     page->created = Storage::nowIso();
     page->daily = extra.value(u"daily"_s).toString();
+    page->modified = page->created;
     QJsonObject json{{u"format"_s, QLatin1String(Storage::PageFormat)},
                            {u"id"_s, page->id},
                            {u"title"_s, title.trimmed()},
@@ -749,6 +757,7 @@ QModelIndex Library::createPageWith(const QModelIndex &parent, const QString &ti
     Node *raw = page.get();
     treeParent->children.push_back(std::move(page));
     endInsertRows();
+    resort(sec);
     return indexOf(raw);
 }
 
@@ -1435,8 +1444,10 @@ void Library::pageRenamed(const QString &oldPath, const QString &newPath, const 
         return;
     n->path = QDir::cleanPath(newPath);
     n->name = title.trimmed().isEmpty() ? kUntitledPage : title.trimmed();
+    n->modified = Storage::readJson(n->path).value(u"modified"_s).toString();
     const QModelIndex idx = indexOf(n);
     Q_EMIT dataChanged(idx, idx);
+    resort(ancestor(n, Section)); // a sorted section: the page may have to move
 }
 
 
@@ -1735,7 +1746,7 @@ QModelIndex Library::dailyPage(const QString &sectionId, const QString &isoDate,
             before = c->path;
             break;
         }
-    if (!before.isEmpty()) {
+    if (!before.isEmpty() && sec->sortMode.isEmpty()) {
         const QString path = made->path;
         if (placePageBefore(path, before))
             return indexForPath(path);
@@ -1761,4 +1772,114 @@ QVariantList Library::sectionList() const
     };
     walk(m_root.get());
     return out;
+}
+
+// ---- page sorting ----
+QStringList Library::sortModes()
+{
+    return {u"title"_s, u"title-desc"_s, u"created"_s, u"created-desc"_s, u"modified-desc"_s};
+}
+
+std::function<bool(const Library::Node &, const Library::Node &)> Library::sortLess(const QString &mode)
+{
+    if (mode == u"title"_s || mode == u"title-desc"_s) {
+        // natural order: "Page 2" before "Page 10"; case and accents only break ties
+        auto collator = std::make_shared<QCollator>();
+        collator->setNumericMode(true);
+        collator->setCaseSensitivity(Qt::CaseInsensitive);
+        const bool desc = mode == u"title-desc"_s;
+        return [collator, desc](const Node &a, const Node &b) {
+            const int c = collator->compare(a.name, b.name);
+            if (c != 0)
+                return desc ? c > 0 : c < 0;
+            return a.created < b.created;
+        };
+    }
+    if (mode == u"created"_s)
+        return [](const Node &a, const Node &b) { return a.created < b.created; };
+    if (mode == u"created-desc"_s)
+        return [](const Node &a, const Node &b) { return a.created > b.created; };
+    if (mode == u"modified-desc"_s)
+        return [](const Node &a, const Node &b) {
+            const QString &ma = a.modified.isEmpty() ? a.created : a.modified;
+            const QString &mb = b.modified.isEmpty() ? b.created : b.modified;
+            return ma != mb ? ma > mb : a.created > b.created;
+        };
+    return {};
+}
+
+void Library::sortTree(Node *parent, const std::function<bool(const Node &, const Node &)> &less)
+{
+    if (!less)
+        return;
+    std::stable_sort(parent->children.begin(), parent->children.end(),
+                     [&](const std::unique_ptr<Node> &a, const std::unique_ptr<Node> &b) { return less(*a, *b); });
+    for (auto &c : parent->children)
+        sortTree(c.get(), less);
+}
+
+void Library::resort(Node *section)
+{
+    if (!section || section->kind != Section || section->sortMode.isEmpty())
+        return;
+    const auto less = sortLess(section->sortMode);
+    if (!less)
+        return;
+    bool changed = false;
+    const std::function<void(Node *)> visit = [&](Node *parent) {
+        auto &kids = parent->children;
+        std::vector<Node *> want;
+        for (auto &c : kids)
+            want.push_back(c.get());
+        std::stable_sort(want.begin(), want.end(), [&](Node *a, Node *b) { return less(*a, *b); });
+        const QModelIndex pidx = indexOf(parent);
+        for (int i = 0; i < int(want.size()); ++i) {
+            int j = i;
+            while (kids[j].get() != want[i])
+                ++j;
+            if (j == i)
+                continue;
+            // one row up from j to i (rows before i are already in place)
+            beginMoveRows(pidx, j, j, pidx, i);
+            auto owned = std::move(kids[j]);
+            kids.erase(kids.begin() + j);
+            kids.insert(kids.begin() + i, std::move(owned));
+            endMoveRows();
+            changed = true;
+        }
+        for (auto &c : kids)
+            if (!c->children.empty())
+                visit(c.get());
+    };
+    visit(section);
+    if (changed)
+        writeOrder(section);
+}
+
+QString Library::sectionSort(const QModelIndex &index) const
+{
+    Node *sec = ancestor(nodeAt(index), Section);
+    return sec ? sec->sortMode : QString();
+}
+
+bool Library::setSectionSort(const QModelIndex &index, const QString &mode)
+{
+    Node *sec = ancestor(nodeAt(index), Section);
+    if (!sec || (!mode.isEmpty() && !sortModes().contains(mode)))
+        return false;
+    const QString file = sec->path + u'/' + QLatin1String(Storage::SectionFile);
+    QJsonObject json = Storage::readJson(file);
+    if (mode.isEmpty())
+        json.remove(u"sort"_s);
+    else
+        json.insert(u"sort"_s, mode);
+    QString err;
+    if (!Storage::writeJson(file, json, &err)) {
+        Q_EMIT errorOccurred(err);
+        return false;
+    }
+    sec->sortMode = mode;
+    resort(sec);
+    Q_EMIT sectionSortChanged(sec->path);
+    return true;
 }
