@@ -65,99 +65,107 @@ void PenIcon::paint(QPainter *p)
         for (int i = 0; i <= steps; ++i) {
             const qreal t = qreal(i) / steps;
             const qreal x = margin + t * (w - 2 * margin);
-            const qreal y = h / 2 + (hl ? 0.12 : 0.28) * (h - 2 * margin) * std::sin(t * 2 * M_PI * 1.25);
+            const qreal y = h / 2 + (hl ? 0.12 : 0.28 - 0.1 * (m_kind == u"brush")) * (h - 2 * margin) * std::sin(t * 2 * M_PI * 1.25);
             s.pts << float(x) << float(y) << float(0.45 + 0.55 * std::sin(t * M_PI)) << float(i * 8);
         }
         s.updateBounds();
-        InkStyle::paintStroke(p, s);
+        if (m_kind == u"laser")
+            InkStyle::paintLaser(p, s, 0);
+        else
+            InkStyle::paintStroke(p, s);
         return;
     }
 
-    // icon: the pen lies diagonally, tip at the bottom left
-    const qreal L = std::min(w, h) * 1.28;
-    p->translate(w / 2, h / 2);
-    p->rotate(-45);
-    const qreal x0 = -L / 2;
-    const auto rect = [&](qreal from, qreal to, qreal thick) { return QRectF(x0 + from * L, -thick / 2, (to - from) * L, thick); };
-    const QColor metal(0xa9, 0xae, 0xb5), dark(0x4a, 0x4e, 0x55);
-    p->setPen(edge);
-
-    if (m_kind == u"pencil") {
-        const qreal t = L * 0.21;
-        QPainterPath wood;
-        wood.moveTo(x0 + 0.08 * L, -t * 0.12);
-        wood.lineTo(x0 + 0.30 * L, -t / 2);
-        wood.lineTo(x0 + 0.30 * L, t / 2);
-        wood.lineTo(x0 + 0.08 * L, t * 0.12);
-        wood.closeSubpath();
-        p->setBrush(QColor(0xe8, 0xc6, 0x9b));
-        p->drawPath(wood);
-        QPainterPath lead;
-        lead.moveTo(x0, 0);
-        lead.lineTo(x0 + 0.09 * L, -t * 0.15);
-        lead.lineTo(x0 + 0.09 * L, t * 0.15);
-        lead.closeSubpath();
-        const QRectF body = rect(0.30, 0.84, t);
-        p->setBrush(inkBrush(body, 0.22));
-        p->drawPath(lead);
-        p->drawRect(body);
-        p->setPen(Qt::NoPen);
-        p->setBrush(QColor(255, 255, 255, 70)); // a facet catching the light
-        p->drawRect(QRectF(body.left(), body.top() + 1, body.width(), t * 0.28));
-        p->setPen(edge);
-        p->setBrush(metal);
-        p->drawRect(rect(0.84, 0.91, t));
-        p->setBrush(QColor(0xef, 0x8f, 0xa0));
-        p->drawRoundedRect(rect(0.91, 1.0, t), t * 0.25, t * 0.25);
-        return;
-    }
+    // icon: the tip end of the pen, upright and pointing down (like OneNote's pen gallery): a band in the ink at the
+    // top, a white body, and the point in the ink
+    const qreal H = h - 2, W = std::min(w - 2, H * 0.78);
+    const qreal left = (w - W) / 2, top = 1;
+    const auto P = [&](qreal u, qreal v) { return QPointF(left + u * W, top + v * H); };
+    const QRectF area(left, top, W, H);
+    const QBrush ink = inkBrush(area, 0.18);
+    const QColor body(0xfa, 0xfa, 0xfa);
+    QPen line(m_outline.alpha() > 0 ? QColor(m_outline.red(), m_outline.green(), m_outline.blue(), std::min(255, m_outline.alpha() * 2)) : QColor(0, 0, 0, 160), 1);
+    line.setJoinStyle(Qt::RoundJoin);
+    const auto poly = [&](std::initializer_list<QPointF> pts, const QBrush &fill) {
+        p->setPen(line);
+        p->setBrush(fill);
+        p->drawPolygon(QPolygonF(QList<QPointF>(pts)));
+    };
+    const auto band = [&](qreal u0, qreal u1, qreal v1) {
+        QPainterPath path;
+        path.addRoundedRect(QRectF(P(u0, 0), P(u1, v1)), W * 0.08, W * 0.08);
+        p->setPen(line);
+        p->setBrush(ink);
+        p->drawPath(path);
+    };
 
     if (m_kind == u"highlighter") {
-        const qreal t = L * 0.30;
-        QPainterPath tip; // chisel
-        tip.moveTo(x0, -t * 0.32);
-        tip.lineTo(x0 + 0.13 * L, -t * 0.32);
-        tip.lineTo(x0 + 0.13 * L, t * 0.32);
-        tip.lineTo(x0 + 0.05 * L, t * 0.32);
-        tip.closeSubpath();
-        const QRectF body = rect(0.26, 1.0, t);
-        p->setBrush(inkBrush(body, 0.22));
-        p->drawPath(tip);
-        p->setBrush(QColor(0xd9, 0xdc, 0xe0));
-        p->drawRect(rect(0.13, 0.27, t * 0.72));
-        p->setBrush(inkBrush(body, 0.22));
-        p->drawRoundedRect(body, t * 0.2, t * 0.2);
-        p->setPen(Qt::NoPen);
-        p->setBrush(QColor(255, 255, 255, 80));
-        p->drawRect(QRectF(body.left() + 2, body.top() + 1.5, body.width() - 4, t * 0.22));
+        band(0.08, 0.92, 0.3);
+        poly({P(0.08, 0.3), P(0.92, 0.3), P(0.92, 0.52), P(0.74, 0.64), P(0.26, 0.64), P(0.08, 0.52)}, body);
+        poly({P(0.26, 0.64), P(0.74, 0.64), P(0.74, 0.8), P(0.26, 0.98)}, ink); // chisel
         return;
     }
-
-    // pen: metal cone with the ink at its point, dark grip, body in the ink
-    const qreal t = L * 0.19;
-    QPainterPath cone;
-    cone.moveTo(x0 + 0.06 * L, -t * 0.12);
-    cone.lineTo(x0 + 0.20 * L, -t * 0.42);
-    cone.lineTo(x0 + 0.20 * L, t * 0.42);
-    cone.lineTo(x0 + 0.06 * L, t * 0.12);
-    cone.closeSubpath();
-    p->setBrush(metal);
-    p->drawPath(cone);
-    QPainterPath point;
-    point.moveTo(x0, 0);
-    point.lineTo(x0 + 0.07 * L, -t * 0.14);
-    point.lineTo(x0 + 0.07 * L, t * 0.14);
-    point.closeSubpath();
-    const QRectF body = rect(0.34, 1.0, t);
-    p->setBrush(inkBrush(body, 0.22));
-    p->drawPath(point);
-    p->setBrush(dark);
-    p->drawRect(rect(0.20, 0.35, t * 0.9));
-    p->setBrush(inkBrush(body, 0.22));
-    p->drawRoundedRect(body, t * 0.35, t * 0.35);
-    p->setPen(Qt::NoPen);
-    p->setBrush(QColor(255, 255, 255, 70));
-    p->drawRect(QRectF(body.left() + 1, body.top() + 1, body.width() - 3, t * 0.25));
+    if (m_kind == u"laser") {
+        QPainterPath dev;
+        dev.addRoundedRect(QRectF(P(0.22, 0.02), P(0.78, 0.58)), W * 0.12, W * 0.12);
+        p->setPen(line);
+        p->setBrush(body);
+        p->drawPath(dev);
+        const qreal r = W * 0.13;
+        p->setBrush(ink);
+        p->drawEllipse(P(0.5, 0.3), r, r);
+        // the beam, glowing
+        QColor glow = m_color;
+        glow.setAlphaF(0.35);
+        p->setPen(QPen(glow, W * 0.22, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(P(0.5, 0.64), P(0.5, 0.95));
+        p->setPen(QPen(m_color, W * 0.09, Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(P(0.5, 0.64), P(0.5, 0.95));
+        return;
+    }
+    band(0.2, 0.8, 0.22);
+    if (m_kind == u"fountain") {
+        poly({P(0.2, 0.22), P(0.8, 0.22), P(0.8, 0.4), P(0.2, 0.4)}, body);
+        QPainterPath nib; // a shield-shaped nib with a breather hole and a slit
+        nib.moveTo(P(0.2, 0.4));
+        nib.lineTo(P(0.8, 0.4));
+        nib.cubicTo(P(0.82, 0.62), P(0.62, 0.8), P(0.5, 0.98));
+        nib.cubicTo(P(0.38, 0.8), P(0.18, 0.62), P(0.2, 0.4));
+        p->setPen(line);
+        p->setBrush(body);
+        p->drawPath(nib);
+        p->setBrush(ink);
+        p->drawEllipse(P(0.5, 0.6), W * 0.07, W * 0.07);
+        p->setPen(QPen(line.color(), 1));
+        p->drawLine(P(0.5, 0.64), P(0.5, 0.95));
+        poly({P(0.44, 0.88), P(0.56, 0.88), P(0.5, 0.98)}, ink);
+        return;
+    }
+    if (m_kind == u"brush") {
+        poly({P(0.2, 0.22), P(0.8, 0.22), P(0.74, 0.46), P(0.26, 0.46)}, body);
+        QPainterPath tuft; // the brush hairs, a teardrop in the ink
+        tuft.moveTo(P(0.28, 0.46));
+        tuft.lineTo(P(0.72, 0.46));
+        tuft.cubicTo(P(0.78, 0.66), P(0.62, 0.82), P(0.5, 0.99));
+        tuft.cubicTo(P(0.4, 0.82), P(0.2, 0.66), P(0.28, 0.46));
+        p->setPen(line);
+        p->setBrush(ink);
+        p->drawPath(tuft);
+        return;
+    }
+    if (m_kind == u"pencil") {
+        poly({P(0.2, 0.22), P(0.8, 0.22), P(0.8, 0.42), P(0.2, 0.42)}, body);
+        poly({P(0.2, 0.42), P(0.8, 0.42), P(0.5, 0.98)}, QColor(0xf0, 0xd9, 0xb5)); // sharpened wood
+        p->setPen(QPen(line.color(), 0.8));
+        p->drawLine(P(0.4, 0.42), P(0.47, 0.72));
+        p->drawLine(P(0.6, 0.42), P(0.53, 0.72));
+        poly({P(0.39, 0.77), P(0.61, 0.77), P(0.5, 0.98)}, ink); // graphite
+        return;
+    }
+    // pen: white cone, the point in the ink
+    poly({P(0.2, 0.22), P(0.8, 0.22), P(0.8, 0.42), P(0.2, 0.42)}, body);
+    poly({P(0.2, 0.42), P(0.8, 0.42), P(0.5, 0.98)}, body);
+    poly({P(0.38, 0.75), P(0.62, 0.75), P(0.5, 0.98)}, ink);
 }
 
 QStringList InkLook::effects() const

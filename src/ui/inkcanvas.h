@@ -16,7 +16,7 @@ class InkCanvas : public QQuickPaintedItem
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(PageDocument *document READ document WRITE setDocument NOTIFY documentChanged)
-    Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY toolChanged) // none | pen | pencil | highlighter | eraser | lasso
+    Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY toolChanged) // none | pen | pencil | fountain | brush | highlighter | laser | eraser | lasso
     Q_PROPERTY(QColor selectionColor MEMBER m_selColor NOTIFY styleChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
     Q_PROPERTY(QStringList selection READ selection NOTIFY selectionChanged)
@@ -135,6 +135,13 @@ private:
     QColor m_color = QColor(0x20, 0x20, 0x20);
     qreal m_width = 2.0;
     QString m_effect;
+    // laser pointer: trails that fade and are never saved
+    struct LaserTrail { PageDocument::Stroke stroke; qint64 start; };
+    QVector<LaserTrail> m_laser;
+    qint64 m_laserStart = 0;
+    QElapsedTimer m_clock;
+    QTimer m_laserTimer;
+    void laserTick();
     qreal m_eraserRadius = 8.0;
     QPointF m_offset;
     qreal m_zoom = 1.0;

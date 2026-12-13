@@ -200,7 +200,36 @@ qreal InkStyle::pressureWidth(const QString &tool, qreal base, qreal p)
     p = std::clamp(p, 0.0, 1.0);
     if (tool == u"pencil")
         return base * (0.55 + 0.45 * p); // a pencil thins less than a pen
+    if (tool == u"brush")
+        return base * (0.2 + std::pow(p, 1.4)); // a brush swells with pressure
+    if (tool == u"fountain")
+        return base * (0.7 + 0.3 * p);
     return base * (0.3 + 0.7 * p);
+}
+
+void InkStyle::paintLaser(QPainter *p, const PageDocument::Stroke &s, qreal age0, qreal fadeAfter, qreal fadeFor)
+{
+    // a glowing trail whose tail fades: each point's age is age0 minus its own time
+    const int n = s.pointCount();
+    if (n == 0)
+        return;
+    const auto pt = [&](int i) { return QPointF(s.pts[i * 4], s.pts[i * 4 + 1]); };
+    const auto alphaAt = [&](int i) { return std::clamp(1.0 - (age0 - s.pts[i * 4 + 3] - fadeAfter) / fadeFor, 0.0, 1.0); };
+    p->save();
+    for (int pass = 0; pass < 3; ++pass) {
+        const qreal w = s.width * (pass == 0 ? 3.2 : pass == 1 ? 1.0 : 0.35);
+        for (int i = 1; i < std::max(n, 2); ++i) {
+            const int a = n > 1 ? i - 1 : 0, b = n > 1 ? i : 0;
+            const qreal alpha = alphaAt(b);
+            if (alpha <= 0)
+                continue;
+            QColor c = pass == 2 ? QColor(Qt::white) : s.color;
+            c.setAlphaF(alpha * (pass == 0 ? 0.28 : pass == 1 ? 0.95 : 0.85));
+            p->setPen(QPen(c, w, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin));
+            p->drawLine(pt(a), n > 1 ? pt(b) : pt(a) + QPointF(0.1, 0));
+        }
+    }
+    p->restore();
 }
 
 void InkStyle::paintStroke(QPainter *p, const PageDocument::Stroke &s)
@@ -248,6 +277,62 @@ void InkStyle::paintStroke(QPainter *p, const PageDocument::Stroke &s)
         return;
     }
     const QBrush b = rainbow ? QBrush(rainbowAt(0)) : textured ? brush(s.tool, s.color, s.effect, pt(0)) : QBrush(s.color);
+    if (s.tool == u"fountain") {
+        // a flat nib: each segment is the parallelogram the nib sweeps, so strokes along the nib are thin and across it
+        // broad; a hairline of the same brush hides the seams between neighbouring segments
+        const qreal rad = qDegreesToRadians(NibAngle);
+        const QPointF dir(std::cos(rad), std::sin(rad));
+        QBrush fill = b;
+        qreal along = 0;
+        if (n == 1) {
+            const QPointF half = dir * (pressureWidth(s.tool, s.width, s.pts[2]) / 2);
+            p->setPen(QPen(fill, std::max<qreal>(1, s.width * 0.25), Qt::SolidLine, Qt::RoundCap));
+            p->drawLine(pt(0) - half, pt(0) + half);
+            return;
+        }
+        for (int c = 1; c < n; ++c) {
+            const int a = c - 1;
+            const QPointF half0 = dir * (pressureWidth(s.tool, s.width, s.pts[a * 4 + 2]) / 2);
+            const QPointF half1 = dir * (pressureWidth(s.tool, s.width, s.pts[c * 4 + 2]) / 2);
+            if (rainbow) {
+                along += QLineF(pt(a), pt(c)).length();
+                fill = QBrush(rainbowAt(along));
+            }
+            const QPolygonF quad{pt(a) - half0, pt(a) + half0, pt(c) + half1, pt(c) - half1};
+            p->setBrush(fill);
+            p->setPen(QPen(fill, 0.6));
+            p->drawPolygon(quad);
+        }
+        return;
+    }
+    if (s.tool == u"brush") {
+        // swells with pressure, thins when moved fast, and tapers to a point at both ends
+        QVector<qreal> dist(n, 0);
+        for (int i = 1; i < n; ++i)
+            dist[i] = dist[i - 1] + QLineF(pt(i - 1), pt(i)).length();
+        const qreal total = dist.last(), taper = std::max<qreal>(s.width * 4, 8);
+        QPen pen(b, 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+        if (n == 1) {
+            p->setPen(Qt::NoPen);
+            p->setBrush(b);
+            const qreal r = pressureWidth(s.tool, s.width, s.pts[2]) / 2;
+            p->drawEllipse(pt(0), r, r);
+            return;
+        }
+        for (int i = 1; i < n; ++i) {
+            const qreal mid = (dist[i - 1] + dist[i]) / 2;
+            const qreal ends = std::clamp(std::min(mid, total - mid) / taper, 0.12, 1.0);
+            const qreal dt = std::max<qreal>(1, s.pts[i * 4 + 3] - s.pts[(i - 1) * 4 + 3]);
+            const qreal speed = (dist[i] - dist[i - 1]) / dt; // page px per ms
+            const qreal pace = std::clamp(1.15 - speed * 0.12, 0.6, 1.1);
+            if (rainbow)
+                pen.setColor(rainbowAt(dist[i]));
+            pen.setWidthF(std::max(0.4, pressureWidth(s.tool, s.width, (s.pts[(i - 1) * 4 + 2] + s.pts[i * 4 + 2]) / 2) * ends * pace));
+            p->setPen(pen);
+            p->drawLine(pt(i - 1), pt(i));
+        }
+        return;
+    }
     if (n == 1) {
         p->setPen(Qt::NoPen);
         p->setBrush(b);

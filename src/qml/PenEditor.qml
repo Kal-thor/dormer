@@ -13,6 +13,7 @@ QQC2.Popup {
     property string penId: ""
     readonly property var pen: canvas && penId !== "" ? (canvas.pens, canvas.penById(penId)) : null
     readonly property bool highlighter: pen !== null && pen.type === "highlighter"
+    readonly property bool laser: pen !== null && pen.type === "laser"
     readonly property int index: pen ? canvas.pens.findIndex(p => p.id === penId) : -1
     signal moreColorsRequested(string id)
 
@@ -29,12 +30,15 @@ QQC2.Popup {
     function setKind(kind) {
         if (!pen || kind === pen.type)
             return
-        let changes = { type: kind }
-        // between pens and highlighters the colours and widths differ a lot: start from that kind's usual look
-        if (kind === "highlighter")
-            changes = Object.assign(changes, { width: 18, color: pen.effect ? pen.color : "#ffe14d" })
-        else if (pen.type === "highlighter")
-            changes = Object.assign(changes, { width: 2.5, color: pen.effect ? pen.color : "auto" })
+        // a new kind starts at its usual thickness; colours carry over between the writing pens, but highlighters
+        // and the laser have their own
+        const k = canvas.penKind(kind)
+        const ownColours = (t) => t === "highlighter" || t === "laser"
+        let changes = { type: kind, width: k.width }
+        if (ownColours(kind) || ownColours(pen.type))
+            changes.color = k.color
+        if (kind === "laser")
+            changes.effect = ""
         change(changes)
     }
 
@@ -64,17 +68,35 @@ QQC2.Popup {
         spacing: Kirigami.Units.smallSpacing
         enabled: editor.pen !== null
 
-        RowLayout {
-            spacing: 0
+        GridLayout {
+            columns: 3
+            rowSpacing: 0
+            columnSpacing: 0
             Repeater {
                 model: editor.canvas ? editor.canvas.penKinds : []
                 Choice {
+                    id: kindChoice
                     required property var modelData
                     objectName: "penKind-" + modelData.key
+                    Layout.fillWidth: true
                     current: editor.pen !== null && editor.pen.type === modelData.key
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    text: modelData.label
-                    icon.name: modelData.key === "highlighter" ? "draw-highlight" : modelData.key === "pencil" ? "draw-brush" : "draw-freehand"
+                    contentItem: RowLayout {
+                        spacing: Kirigami.Units.smallSpacing
+                        PenIcon {
+                            Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
+                            Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                            kind: kindChoice.modelData.key
+                            color: editor.pen && editor.pen.type === kindChoice.modelData.key ? editor.canvas.penColor(editor.pen, false)
+                                                                                         : editor.canvas.penColor({ color: kindChoice.modelData.color }, false)
+                            effect: editor.pen && editor.pen.type === kindChoice.modelData.key ? editor.pen.effect || "" : ""
+                            outline: Qt.alpha(Kirigami.Theme.textColor, 0.45)
+                        }
+                        QQC2.Label {
+                            text: kindChoice.modelData.label
+                            Layout.fillWidth: true
+                            elide: Text.ElideRight
+                        }
+                    }
                     onClicked: editor.setKind(modelData.key)
                 }
             }
@@ -97,13 +119,20 @@ QQC2.Popup {
                 effect: editor.pen ? editor.pen.effect || "" : ""
                 strokeWidth: editor.pen ? editor.pen.width : 2.5
             }
+            QQC2.Label {
+                visible: editor.laser
+                anchors { right: parent.right; bottom: parent.bottom; margins: Kirigami.Units.smallSpacing }
+                text: i18n("Points without leaving ink; the trail fades")
+                font: Kirigami.Theme.smallFont
+                opacity: 0.7
+            }
         }
 
         Heading { text: i18nc("@label pen", "Thickness") }
         RowLayout {
             spacing: 0
             Repeater {
-                model: editor.highlighter ? editor.canvas.highlighterSizes : editor.canvas ? editor.canvas.penSizes : []
+                model: editor.pen ? editor.canvas.sizesFor(editor.pen.type) : []
                 Choice {
                     id: sizeChoice
                     required property var modelData
@@ -116,7 +145,8 @@ QQC2.Popup {
                         implicitHeight: Kirigami.Units.iconSizes.smallMedium
                         Rectangle {
                             anchors.centerIn: parent
-                            readonly property real d: editor.highlighter ? 4 + sizeChoice.modelData * 0.4 : 2 + sizeChoice.modelData * 1.6
+                            readonly property real d: editor.highlighter ? 4 + sizeChoice.modelData * 0.4
+                                                    : 2 + sizeChoice.modelData * (editor.pen && editor.pen.type === "brush" ? 0.8 : 1.4)
                             width: Math.min(parent.width, d)
                             height: width
                             radius: editor.highlighter ? 2 : width / 2
@@ -178,8 +208,9 @@ QQC2.Popup {
             }
         }
 
-        Heading { text: i18nc("@label pen", "Effects") }
+        Heading { text: i18nc("@label pen", "Effects"); visible: !editor.laser }
         GridLayout {
+            visible: !editor.laser
             columns: 8
             rowSpacing: 0
             columnSpacing: 0

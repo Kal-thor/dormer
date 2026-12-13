@@ -22,6 +22,9 @@ InkCanvas::InkCanvas(QQuickItem *parent)
     setOpaquePainting(false);
     m_scrollTimer.setInterval(16);
     connect(&m_scrollTimer, &QTimer::timeout, this, &InkCanvas::autoScrollTick);
+    m_clock.start();
+    m_laserTimer.setInterval(16);
+    connect(&m_laserTimer, &QTimer::timeout, this, &InkCanvas::laserTick);
     updateInput();
 }
 
@@ -120,6 +123,21 @@ void InkCanvas::paintStroke(QPainter *p, const PageDocument::Stroke &s)
     InkStyle::paintStroke(p, s);
 }
 
+static constexpr qreal LaserFadeAfter = 450, LaserFadeFor = 650;
+
+void InkCanvas::laserTick()
+{
+    const qint64 now = m_clock.elapsed();
+    m_laser.removeIf([&](const LaserTrail &t) {
+        const int n = t.stroke.pointCount();
+        return n == 0 || now - t.start - t.stroke.pts[(n - 1) * 4 + 3] > LaserFadeAfter + LaserFadeFor;
+    });
+    const bool drawingLaser = m_active && m_current.tool == QLatin1String("laser");
+    if (m_laser.isEmpty() && !drawingLaser)
+        m_laserTimer.stop();
+    update();
+}
+
 void InkCanvas::paint(QPainter *p)
 {
     if (!m_doc)
@@ -180,8 +198,14 @@ void InkCanvas::paint(QPainter *p)
     for (const auto &s : m_doc->strokes())
         if (s.tool != QLatin1String("highlighter"))
             draw(s);
-    if (m_active && m_current.tool != QLatin1String("highlighter"))
+    if (m_active && m_current.tool != QLatin1String("highlighter") && m_current.tool != QLatin1String("laser"))
         paintStroke(p, m_current);
+    // laser trails on top of everything
+    const qint64 now = m_clock.elapsed();
+    for (const LaserTrail &t : std::as_const(m_laser))
+        InkStyle::paintLaser(p, t.stroke, now - t.start, LaserFadeAfter, LaserFadeFor);
+    if (m_active && m_current.tool == QLatin1String("laser"))
+        InkStyle::paintLaser(p, m_current, now - m_laserStart, LaserFadeAfter, LaserFadeFor);
 
     // selection box, handle and the lasso line are drawn in view pixels
     p->resetTransform();
@@ -380,7 +404,7 @@ void InkCanvas::rewidthSelection(qreal width, const QString &tool)
 
 void InkCanvas::restyleSelection(const QString &tool, const QColor &color, const QString &effect, qreal width)
 {
-    if (m_doc && !m_selected.isEmpty())
+    if (m_doc && !m_selected.isEmpty() && tool != QLatin1String("laser"))
         m_doc->restyleStrokes(m_selected, tool, color, InkStyle::isEffect(effect) ? effect : QString(), width);
 }
 
@@ -589,6 +613,10 @@ void InkCanvas::begin(const QPointF &viewPos, qreal pressure, qint64 time, const
         m_current.width = m_width;
         m_current.effect = InkStyle::isEffect(m_effect) ? m_effect : QString();
         m_current.pts = {float(pos.x()), float(pos.y()), float(pressure), 0.f};
+        if (m_tool == QLatin1String("laser")) {
+            m_laserStart = m_clock.elapsed();
+            m_laserTimer.start();
+        }
         update();
     }
     Q_EMIT drawingChanged();
@@ -740,6 +768,9 @@ void InkCanvas::finish()
     if (m_tool == QLatin1String("eraser")) {
         if (m_doc)
             m_doc->endErase();
+    } else if (m_current.tool == QLatin1String("laser")) {
+        if (m_current.pointCount() > 0)
+            m_laser.append({m_current, m_laserStart}); // fades away; never part of the page
     } else if (m_doc && m_current.pointCount() > 0) {
         m_doc->addStroke(m_current);
     }

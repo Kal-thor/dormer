@@ -479,6 +479,36 @@ private Q_SLOTS:
         }
         stats(render(u"pencil"_s, QString(), QColor(0x4a, 0x4a, 0x4a)), &cover);
         QVERIFY2(cover > plainCover * 0.25 && cover < plainCover * 0.9, qPrintable(u"pencil covers %1 of %2"_s.arg(cover).arg(plainCover)));
+        // fountain and brush pens draw, effects included; a fountain nib is broad across its angle and thin along it
+        for (const QString &tool : {u"fountain"_s, u"brush"_s}) {
+            stats(render(tool, QString(), Qt::black), &cover);
+            QVERIFY2(cover > plainCover * 0.3, qPrintable(tool));
+            QVERIFY(stats(render(tool, u"galaxy"_s, InkStyle::baseColor(u"galaxy"_s)), &cover) >= 4);
+        }
+        const auto nibLine = [](QPointF a, QPointF b) {
+            PageDocument::Stroke s;
+            s.tool = u"fountain"_s;
+            s.color = Qt::black;
+            s.width = 10;
+            for (int i = 0; i <= 20; ++i) {
+                const QPointF q = a + (b - a) * (i / 20.0);
+                s.pts << float(q.x()) << float(q.y()) << 1.f << float(i * 8);
+            }
+            QImage img(200, 200, QImage::Format_ARGB32_Premultiplied);
+            img.fill(Qt::transparent);
+            QPainter p(&img);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            InkStyle::paintStroke(&p, s);
+            p.end();
+            int n = 0;
+            for (int y = 0; y < 200; ++y)
+                for (int x = 0; x < 200; ++x)
+                    n += qAlpha(img.pixel(x, y)) > 128;
+            return n;
+        };
+        const int across = nibLine({40, 40}, {160, 160});
+        const int along = nibLine({40, 160}, {160, 40});
+        QVERIFY2(across > along * 3, qPrintable(u"%1 vs %2"_s.arg(across).arg(along)));
         // highlighters stay see-through, effects included
         for (const QString &e : {QString(), u"galaxy"_s}) {
             const QImage hl = render(u"highlighter"_s, e, QColor(u"#ffe14d"_s));

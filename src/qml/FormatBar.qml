@@ -39,7 +39,7 @@ QQC2.ToolBar {
     signal insertTableRequested(Item button)
     signal insertFileRequested()
     signal insertPrintoutRequested()
-    readonly property bool inkTool: tool === "pen" || tool === "pencil" || tool === "highlighter"
+    readonly property bool inkTool: ["pen", "pencil", "fountain", "brush", "highlighter", "laser"].indexOf(tool) >= 0
     readonly property bool inkSel: canvas && canvas.inkLayer ? canvas.inkLayer.hasSelection : false
     // lasso holding strokes: a click on a pen gives them its look
     readonly property bool restyling: tool === "lasso" && inkSel && canvas.inkLayer.selection.length > 0
@@ -221,11 +221,11 @@ QQC2.ToolBar {
         Accessible.name: label
         readonly property string tip: label // the command palette lists pens by this
         contentItem: Item {
-            implicitWidth: Kirigami.Units.iconSizes.medium + (pb.current ? Kirigami.Units.smallSpacing * 2 : 0)
-            implicitHeight: Kirigami.Units.iconSizes.medium
+            implicitWidth: Math.round(Kirigami.Units.gridUnit * 1.3) + (pb.current ? Kirigami.Units.smallSpacing * 2 + 2 : 0)
+            implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.75)
             PenIcon {
-                width: Kirigami.Units.iconSizes.medium
-                height: width
+                width: Math.round(Kirigami.Units.gridUnit * 1.3)
+                height: parent.height
                 anchors.verticalCenter: parent.verticalCenter
                 kind: pb.modelData.type
                 color: bar.canvas ? bar.canvas.penColor(pb.modelData, false) : "black"
@@ -708,14 +708,19 @@ QQC2.ToolBar {
                 Btn {
                     id: addPenButton
                     objectName: "ribbonAddPen"
-                    icon.name: "list-add"; text: i18n("Add Pen"); tip: i18n("Add a pen, pencil or highlighter to the ribbon")
+                    icon.name: "list-add"; text: i18n("Add Pen"); tip: i18n("Add a pen, pencil, fountain pen, brush pen, highlighter or laser pointer to the ribbon")
                     display: QQC2.AbstractButton.TextBesideIcon
                     onClicked: addPenMenu.popup(addPenButton, 0, addPenButton.height)
                     QQC2.Menu {
                         id: addPenMenu
-                        QQC2.MenuItem { text: i18n("Pen"); icon.name: "draw-freehand"; onTriggered: bar.penAddRequested("pen", addPenButton) }
-                        QQC2.MenuItem { text: i18n("Pencil"); icon.name: "draw-brush"; onTriggered: bar.penAddRequested("pencil", addPenButton) }
-                        QQC2.MenuItem { text: i18n("Highlighter"); icon.name: "draw-highlight"; onTriggered: bar.penAddRequested("highlighter", addPenButton) }
+                        Repeater {
+                            model: bar.canvas ? bar.canvas.penKinds : []
+                            QQC2.MenuItem {
+                                required property var modelData
+                                text: modelData.label
+                                onTriggered: bar.penAddRequested(modelData.key, addPenButton)
+                            }
+                        }
                     }
                 }
                 Sep { visible: bar.tool === "lasso" }

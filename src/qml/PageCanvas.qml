@@ -27,9 +27,10 @@ Item {
     property alias scrollY: flick.contentY
 
     // ---- ink ----
-    property string tool: "none" // none | pen | pencil | highlighter | eraser | lasso
-    readonly property bool drawTool: tool === "pen" || tool === "pencil" || tool === "highlighter"
-    // The pens on the Draw ribbon, OneNote-style: each is {id, type: pen | pencil | highlighter, color: "#rrggbb" or
+    property string tool: "none" // none | pen | pencil | fountain | brush | highlighter | laser | eraser | lasso
+    readonly property var drawTools: ["pen", "pencil", "fountain", "brush", "highlighter", "laser"]
+    readonly property bool drawTool: drawTools.indexOf(tool) >= 0
+    // The pens on the Draw ribbon, OneNote-style: each is {id, type: one of drawTools, color: "#rrggbb" or
     // "auto" (follows the page's text colour), effect: "" or an InkLook effect (galaxy, lava…), width}.
     // Kept app-wide in [Ink] pens as JSON; empty = this default set.
     readonly property var defaultPens: [
@@ -37,10 +38,13 @@ Item {
         { id: "blue", type: "pen", color: "#2e6fd8", effect: "", width: 2.5 },
         { id: "red", type: "pen", color: "#d93b3b", effect: "", width: 2.5 },
         { id: "pencil", type: "pencil", color: "auto", effect: "", width: 2.5 },
+        { id: "fountain", type: "fountain", color: "#1f3a93", effect: "", width: 4 },
+        { id: "brush", type: "brush", color: "auto", effect: "", width: 6 },
         { id: "galaxy", type: "pen", color: "#5a2ab0", effect: "galaxy", width: 4 },
         { id: "lava", type: "pen", color: "#e0450a", effect: "lava", width: 4 },
         { id: "yellow", type: "highlighter", color: "#ffe14d", effect: "", width: 18 },
-        { id: "green", type: "highlighter", color: "#7ce38b", effect: "", width: 18 }
+        { id: "green", type: "highlighter", color: "#7ce38b", effect: "", width: 18 },
+        { id: "laser", type: "laser", color: "#ff2a2a", effect: "", width: 5 }
     ]
     // what the pen editor offers
     readonly property var penPalette: [
@@ -83,13 +87,24 @@ Item {
         { key: "rosegold", label: i18nc("ink effect", "Rose Gold") },
         { key: "bronze", label: i18nc("ink effect", "Bronze") }
     ]
+    // every kind of pen, with the look a new one starts with (Add Pen, or switching kind in the pen editor)
     readonly property var penKinds: [
-        { key: "pen", label: i18nc("pen kind", "Pen") },
-        { key: "pencil", label: i18nc("pen kind", "Pencil") },
-        { key: "highlighter", label: i18nc("pen kind", "Highlighter") }
+        { key: "pen", label: i18nc("pen kind", "Pen"), color: "auto", width: 2.5 },
+        { key: "pencil", label: i18nc("pen kind", "Pencil"), color: "auto", width: 2.5 },
+        { key: "fountain", label: i18nc("pen kind", "Fountain Pen"), color: "#1f3a93", width: 4 },
+        { key: "brush", label: i18nc("pen kind", "Brush Pen"), color: "auto", width: 6 },
+        { key: "highlighter", label: i18nc("pen kind", "Highlighter"), color: "#ffe14d", width: 18 },
+        { key: "laser", label: i18nc("pen kind", "Laser Pointer"), color: "#ff2a2a", width: 5 }
     ]
+    function penKind(key) { return penKinds.find(k => k.key === key) || penKinds[0] }
     readonly property var penSizes: [1, 1.5, 2.5, 4, 6, 9]
     readonly property var highlighterSizes: [8, 12, 18, 26, 36]
+    function sizesFor(type) {
+        return type === "highlighter" ? highlighterSizes
+             : type === "brush" ? [2, 4, 6, 9, 13, 18]
+             : type === "fountain" ? [2, 3, 4, 6, 9, 13]
+             : type === "laser" ? [3, 5, 8, 12] : penSizes
+    }
     Settings {
         id: inkSettings
         category: "Ink"
@@ -130,7 +145,7 @@ Item {
         inkSettings.currentPen = id
         if (p.type === "highlighter")
             inkSettings.lastHighlighter = id
-        else
+        else if (p.type !== "laser")
             inkSettings.lastPen = id
         pickTool(p.type)
     }
@@ -141,9 +156,9 @@ Item {
             tool = changes.type
     }
     function addPen(type) {
-        const looks = { pen: { color: "auto", width: 2.5 }, pencil: { color: "auto", width: 2.5 }, highlighter: { color: "#ffe14d", width: 18 } }
-        const pen = Object.assign({ id: "p" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), type: type, effect: "" },
-                                  looks[type] || looks.pen)
+        const kind = penKind(type)
+        const pen = { id: "p" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), type: kind.key, effect: "",
+                      color: kind.color, width: kind.width }
         setPens(pens.concat([pen]))
         usePen(pen.id)
         return pen
@@ -181,7 +196,7 @@ Item {
         return pen.color
     }
     function penName(pen) {
-        const kind = (penKinds.find(k => k.key === pen.type) || penKinds[0]).label
+        const kind = penKind(pen.type).label
         let look = ""
         if (pen.effect)
             look = (penEffects.find(e => e.key === pen.effect) || { label: pen.effect }).label
@@ -194,7 +209,7 @@ Item {
     // lasso: give the selected ink this pen's look
     function restyleSelectionWith(id) {
         const p = penById(id)
-        if (p)
+        if (p && p.type !== "laser")
             ink.restyleSelection(p.type, penColor(p, false), p.effect || "", p.width)
     }
     function editPen(id, button) {
@@ -213,10 +228,11 @@ Item {
         sequence: "Ctrl+Alt+D"
         enabled: !canvas.readOnly
         onActivated: {
-            if (canvas.tool === "pen" || canvas.tool === "pencil")
+            if (canvas.drawTool && canvas.tool !== "highlighter" && canvas.tool !== "laser")
                 return canvas.pickTool("none")
+            const writes = (q) => q && q.type !== "highlighter" && q.type !== "laser"
             const p = canvas.penById(inkSettings.lastPen)
-            const pen = p && p.type !== "highlighter" ? p : canvas.pens.find(q => q.type !== "highlighter")
+            const pen = writes(p) ? p : canvas.pens.find(writes)
             if (pen)
                 canvas.usePen(pen.id)
         }
@@ -1423,7 +1439,7 @@ Item {
 
         // where the pen hovers decides the "auto" ink colour (dark over printouts)
         HoverHandler {
-            enabled: ink.tool === "pen" || ink.tool === "pencil"
+            enabled: ["pen", "pencil", "fountain", "brush"].indexOf(ink.tool) >= 0
             onPointChanged: {
                 const x = (point.position.x + flick.contentX) / canvas.zoom
                 const y = (point.position.y + flick.contentY) / canvas.zoom

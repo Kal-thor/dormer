@@ -23,4 +23,9 @@ QColor rainbowAt(qreal length);
 // width of a stroke segment drawn with this pressure (0–1)
 qreal pressureWidth(const QString &tool, qreal base, qreal pressure);
 void paintStroke(QPainter *p, const PageDocument::Stroke &s);
+// the laser pointer's trail (never saved): points older than fadeAfter ms fade out over fadeFor ms; `age0` is how long
+// ago (ms) the trail's first point was drawn
+void paintLaser(QPainter *p, const PageDocument::Stroke &s, qreal age0, qreal fadeAfter = 450, qreal fadeFor = 650);
+// fountain pen nib: flat, held at this angle (degrees from the x axis, page coordinates with y down)
+constexpr qreal NibAngle = -45;
 }
