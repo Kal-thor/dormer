@@ -51,8 +51,8 @@ Effort: S = days, M = a week or two, L = bigger. ✅ = done.
 | Idea | What it would be in Dormer | Effort |
 |---|---|---|
 | **Page links + backlinks** | `[[Page title]]` in text autocompletes to a link by page id (survives renames and moves). A "Linked from" panel lists the pages that point here, plus "unlinked mentions" (pages that use the title without a link). | ✅ done 2026-12-12 (`[[` popup with Create page, `]]` exact match, Linked From panel with Link / Link All) |
-| **Quick switcher** | Ctrl+O: type a few letters of any page, section or notebook and jump to it (fuzzy match, recent first). | S |
-| **Command palette** | Ctrl+P: every action by name (all ribbon buttons, settings, layouts), with its shortcut shown. | S |
+| **Quick switcher** | Ctrl+O: type a few letters of any page, section or notebook and jump to it (fuzzy match, recent first). | ✅ done 2026-12-12 (Ctrl+O; fuzzy, recent first, Create page row) |
+| **Command palette** | Ctrl+P: every action by name (all ribbon buttons, settings, layouts), with its shortcut shown. | ✅ done 2026-12-12 (Ctrl+P, or > in Ctrl+O; read from the ribbon buttons and menu) |
 | **Tags** | `#tag` in text; a tag pane listing them with counts; click a tag to search; tags in search (`tag:recipe`). | M |
 | **Daily notes** | One button / shortcut opens today's page in a chosen section (created from a template if missing), with previous/next day. | ✅ done 2026-12-12 (Ctrl+Shift+D, Insert ▸ Daily Note, ‹ › and a calendar on daily notes; section, title format and template in Settings) |
 | **Templates** | Save a page as a template; "New page from template" with `{{date}}`, `{{time}}`, `{{title}}` placeholders. Section-level default template (e.g. meeting notes). | ✅ done 2026-12-12 (5 built-ins + your own, miniature picker, Ctrl+Alt+N, section default, `{{date:FORMAT}}`/offsets) |

@@ -806,7 +806,9 @@ Kirigami.ApplicationWindow {
         paletteEditBox = canvas.ribbon && canvas.ribbon.editing ? canvas.activeBox : null
         quick.commands = collectCommands()
         quick.recentCommands = recentList(settings.recentCommands)
-        quick.recentIds = recentList(settings.recentPages)
+        // the open page isn't "recent": Ctrl+O, Enter goes back to the previous page
+        const here = lib.idAt(lib.indexForPath(pageDoc.path))
+        quick.recentIds = recentList(settings.recentPages).filter(id => id !== here)
         quick.sectionPath = root.currentSectionPath
         quick.start(commandsMode)
     }

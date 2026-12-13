@@ -34,6 +34,9 @@ QQC2.Popup {
         refresh()
     }
     function refresh() {
+        // read the field directly: inside onTextChanged the `query` binding can still hold the previous text
+        const commandMode = field.text.startsWith(">")
+        const query = commandMode ? field.text.slice(1).trim() : field.text.trim()
         if (commandMode) {
             let out = []
             if (query.length === 0) {
