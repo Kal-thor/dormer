@@ -56,8 +56,9 @@ int main(int argc, char *argv[])
     QIcon::setFallbackThemeName(QStringLiteral("breeze"));
 #endif
 
+    IconProvider icons;
     QQmlApplicationEngine engine;
-    engine.addImageProvider(QStringLiteral("dormericons"), new IconProvider);
+    engine.rootContext()->setContextProperty(QStringLiteral("dormerIcons"), &icons);
     KLocalization::setupLocalizedContext(&engine);
     // Test hook: open every page once, then quit (tools/smoke-open-all.sh checks no file changed).
     engine.rootContext()->setContextProperty(QStringLiteral("smokeOpenAll"), qEnvironmentVariableIsSet("DORMER_SMOKE_OPEN_ALL"));

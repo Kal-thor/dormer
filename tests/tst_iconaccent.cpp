@@ -1,18 +1,30 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "../src/ui/iconprovider.h"
 #include <QtTest>
+#include <QIcon>
 
 class IconAccentTest : public QObject {
     Q_OBJECT
 private Q_SLOTS:
+    void desktopControl()
+    {
+        // Desktop controls resolve URLs to local paths before passing them to QIcon.
+        IconProvider provider;
+        const QUrl url = provider.url(QStringLiteral("6c8399/chisel/dark/search.svg"));
+        const auto path = url.scheme() == QStringLiteral("qrc") ? u':' + url.path() : url.toLocalFile();
+        QVERIFY(!QIcon(path).pixmap(22, 22).isNull());
+    }
     void recolor()
     {
         IconProvider provider;
         for (const QString &family : {QStringLiteral("chisel"), QStringLiteral("block"), QStringLiteral("ink")}) {
             for (const QString &mode : {QStringLiteral("light"), QStringLiteral("dark")}) {
                 const auto path = u'/' + family + u'/' + mode + QStringLiteral("/search.svg");
-                const auto a = provider.requestImage(QStringLiteral("ff0000") + path, nullptr, QSize(48, 48));
-                const auto b = provider.requestImage(QStringLiteral("0000ff") + path, nullptr, QSize(48, 48));
+                const auto render = [&](const QString &rgb) {
+                    return QIcon(provider.url(rgb + path).toLocalFile()).pixmap(48, 48).toImage();
+                };
+                const auto a = render(QStringLiteral("ff0000"));
+                const auto b = render(QStringLiteral("0000ff"));
                 QCOMPARE(a.size(), QSize(48, 48));
                 QCOMPARE(a == b, family == QStringLiteral("ink"));
                 int unchanged = 0;
@@ -29,5 +41,5 @@ private Q_SLOTS:
         }
     }
 };
-QTEST_GUILESS_MAIN(IconAccentTest)
+QTEST_MAIN(IconAccentTest)
 #include "tst_iconaccent.moc"

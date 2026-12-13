@@ -19,7 +19,7 @@ set(DORMER_CORE_SOURCES
     core/nodelistmodel.cpp core/nodelistmodel.h
 )
 
-qt_add_executable(dormer main.cpp)
+qt_add_executable(dormer main.cpp ui/iconprovider.h)
 
 # Generate original palette-aware artwork on the host, including for cross builds.
 find_package(Python3 REQUIRED COMPONENTS Interpreter)
@@ -31,11 +31,12 @@ execute_process(COMMAND "${Python3_EXECUTABLE}" "${icon_generator}" "${icon_dir}
 file(GLOB_RECURSE ui_icons "${icon_dir}/*.svg")
 qt_add_resources(dormer "dormer_ui" PREFIX "/ui-icons" BASE "${icon_dir}" FILES ${ui_icons})
 if(BUILD_TESTING)
-    add_executable(tst_iconaccent ../tests/tst_iconaccent.cpp)
+    add_executable(tst_iconaccent ../tests/tst_iconaccent.cpp ui/iconprovider.h)
     target_link_libraries(tst_iconaccent PRIVATE Qt6::Quick Qt6::Test)
     file(GLOB_RECURSE icon_samples "${icon_dir}/search.svg")
     qt_add_resources(tst_iconaccent "samples" PREFIX "/ui-icons" BASE "${icon_dir}" FILES ${icon_samples})
     add_test(NAME iconaccent COMMAND tst_iconaccent)
+    set_tests_properties(iconaccent PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
     add_test(NAME ui_icons COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/check-icons.py" "${icon_dir}")
 endif()
 

@@ -25,13 +25,13 @@ QtObject {
     ]
     readonly property int accentIndex: Math.max(0, accents.findIndex(a => a.key === prefs.accentMode))
     readonly property color accent: accents[accentIndex].value
-    readonly property string base: "image://dormericons/" + accent.toString().slice(-6) + "/"
+    readonly property string base: accent.toString().slice(-6) + "/"
                                    + families[index] + "/" + mode + "/"
 
     function get(name) {
         if (!name) return ""
         // Commands can hold URLs collected from buttons before a theme change.
         const file = String(name).split("/").pop()
-        return base + (file.endsWith(".svg") ? file : file + ".svg")
+        return dormerIcons.url(base + (file.endsWith(".svg") ? file : file + ".svg")).toString()
     }
 }

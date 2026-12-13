@@ -1,35 +1,42 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #pragma once
-#include <QBuffer>
+#include <QDir>
 #include <QFile>
-#include <QImageReader>
-#include <QQuickImageProvider>
+#include <QObject>
 #include <QRegularExpression>
+#include <QSaveFile>
+#include <QTemporaryDir>
+#include <QUrl>
 
-// Include the accent in the image URL so cached pixels never outlive their palette.
-class IconProvider final : public QQuickImageProvider {
+// KDE desktop buttons load SVGs via QIcon, not the QML image provider.
+// Keep real SVG paths alive for the engine lifetime, including old palette URLs.
+class IconProvider final : public QObject {
+    Q_OBJECT
 public:
-    IconProvider() : QQuickImageProvider(QQuickImageProvider::Image) {}
-
-    QImage requestImage(const QString &id, QSize *size, const QSize &requested) override
+    Q_INVOKABLE QUrl url(const QString &id) const
     {
         static const QRegularExpression valid(QStringLiteral("^[0-9a-fA-F]{6}/[a-z]+/(light|dark)/[a-z-]+[.]svg$"));
         if (!valid.match(id).hasMatch())
             return {};
-        QFile file(QStringLiteral(":/ui-icons/") + id.mid(7));
+        const QString resource = QStringLiteral("/ui-icons/") + id.mid(7);
+        const QUrl fallback(QStringLiteral("qrc:") + resource);
+        if (!m_dir.isValid())
+            return fallback;
+        const QString path = m_dir.filePath(id);
+        if (QFile::exists(path))
+            return QUrl::fromLocalFile(path);
+        QFile file(u':' + resource);
         if (!file.open(QIODevice::ReadOnly))
-            return {};
+            return fallback;
         auto svg = file.readAll();
-        // Only the secondary paint changes. Ink uses neither accent token.
         const QByteArray accent = '#' + id.left(6).toLatin1();
         svg.replace("#7ed9cf", accent).replace("#00766f", accent);
-        QBuffer buffer(&svg);
-        buffer.open(QIODevice::ReadOnly);
-        QImageReader reader(&buffer, "svg");
-        const QSize natural(24, 24);
-        if (size)
-            *size = natural;
-        reader.setScaledSize(requested.isEmpty() ? natural : requested);
-        return reader.read();
+        QSaveFile output(path);
+        if (svg.isEmpty() || !QDir().mkpath(QFileInfo(path).absolutePath()) || !output.open(QIODevice::WriteOnly)
+            || output.write(svg) != svg.size() || !output.commit())
+            return fallback;
+        return QUrl::fromLocalFile(path);
     }
+private:
+    QTemporaryDir m_dir;
 };
