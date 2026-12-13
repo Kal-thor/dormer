@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // History style "timeline": a slider above the page, oldest on the left, now on the right.
 import QtQuick
+import Dormer
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
@@ -29,9 +30,9 @@ QQC2.ToolBar {
 
     contentItem: RowLayout {
         spacing: Kirigami.Units.smallSpacing
-        Kirigami.Icon { source: "view-history"; implicitWidth: Kirigami.Units.iconSizes.small; implicitHeight: implicitWidth }
+        Kirigami.Icon { source: Icons.get("view-history"); implicitWidth: Kirigami.Units.iconSizes.small; implicitHeight: implicitWidth }
         QQC2.ToolButton {
-            icon.name: "go-previous"
+            icon.source: Icons.get("go-previous"); icon.color: "transparent"
             display: QQC2.AbstractButton.IconOnly
             text: i18n("Older version")
             enabled: bar.at > 0
@@ -50,7 +51,7 @@ QQC2.ToolBar {
             onMoved: bar.go(Math.round(value))
         }
         QQC2.ToolButton {
-            icon.name: "go-next"
+            icon.source: Icons.get("go-next"); icon.color: "transparent"
             display: QQC2.AbstractButton.IconOnly
             text: i18n("Newer version")
             enabled: bar.at < bar.stops.length - 1
@@ -63,13 +64,13 @@ QQC2.ToolBar {
             font.weight: Font.DemiBold
         }
         QQC2.Button {
-            icon.name: "edit-undo-history"
+            icon.source: Icons.get("edit-undo-history"); icon.color: "transparent"
             text: i18n("Restore")
             enabled: bar.controller.file !== ""
             onClicked: bar.controller.restore()
         }
         QQC2.ToolButton {
-            icon.name: "dialog-close"
+            icon.source: Icons.get("dialog-close"); icon.color: "transparent"
             display: QQC2.AbstractButton.IconOnly
             text: i18n("Close history (Esc)")
             onClicked: bar.controller.close()

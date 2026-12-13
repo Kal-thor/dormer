@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // History style "panel": a list of versions beside the page; click one to see it, Restore to bring it back.
 import QtQuick
+import Dormer
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
@@ -26,7 +27,7 @@ QQC2.Pane {
                 anchors.fill: parent
                 Kirigami.Heading { level: 4; text: i18n("Page history"); Layout.fillWidth: true; leftPadding: Kirigami.Units.smallSpacing }
                 QQC2.ToolButton {
-                    icon.name: "dialog-close"
+                    icon.source: Icons.get("dialog-close"); icon.color: "transparent"
                     display: QQC2.AbstractButton.IconOnly
                     text: i18n("Close history (Esc)")
                     onClicked: panel.controller.close()
@@ -85,7 +86,7 @@ QQC2.Pane {
                     anchors.centerIn: parent
                     width: parent.width - Kirigami.Units.gridUnit * 2
                     visible: panel.controller.versions.length === 0
-                    icon.name: "view-history"
+                    icon.source: Icons.get("view-history"); icon.color: "transparent"
                     text: i18n("No older versions yet")
                     explanation: i18n("Dormer keeps a version of this page when you come back to edit it after a while.")
                 }
@@ -96,7 +97,7 @@ QQC2.Pane {
         QQC2.Button {
             Layout.fillWidth: true
             Layout.margins: Kirigami.Units.smallSpacing
-            icon.name: "edit-undo-history"
+            icon.source: Icons.get("edit-undo-history"); icon.color: "transparent"
             text: i18n("Restore This Version")
             enabled: panel.controller.file !== ""
             onClicked: panel.controller.restore()

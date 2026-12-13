@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Table size picker: hover the grid to choose rows × columns, or pick a preset.
 import QtQuick
+import Dormer
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
@@ -87,7 +88,7 @@ QQC2.Popup {
                 required property var modelData
                 Layout.fillWidth: true
                 text: modelData.label
-                icon.name: "insert-table"
+                icon.source: Icons.get("insert-table"); icon.color: "transparent"
                 onClicked: {
                     picker.picked(modelData.rows, modelData.columns)
                     picker.close()

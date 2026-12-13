@@ -2,6 +2,8 @@
 
 Dormer is built milestone by milestone; each one is tested on a real Plasma desktop before it is marked done.
 
+Dormer’s in-app icons default to Chisel. Ink and Block are available under Settings → Layout → Icon style. The launcher artwork is separate.
+
 | # | Milestone | Contents | Status |
 |---|---|---|---|
 | M1 | **Shell** | Window, notebook/section/page tree, click-to-type movable text boxes, resizable width, autosave, format v1, new page/subpage/section/notebook, session restore, core tests | ✅ done 2026-12-10 |

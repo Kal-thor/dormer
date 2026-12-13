@@ -50,7 +50,7 @@ FormCard.FormCardPage {
             description: page.app.libraryLocked
                 ? i18n("Set by the DORMER_LIBRARY environment variable for this run.")
                 : i18n("Notebooks are plain folders. Point this at a synced folder (Syncthing, Nextcloud…) to use them on several devices.")
-            icon.name: "folder-open"
+            icon.source: Icons.get("folder-open"); icon.color: "transparent"
             visible: !page.android
             enabled: !page.app.libraryLocked
             onClicked: folderDialog.open()
@@ -58,7 +58,7 @@ FormCard.FormCardPage {
         FormCard.FormButtonDelegate {
             text: i18n("Use the Default Folder")
             description: page.app.defaultLibraryPath
-            icon.name: "edit-reset"
+            icon.source: Icons.get("edit-reset"); icon.color: "transparent"
             visible: !page.android && !page.app.libraryLocked && page.app.libraryPath !== page.app.defaultLibraryPath
             onClicked: page.app.setLibraryPath("")
         }
@@ -71,7 +71,7 @@ FormCard.FormCardPage {
             description: inUse ? i18n("Syncthing and file managers can see %1.", Platform.sharedLibraryPath)
                 : Platform.storageAccess ? i18n("Copies your notebooks to %1, where Syncthing can sync them.", Platform.sharedLibraryPath)
                 : i18n("Lets Syncthing sync your notebooks (%1). Android will ask you to allow “All files access” for Dormer.", Platform.sharedLibraryPath)
-            icon.name: "folder-sync"
+            icon.source: Icons.get("folder-sync"); icon.color: "transparent"
             onClicked: {
                 if (Platform.storageAccess) {
                     page.app.useSharedStorage()
@@ -85,20 +85,26 @@ FormCard.FormCardPage {
             visible: page.android && !page.app.libraryLocked && page.app.libraryPath !== page.app.defaultLibraryPath
             text: i18n("Use App Storage")
             description: i18n("Private to Dormer and not synced; removed if Dormer is uninstalled")
-            icon.name: "edit-reset"
+            icon.source: Icons.get("edit-reset"); icon.color: "transparent"
             onClicked: page.app.setLibraryPath("")
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormButtonDelegate {
             visible: !page.android
             text: i18n("Open Folder in File Manager")
-            icon.name: "system-file-manager"
+            icon.source: Icons.get("system-file-manager"); icon.color: "transparent"
             onClicked: Qt.openUrlExternally("file://" + page.app.libraryPath)
         }
     }
 
     FormCard.FormHeader { title: i18nc("@title:group", "Layout") }
     FormCard.FormCard {
+        FormCard.FormComboBoxDelegate {
+            text: i18n("Icon style")
+            model: [i18n("Chisel"), i18n("Ink"), i18n("Block")]
+            currentIndex: Icons.index
+            onActivated: (i) => Icons.prefs.family = Icons.families[i]
+        }
         FormCard.FormComboBoxDelegate {
             text: i18n("Notebooks, sections and pages")
             model: page.app.layouts
@@ -143,7 +149,7 @@ FormCard.FormCardPage {
         FormCard.FormButtonDelegate {
             text: i18n("Reset to the Default Pens")
             description: i18n("Ink, blue, red, pencil, galaxy, lava, and yellow and green highlighters")
-            icon.name: "edit-reset"
+            icon.source: Icons.get("edit-reset"); icon.color: "transparent"
             onClicked: page.app.resetPens()
         }
     }

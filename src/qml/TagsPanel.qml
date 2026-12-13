@@ -90,7 +90,7 @@ QQC2.Pane {
                 anchors.fill: parent
                 Kirigami.Heading { level: 4; text: i18n("Tags summary"); Layout.fillWidth: true; leftPadding: Kirigami.Units.smallSpacing }
                 QQC2.ToolButton {
-                    icon.name: "dialog-close"
+                    icon.source: Icons.get("dialog-close"); icon.color: "transparent"
                     display: QQC2.AbstractButton.IconOnly
                     text: i18n("Close tags summary")
                     onClicked: panel.app.tagsOpen = false
@@ -190,7 +190,7 @@ QQC2.Pane {
                     anchors.centerIn: parent
                     width: parent.width - Kirigami.Units.gridUnit * 2
                     visible: list.count === 0
-                    icon.name: "tag"
+                    icon.source: Icons.get("tag"); icon.color: "transparent"
                     text: filter.text ? i18n("No matching tags") : i18n("No tagged notes here")
                     explanation: filter.text ? "" : i18n("Tag a line from Home ▸ Tag, or with Ctrl+1 (To Do) … Ctrl+9")
                 }
@@ -208,7 +208,7 @@ QQC2.Pane {
             }
             QQC2.Button {
                 objectName: "tagsCreatePage"
-                icon.name: "document-new"
+                icon.source: Icons.get("document-new"); icon.color: "transparent"
                 text: i18n("Create summary page")
                 enabled: list.count > 0 && panel.app.currentSectionPath.length > 0
                 onClicked: panel.app.createTagSummaryPage(panel.rows, prefs.group, panel.scopes.find(s => s.key === prefs.scope).label)

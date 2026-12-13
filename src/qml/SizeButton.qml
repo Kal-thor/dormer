@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ribbon font size: shows the size at the caret; the list has Default and the usual sizes. Never takes focus.
 import QtQuick
+import Dormer
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
@@ -30,7 +31,7 @@ QQC2.ToolButton {
             opacity: sizeButton.enabled ? 1 : 0.5
         }
         Kirigami.Icon {
-            source: "arrow-down"
+            source: Icons.get("arrow-down")
             implicitWidth: Kirigami.Units.iconSizes.small / 2 + 2
             implicitHeight: implicitWidth
         }

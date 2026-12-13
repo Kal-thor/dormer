@@ -141,7 +141,7 @@ QQC2.Control {
             Kirigami.Heading { Layout.fillWidth: true; level: 5; text: i18n("Notebooks"); opacity: 0.7 }
             QQC2.ToolButton {
                 visible: tree.collapseText.length > 0
-                icon.name: "sidebar-collapse-left"
+                icon.source: Icons.get("sidebar-collapse-left"); icon.color: "transparent"
                 display: QQC2.AbstractButton.IconOnly
                 text: tree.collapseText
                 onClicked: tree.collapseRequested()
@@ -232,7 +232,7 @@ QQC2.Control {
                     contentItem: RowLayout {
                         spacing: Kirigami.Units.smallSpacing
                         Kirigami.Icon {
-                            source: row.open ? "arrow-down" : "arrow-right"
+                            source: Icons.get(row.open ? "arrow-down" : "arrow-right")
                             visible: row.expandable
                             Layout.preferredWidth: Kirigami.Units.iconSizes.small
                             Layout.preferredHeight: Kirigami.Units.iconSizes.small
@@ -251,7 +251,7 @@ QQC2.Control {
                         }
                         Kirigami.Icon {
                             visible: row.kind !== Library.Section
-                            source: row.kind === Library.Group ? (row.open ? "folder-open" : "folder") : row.iconName
+                            source: Icons.get(row.kind === Library.Group ? (row.open ? "folder-open" : "folder") : row.iconName)
                             Layout.preferredWidth: Kirigami.Units.iconSizes.small
                             Layout.preferredHeight: Kirigami.Units.iconSizes.small
                         }
@@ -269,7 +269,7 @@ QQC2.Control {
                             Layout.preferredHeight: Kirigami.Units.iconSizes.small
                             Layout.preferredWidth: Layout.preferredHeight
                             padding: 0
-                            icon.name: "list-add"
+                            icon.source: Icons.get("list-add"); icon.color: "transparent"
                             display: QQC2.AbstractButton.IconOnly
                             text: i18n("Add to %1", row.name)
                             onClicked: addMenu.popup()
@@ -279,12 +279,12 @@ QQC2.Control {
                                 id: addMenu
                                 QQC2.MenuItem {
                                     text: i18nc("@action:inmenu", "New Section…")
-                                    icon.name: "view-pim-notes"
+                                    icon.source: Icons.get("view-pim-notes"); icon.color: "transparent"
                                     onTriggered: { tree.setExpanded(row.path, true); tree.addSectionRequested(row.path) }
                                 }
                                 QQC2.MenuItem {
                                     text: i18nc("@action:inmenu", "New Section Group…")
-                                    icon.name: "folder-new"
+                                    icon.source: Icons.get("folder-new"); icon.color: "transparent"
                                     onTriggered: { tree.setExpanded(row.path, true); tree.addGroupRequested(row.path) }
                                 }
                             }
@@ -293,7 +293,7 @@ QQC2.Control {
                 }
                 footer: QQC2.ItemDelegate {
                     width: ListView.view.width
-                    icon.name: "list-add"
+                    icon.source: Icons.get("list-add"); icon.color: "transparent"
                     text: i18n("Notebook")
                     opacity: 0.7
                     onClicked: tree.addNotebookRequested()

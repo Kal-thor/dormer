@@ -907,12 +907,12 @@ Item {
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Use This Look for New Pages")
-            icon.name: "bookmark-new"
+            icon.source: Icons.get("bookmark-new"); icon.color: "transparent"
             onTriggered: canvas.makeDefault(canvas.look)
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Reset to Default Look")
-            icon.name: "edit-reset"
+            icon.source: Icons.get("edit-reset"); icon.color: "transparent"
             enabled: Object.keys(canvas.document.background).length > 0
             onTriggered: canvas.document.background = ({})
         }
@@ -1101,7 +1101,7 @@ Item {
         anchors { left: parent.left; right: sideExtra.left; top: topExtra.bottom; margins: Kirigami.Units.smallSpacing }
         visible: canvas.readOnly
         type: Kirigami.MessageType.Information
-        icon.name: "view-history"
+        icon.source: Icons.get("view-history"); icon.color: "transparent"
         text: canvas.readOnlyText
     }
     // File sync: this page was changed on two devices at once; the other copy waits in History.
@@ -1119,23 +1119,23 @@ Item {
                   margins: Kirigami.Units.smallSpacing }
         visible: !canvas.readOnly && canvas.syncConflict !== null && canvas.document.loaded
         type: Kirigami.MessageType.Warning
-        icon.name: "document-sync"
+        icon.source: Icons.get("document-sync"); icon.color: "transparent"
         text: i18n("This page was changed on another device at the same time. Their copy is kept in History.")
         actions: [
             Kirigami.Action {
                 text: i18nc("@action:button sync conflict", "Merge Both")
-                icon.name: "merge"
+                icon.source: Icons.get("merge"); icon.color: "transparent"
                 tooltip: i18n("Adds what's only in their copy. Where both of you changed the same box, theirs goes beside yours.")
                 onTriggered: canvas.app.mergeConflict(canvas.syncConflict)
             },
             Kirigami.Action {
                 text: i18nc("@action:button sync conflict", "Compare…")
-                icon.name: "view-history"
+                icon.source: Icons.get("view-history"); icon.color: "transparent"
                 onTriggered: canvas.app.compareConflict(canvas.syncConflict)
             },
             Kirigami.Action {
                 text: i18nc("@action:button sync conflict", "Keep Mine")
-                icon.name: "dialog-ok"
+                icon.source: Icons.get("dialog-ok"); icon.color: "transparent"
                 onTriggered: canvas.app.keepMineConflict(canvas.syncConflict)
             }
         ]
@@ -1334,7 +1334,7 @@ Item {
                         NavButton {
                             id: calButton
                             objectName: "dailyCalendar"
-                            icon.name: "view-calendar"
+                            icon.source: Icons.get("view-calendar"); icon.color: "transparent"
                             QQC2.ToolTip.text: i18n("Pick a day")
                             onClicked: canvas.app.showDailyCalendar(calButton)
                         }
@@ -1427,14 +1427,14 @@ Item {
 
         QQC2.Menu {
             id: inkMenu
-            QQC2.MenuItem { text: i18n("Cut"); icon.name: "edit-cut"; onTriggered: ink.cutSelection() }
-            QQC2.MenuItem { text: i18n("Copy"); icon.name: "edit-copy"; onTriggered: ink.copySelection() }
-            QQC2.MenuItem { text: i18n("Duplicate"); icon.name: "edit-duplicate"; onTriggered: ink.duplicateSelection() }
-            QQC2.MenuItem { text: i18n("Rotate Left"); icon.name: "object-rotate-left"; onTriggered: ink.rotateSelection(-90) }
-            QQC2.MenuItem { text: i18n("Rotate Right"); icon.name: "object-rotate-right"; onTriggered: ink.rotateSelection(90) }
-            QQC2.MenuItem { text: i18n("Delete"); icon.name: "edit-delete"; onTriggered: ink.deleteSelection() }
+            QQC2.MenuItem { text: i18n("Cut"); icon.source: Icons.get("edit-cut"); icon.color: "transparent"; onTriggered: ink.cutSelection() }
+            QQC2.MenuItem { text: i18n("Copy"); icon.source: Icons.get("edit-copy"); icon.color: "transparent"; onTriggered: ink.copySelection() }
+            QQC2.MenuItem { text: i18n("Duplicate"); icon.source: Icons.get("edit-duplicate"); icon.color: "transparent"; onTriggered: ink.duplicateSelection() }
+            QQC2.MenuItem { text: i18n("Rotate Left"); icon.source: Icons.get("object-rotate-left"); icon.color: "transparent"; onTriggered: ink.rotateSelection(-90) }
+            QQC2.MenuItem { text: i18n("Rotate Right"); icon.source: Icons.get("object-rotate-right"); icon.color: "transparent"; onTriggered: ink.rotateSelection(90) }
+            QQC2.MenuItem { text: i18n("Delete"); icon.source: Icons.get("edit-delete"); icon.color: "transparent"; onTriggered: ink.deleteSelection() }
             QQC2.MenuSeparator {}
-            QQC2.MenuItem { text: i18n("Select All"); icon.name: "edit-select-all"; onTriggered: ink.selectAll() }
+            QQC2.MenuItem { text: i18n("Select All"); icon.source: Icons.get("edit-select-all"); icon.color: "transparent"; onTriggered: ink.selectAll() }
         }
 
         // where the pen hovers decides the "auto" ink colour (dark over printouts)
@@ -1548,7 +1548,7 @@ Item {
         anchors.centerIn: parent
         width: parent.width - Kirigami.Units.gridUnit * 4
         visible: !canvas.document.loaded
-        icon.name: "note"
+        icon.source: Icons.get("note"); icon.color: "transparent"
         text: i18n("No page open")
         explanation: canvas.app && canvas.app.compact ? i18n("Go back to the pages to pick one, or add a new page.")
                                                       : i18n("Pick a page on the left, or press Ctrl+N for a new one.")
@@ -1565,7 +1565,7 @@ Item {
         width: Kirigami.Units.gridUnit * 20
         contentItem: RowLayout {
             spacing: Kirigami.Units.largeSpacing
-            Kirigami.Icon { source: "application-pdf"; implicitWidth: Kirigami.Units.iconSizes.medium; implicitHeight: implicitWidth }
+            Kirigami.Icon { source: Icons.get("application-pdf"); implicitWidth: Kirigami.Units.iconSizes.medium; implicitHeight: implicitWidth }
             ColumnLayout {
                 Layout.fillWidth: true
                 QQC2.Label {

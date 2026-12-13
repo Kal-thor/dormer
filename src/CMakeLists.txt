@@ -21,10 +21,25 @@ set(DORMER_CORE_SOURCES
 
 qt_add_executable(dormer main.cpp)
 
+# Generate original palette-aware artwork on the host, including for cross builds.
+find_package(Python3 REQUIRED COMPONENTS Interpreter)
+set(icon_generator "${CMAKE_SOURCE_DIR}/tools/ui-icons.py")
+set(icon_dir "${CMAKE_CURRENT_BINARY_DIR}/ui-icons")
+set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${icon_generator}")
+execute_process(COMMAND "${Python3_EXECUTABLE}" "${icon_generator}" "${icon_dir}"
+                COMMAND_ERROR_IS_FATAL ANY)
+file(GLOB_RECURSE ui_icons "${icon_dir}/*.svg")
+qt_add_resources(dormer "dormer_ui" PREFIX "/ui-icons" BASE "${icon_dir}" FILES ${ui_icons})
+if(BUILD_TESTING)
+    add_test(NAME ui_icons COMMAND "${Python3_EXECUTABLE}" "${CMAKE_SOURCE_DIR}/tests/check-icons.py" "${icon_dir}")
+endif()
+
+set_source_files_properties(qml/Icons.qml PROPERTIES QT_QML_SINGLETON_TYPE TRUE)
 qt_add_qml_module(dormer
     URI Dormer
     VERSION 1.0
     QML_FILES
+        qml/Icons.qml
         qml/Main.qml
         qml/Sidebar.qml
         qml/PageCanvas.qml

@@ -21,17 +21,17 @@ Kirigami.Dialog {
     customFooterActions: [
         Kirigami.Action {
             text: i18n("Reset to Defaults")
-            icon.name: "edit-reset"
+            icon.source: Icons.get("edit-reset"); icon.color: "transparent"
             onTriggered: dlg.work = dlg.library.defaultTagDefinitions().map(t => ({ emoji: t.emoji, label: t.label }))
         },
         Kirigami.Action {
             text: i18n("Cancel")
-            icon.name: "dialog-cancel"
+            icon.source: Icons.get("dialog-cancel"); icon.color: "transparent"
             onTriggered: dlg.close()
         },
         Kirigami.Action {
             text: i18n("Save")
-            icon.name: "dialog-ok"
+            icon.source: Icons.get("dialog-ok"); icon.color: "transparent"
             onTriggered: { dlg.library.tagDefinitions = dlg.work; dlg.close() }
         }
     ]
@@ -67,12 +67,12 @@ Kirigami.Dialog {
                     onEditingFinished: { const w = dlg.work.slice(); w[index].label = text; dlg.work = w }
                 }
                 QQC2.ToolButton {
-                    icon.name: "go-up"; display: QQC2.AbstractButton.IconOnly; text: i18n("Move up")
+                    icon.source: Icons.get("go-up"); icon.color: "transparent"; display: QQC2.AbstractButton.IconOnly; text: i18n("Move up")
                     enabled: index > 0
                     onClicked: { const w = dlg.work.slice(); w.splice(index - 1, 0, w.splice(index, 1)[0]); dlg.work = w }
                 }
                 QQC2.ToolButton {
-                    icon.name: "list-remove"; display: QQC2.AbstractButton.IconOnly; text: i18n("Remove")
+                    icon.source: Icons.get("list-remove"); icon.color: "transparent"; display: QQC2.AbstractButton.IconOnly; text: i18n("Remove")
                     onClicked: { const w = dlg.work.slice(); w.splice(index, 1); dlg.work = w }
                 }
             }

@@ -185,7 +185,7 @@ Item {
 
         QQC2.ToolButton {
             Layout.fillHeight: true
-            icon.name: "list-add"
+            icon.source: Icons.get("list-add"); icon.color: "transparent"
             onClicked: tabs.addRequested()
             QQC2.ToolTip.text: i18n("New section")
             QQC2.ToolTip.visible: hovered

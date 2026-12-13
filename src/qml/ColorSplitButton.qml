@@ -3,6 +3,7 @@
 // under the icon), the arrow opens swatches. The swatch popup never takes focus, so the selection in the text box
 // stays put while picking.
 import QtQuick
+import Dormer
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import QtQuick.Dialogs
@@ -32,7 +33,7 @@ RowLayout {
         objectName: split.objectName + "Apply"
         focusPolicy: Qt.NoFocus
         enabled: split.active
-        icon.name: split.iconName
+        icon.source: Icons.get(split.iconName); icon.color: "transparent"
         display: QQC2.AbstractButton.IconOnly
         text: split.text
         QQC2.ToolTip.text: split.current ? split.tip : split.tip
@@ -58,7 +59,7 @@ RowLayout {
         objectName: split.objectName + "Menu"
         focusPolicy: Qt.NoFocus
         enabled: split.active || popup.visible
-        icon.name: "arrow-down"
+        icon.source: Icons.get("arrow-down"); icon.color: "transparent"
         icon.width: Kirigami.Units.iconSizes.small / 2 + 2
         icon.height: Kirigami.Units.iconSizes.small / 2 + 2
         display: QQC2.AbstractButton.IconOnly
@@ -86,7 +87,7 @@ RowLayout {
                 objectName: split.objectName + "None"
                 Layout.fillWidth: true
                 focusPolicy: Qt.NoFocus
-                icon.name: split.noneIcon
+                icon.source: Icons.get(split.noneIcon); icon.color: "transparent"
                 text: split.noneLabel
                 display: QQC2.AbstractButton.TextBesideIcon
                 onClicked: split.choose("")
@@ -121,7 +122,7 @@ RowLayout {
             QQC2.ToolButton {
                 Layout.fillWidth: true
                 focusPolicy: Qt.NoFocus
-                icon.name: "color-picker"
+                icon.source: Icons.get("color-picker"); icon.color: "transparent"
                 text: i18n("More Colours…")
                 display: QQC2.AbstractButton.TextBesideIcon
                 onClicked: {

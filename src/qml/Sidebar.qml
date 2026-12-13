@@ -73,7 +73,7 @@ QQC2.ScrollView {
                     color: rowItem.color.length > 0 ? rowItem.color : Kirigami.Theme.highlightColor
                 }
                 Kirigami.Icon {
-                    source: rowItem.iconName
+                    source: Icons.get(rowItem.iconName)
                     Layout.preferredWidth: Kirigami.Units.iconSizes.small
                     Layout.preferredHeight: Kirigami.Units.iconSizes.small
                 }

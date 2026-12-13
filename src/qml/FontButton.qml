@@ -3,6 +3,7 @@
 // each kind, so it works on any system), recently used fonts, and "More Fonts…" with every installed font.
 // The list never takes focus, so the selection in the text box stays put.
 import QtQuick
+import Dormer
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import QtCore
@@ -69,7 +70,7 @@ QQC2.ToolButton {
             opacity: fontButton.enabled ? 1 : 0.5
         }
         Kirigami.Icon {
-            source: "arrow-down"
+            source: Icons.get("arrow-down")
             implicitWidth: Kirigami.Units.iconSizes.small / 2 + 2
             implicitHeight: implicitWidth
         }
@@ -135,7 +136,7 @@ QQC2.ToolButton {
             QQC2.ItemDelegate {
                 Layout.fillWidth: true
                 focusPolicy: Qt.NoFocus
-                icon.name: "preferences-desktop-font"
+                icon.source: Icons.get("preferences-desktop-font"); icon.color: "transparent"
                 text: i18n("More Fonts…")
                 onClicked: {
                     popup.close()

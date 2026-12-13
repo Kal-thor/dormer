@@ -39,7 +39,7 @@ Kirigami.Dialog {
     customFooterActions: [
         Kirigami.Action {
             text: i18n("Cancel")
-            icon.name: "dialog-cancel"
+            icon.source: Icons.get("dialog-cancel"); icon.color: "transparent"
             onTriggered: dlg.close()
         }
     ]
@@ -108,7 +108,7 @@ Kirigami.Dialog {
                         }
                         Kirigami.Icon {
                             visible: card.modelData.id === dlg.sectionDefault
-                            source: "starred-symbolic"
+                            source: Icons.get("starred-symbolic")
                             implicitWidth: Kirigami.Units.iconSizes.small
                             implicitHeight: implicitWidth
                             QQC2.ToolTip.visible: starHover.hovered
@@ -157,7 +157,7 @@ Kirigami.Dialog {
         QQC2.MenuItem {
             text: cardMenu.item.id === dlg.sectionDefault ? i18n("New Pages in “%1” Start Blank", dlg.sectionName)
                                                            : i18n("Use for New Pages in “%1”", dlg.sectionName)
-            icon.name: "starred-symbolic"
+            icon.source: Icons.get("starred-symbolic"); icon.color: "transparent"
             enabled: dlg.sectionName.length > 0 && !(cardMenu.item.id === "" && dlg.sectionDefault === "")
             onTriggered: dlg.setDefault(cardMenu.item.id === dlg.sectionDefault ? "" : cardMenu.item.id)
         }
@@ -166,14 +166,14 @@ Kirigami.Dialog {
             visible: !cardMenu.item.builtin
             height: visible ? implicitHeight : 0
             text: i18n("Rename…")
-            icon.name: "edit-rename"
+            icon.source: Icons.get("edit-rename"); icon.color: "transparent"
             onTriggered: { renameDialog.item = cardMenu.item; renameField.text = cardMenu.item.name; renameDialog.open() }
         }
         QQC2.MenuItem {
             visible: !cardMenu.item.builtin
             height: visible ? implicitHeight : 0
             text: i18n("Delete Template")
-            icon.name: "edit-delete"
+            icon.source: Icons.get("edit-delete"); icon.color: "transparent"
             onTriggered: { deleteDialog.item = cardMenu.item; deleteDialog.open() }
         }
     }

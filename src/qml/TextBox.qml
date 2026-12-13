@@ -341,7 +341,7 @@ Item {
                     required property int index
                     Layout.fillWidth: true
                     highlighted: index === wikiPopup.currentIndex
-                    icon.name: modelData.create ? "document-new" : "text-x-generic"
+                    icon.source: Icons.get(modelData.create ? "document-new" : "text-x-generic"); icon.color: "transparent"
                     onClicked: box.pickWiki(index)
                     contentItem: ColumnLayout {
                         spacing: 0
@@ -463,29 +463,29 @@ Item {
         id: boxMenu
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Copy Link to Paragraph")
-            icon.name: "insert-link"
+            icon.source: Icons.get("insert-link"); icon.color: "transparent"
             onTriggered: box.copyParagraphLink()
         }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Duplicate")
-            icon.name: "edit-copy"
+            icon.source: Icons.get("edit-copy"); icon.color: "transparent"
             onTriggered: box.page.document.duplicateObject(box.objId)
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Bring to Front")
-            icon.name: "go-top"
+            icon.source: Icons.get("go-top"); icon.color: "transparent"
             onTriggered: box.page.document.bringToFront(box.objId)
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Send to Back")
-            icon.name: "go-bottom"
+            icon.source: Icons.get("go-bottom"); icon.color: "transparent"
             onTriggered: box.page.document.sendToBack(box.objId)
         }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Delete Box")
-            icon.name: "edit-delete"
+            icon.source: Icons.get("edit-delete"); icon.color: "transparent"
             onTriggered: box.remove()
         }
     }
@@ -723,14 +723,14 @@ Item {
             visible: !!textMenu.misspelled.word
             height: visible ? implicitHeight : 0
             text: i18nc("@action:inmenu", "Add “%1” to Dictionary", textMenu.misspelled.word || "")
-            icon.name: "list-add"
+            icon.source: Icons.get("list-add"); icon.color: "transparent"
             onTriggered: Spelling.addToDictionary(textMenu.misspelled.word)
         }
         QQC2.MenuItem {
             visible: !!textMenu.misspelled.word
             height: visible ? implicitHeight : 0
             text: i18nc("@action:inmenu", "Ignore")
-            icon.name: "tools-check-spelling"
+            icon.source: Icons.get("tools-check-spelling"); icon.color: "transparent"
             onTriggered: Spelling.ignore(textMenu.misspelled.word)
         }
         QQC2.MenuSeparator { visible: !!textMenu.misspelled.word; height: visible ? implicitHeight : 0 }
@@ -739,51 +739,51 @@ Item {
             visible: textMenu.link.length > 0
             height: visible ? implicitHeight : 0
             text: LinkHelper.isInternal(textMenu.link) ? i18nc("@action:inmenu", "Go to Linked Page") : i18nc("@action:inmenu", "Open Link")
-            icon.name: LinkHelper.isInternal(textMenu.link) ? "go-jump" : "document-open-remote"
+            icon.source: Icons.get(LinkHelper.isInternal(textMenu.link) ? "go-jump" : "document-open-remote"); icon.color: "transparent"
             onTriggered: box.openLink(textMenu.link)
         }
         QQC2.MenuItem {
             visible: textMenu.link.length > 0
             height: visible ? implicitHeight : 0
             text: i18nc("@action:inmenu", "Copy Link Address")
-            icon.name: "edit-copy"
+            icon.source: Icons.get("edit-copy"); icon.color: "transparent"
             onTriggered: LinkHelper.copyLink(textMenu.link, "")
         }
         QQC2.MenuSeparator { visible: textMenu.link.length > 0; height: visible ? implicitHeight : 0 }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Cut")
-            icon.name: "edit-cut"
+            icon.source: Icons.get("edit-cut"); icon.color: "transparent"
             enabled: !box.page.readOnly && edit.selectedText.length > 0
             onTriggered: edit.cut()
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Copy")
-            icon.name: "edit-copy"
+            icon.source: Icons.get("edit-copy"); icon.color: "transparent"
             enabled: edit.selectedText.length > 0
             onTriggered: edit.copy()
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Paste")
-            icon.name: "edit-paste"
+            icon.source: Icons.get("edit-paste"); icon.color: "transparent"
             enabled: !box.page.readOnly && edit.canPaste
             onTriggered: edit.paste()
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Paste as Plain Text")
-            icon.name: "edit-paste-style"
+            icon.source: Icons.get("edit-paste-style"); icon.color: "transparent"
             enabled: !box.page.readOnly && textMenu.clipboardText
             onTriggered: box.pastePlain()
         }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
             text: textMenu.link.length > 0 ? i18nc("@action:inmenu", "Edit Link…") : i18nc("@action:inmenu", "Link…")
-            icon.name: "insert-link"
+            icon.source: Icons.get("insert-link"); icon.color: "transparent"
             enabled: !box.page.readOnly
             onTriggered: Qt.callLater(() => box.page.askLink(box))
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Copy Link to Paragraph")
-            icon.name: "link"
+            icon.source: Icons.get("link"); icon.color: "transparent"
             onTriggered: box.copyParagraphLink()
         }
     }

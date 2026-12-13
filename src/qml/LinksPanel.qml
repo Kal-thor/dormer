@@ -43,7 +43,7 @@ QQC2.Pane {
                 anchors.fill: parent
                 Kirigami.Heading { level: 4; text: i18n("Linked from"); Layout.fillWidth: true; leftPadding: Kirigami.Units.smallSpacing }
                 QQC2.ToolButton {
-                    icon.name: "dialog-close"
+                    icon.source: Icons.get("dialog-close"); icon.color: "transparent"
                     display: QQC2.AbstractButton.IconOnly
                     text: i18n("Close Linked from")
                     onClicked: panel.app.linksOpen = false
@@ -84,7 +84,7 @@ QQC2.Pane {
                             Layout.alignment: Qt.AlignTop
                             implicitWidth: Kirigami.Units.iconSizes.small
                             implicitHeight: implicitWidth
-                            source: row.modelData.group === "linked" ? "insert-link" : "format-text-underline"
+                            source: Icons.get(row.modelData.group === "linked" ? "insert-link" : "format-text-underline")
                             opacity: 0.7
                         }
                         ColumnLayout {
@@ -116,7 +116,7 @@ QQC2.Pane {
                             Layout.alignment: Qt.AlignTop
                             visible: row.modelData.group === "mentions"
                             text: i18nc("@action:button turn a mention into a link", "Link")
-                            icon.name: "insert-link"
+                            icon.source: Icons.get("insert-link"); icon.color: "transparent"
                             onClicked: panel.app.linkMentions([row.modelData])
                             QQC2.ToolTip.text: row.modelData.count > 1
                                 ? i18n("Turn the %1 mentions in this text box into links", row.modelData.count)
@@ -130,7 +130,7 @@ QQC2.Pane {
                     anchors.centerIn: parent
                     width: parent.width - Kirigami.Units.gridUnit * 2
                     visible: list.count === 0
-                    icon.name: "insert-link"
+                    icon.source: Icons.get("insert-link"); icon.color: "transparent"
                     text: panel.pageId ? i18n("Nothing links here yet") : i18n("No page open")
                     explanation: panel.pageId ? i18n("Type [[ in a text box to link to a page, or use Copy Link to Page") : ""
                 }
@@ -153,7 +153,7 @@ QQC2.Pane {
             QQC2.Button {
                 objectName: "linkAllMentions"
                 text: i18n("Link All")
-                icon.name: "insert-link"
+                icon.source: Icons.get("insert-link"); icon.color: "transparent"
                 enabled: panel.mentions.length > 0
                 onClicked: panel.app.linkMentions(panel.mentions)
                 QQC2.ToolTip.text: i18n("Turn every unlinked mention into a link to this page")

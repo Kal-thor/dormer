@@ -95,7 +95,7 @@ Item {
             anchors.centerIn: parent
             width: Kirigami.Units.iconSizes.medium
             height: width
-            source: "image-missing"
+            source: Icons.get("image-missing")
         }
     }
 
@@ -160,47 +160,47 @@ Item {
             visible: img.isPrintout
             height: visible ? implicitHeight : 0
             text: i18nc("@action:inmenu", "Open the PDF")
-            icon.name: "application-pdf"
+            icon.source: Icons.get("application-pdf"); icon.color: "transparent"
             onTriggered: Qt.openUrlExternally(img.page.document.resolveLink(img.printout.file))
         }
         QQC2.MenuItem {
             visible: img.isPrintout
             height: visible ? implicitHeight : 0
             text: i18nc("@action:inmenu", "Delete Printout (All Pages)")
-            icon.name: "edit-delete"
+            icon.source: Icons.get("edit-delete"); icon.color: "transparent"
             onTriggered: img.page.document.removeObjects(img.page.document.printoutObjects(img.objId))
         }
         QQC2.MenuSeparator { visible: img.isPrintout; height: visible ? implicitHeight : 0 }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Original Size")
-            icon.name: "zoom-original"
+            icon.source: Icons.get("zoom-original"); icon.color: "transparent"
             onTriggered: img.resetSize()
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Duplicate")
-            icon.name: "edit-copy"
+            icon.source: Icons.get("edit-copy"); icon.color: "transparent"
             onTriggered: img.page.document.duplicateObject(img.objId)
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Bring to Front")
-            icon.name: "go-top"
+            icon.source: Icons.get("go-top"); icon.color: "transparent"
             onTriggered: img.page.document.bringToFront(img.objId)
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Send to Back")
-            icon.name: "go-bottom"
+            icon.source: Icons.get("go-bottom"); icon.color: "transparent"
             onTriggered: img.page.document.sendToBack(img.objId)
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Open in Image Viewer")
-            icon.name: "document-open"
+            icon.source: Icons.get("document-open"); icon.color: "transparent"
             visible: Qt.platform.os !== "android"
             onTriggered: Qt.openUrlExternally(img.imageUrl)
         }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
             text: img.isPrintout ? i18nc("@action:inmenu", "Delete This Page") : i18nc("@action:inmenu", "Delete Picture")
-            icon.name: "edit-delete"
+            icon.source: Icons.get("edit-delete"); icon.color: "transparent"
             onTriggered: img.remove()
         }
     }

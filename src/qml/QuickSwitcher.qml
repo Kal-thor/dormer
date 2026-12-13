@@ -160,8 +160,8 @@ QQC2.Popup {
                     contentItem: RowLayout {
                         spacing: Kirigami.Units.smallSpacing
                         Kirigami.Icon {
-                            source: row.cmd ? (row.cmd.icon || "system-run")
-                                  : row.page ? popup.kindIcon(row.page.kind) : "document-new"
+                            source: Icons.get(row.cmd ? (row.cmd.icon || "system-run")
+                                  : row.page ? popup.kindIcon(row.page.kind) : "document-new")
                             Layout.preferredWidth: Kirigami.Units.iconSizes.small
                             Layout.preferredHeight: Kirigami.Units.iconSizes.small
                         }
@@ -175,7 +175,7 @@ QQC2.Popup {
                         }
                         Kirigami.Icon {
                             visible: !!(row.page && row.page.recent) || !!row.modelData.recent
-                            source: "document-open-recent"
+                            source: Icons.get("document-open-recent")
                             Layout.preferredWidth: Kirigami.Units.iconSizes.small
                             Layout.preferredHeight: Kirigami.Units.iconSizes.small
                             opacity: 0.5
@@ -207,7 +207,7 @@ QQC2.Popup {
                     anchors.centerIn: parent
                     width: parent.width - Kirigami.Units.gridUnit * 2
                     visible: list.count === 0
-                    icon.name: popup.commandMode ? "system-run" : "search"
+                    icon.source: Icons.get(popup.commandMode ? "system-run" : "search"); icon.color: "transparent"
                     text: popup.commandMode ? i18n("No command matches")
                         : popup.query.length > 0 ? i18n("Nothing matches") : i18n("Pages you open show up here")
                 }

@@ -2,6 +2,7 @@
 // A collapsed sidebar pane: a thin strip with an expand button and the current item's name written sideways.
 // Clicking anywhere on it brings the pane back.
 import QtQuick
+import Dormer
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
@@ -34,7 +35,7 @@ QQC2.Control {
         QQC2.ToolButton {
             id: btn
             anchors { top: parent.top; horizontalCenter: parent.horizontalCenter; topMargin: Kirigami.Units.smallSpacing }
-            icon.name: "sidebar-expand-left"
+            icon.source: Icons.get("sidebar-expand-left"); icon.color: "transparent"
             display: QQC2.AbstractButton.IconOnly
             text: rail.toolTip
             onClicked: rail.expandRequested()

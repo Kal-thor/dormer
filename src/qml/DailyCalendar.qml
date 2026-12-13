@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // A month calendar for daily notes: days with a note are marked; clicking a day opens (or makes) its note.
 import QtQuick
+import Dormer
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
@@ -47,7 +48,7 @@ QQC2.Popup {
         RowLayout {
             Layout.fillWidth: true
             QQC2.ToolButton {
-                icon.name: "go-previous"
+                icon.source: Icons.get("go-previous"); icon.color: "transparent"
                 onClicked: cal.step(-1)
                 QQC2.ToolTip.text: i18n("Previous month")
                 QQC2.ToolTip.visible: hovered
@@ -59,7 +60,7 @@ QQC2.Popup {
                 text: Qt.locale().standaloneMonthName(cal.month) + " " + cal.year
             }
             QQC2.ToolButton {
-                icon.name: "go-next"
+                icon.source: Icons.get("go-next"); icon.color: "transparent"
                 onClicked: cal.step(1)
                 QQC2.ToolTip.text: i18n("Next month")
                 QQC2.ToolTip.visible: hovered

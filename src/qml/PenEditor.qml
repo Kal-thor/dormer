@@ -200,7 +200,7 @@ QQC2.Popup {
             }
             Choice {
                 tip: i18n("More colours…")
-                icon.name: "color-picker"
+                icon.source: Icons.get("color-picker"); icon.color: "transparent"
                 implicitWidth: implicitHeight
                 current: editor.pen !== null && !editor.pen.effect
                          && !(editor.highlighter ? editor.canvas.highlighterPalette : editor.canvas.penPalette).some(c => c.color === editor.pen.color)
@@ -247,7 +247,7 @@ QQC2.Popup {
             spacing: 0
             QQC2.ToolButton {
                 focusPolicy: Qt.NoFocus
-                icon.name: "go-previous"
+                icon.source: Icons.get("go-previous"); icon.color: "transparent"
                 enabled: editor.index > 0
                 display: QQC2.AbstractButton.IconOnly
                 text: i18n("Move Left")
@@ -257,7 +257,7 @@ QQC2.Popup {
             }
             QQC2.ToolButton {
                 focusPolicy: Qt.NoFocus
-                icon.name: "go-next"
+                icon.source: Icons.get("go-next"); icon.color: "transparent"
                 enabled: editor.canvas !== null && editor.index >= 0 && editor.index < editor.canvas.pens.length - 1
                 display: QQC2.AbstractButton.IconOnly
                 text: i18n("Move Right")
@@ -269,7 +269,7 @@ QQC2.Popup {
             QQC2.ToolButton {
                 objectName: "penDelete"
                 focusPolicy: Qt.NoFocus
-                icon.name: "edit-delete"
+                icon.source: Icons.get("edit-delete"); icon.color: "transparent"
                 text: i18n("Remove Pen")
                 enabled: editor.canvas !== null && editor.canvas.pens.length > 1
                 onClicked: {

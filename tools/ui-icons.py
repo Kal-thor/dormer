@@ -1,0 +1,177 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+"""Dormer UI artwork on a 24-unit grid. | separates accent; ! marks solid paths."""
+from pathlib import Path
+import sys
+
+# Individually drawn masters: Chisel, Ink, Block.
+MASTERS = {'checkbox': ('M12 6H21M12 17H21|M2 6L5 9L9 3M2 17L5 20L9 14',
+              'M12 6H21M12 17H21M2 6L5 9L9 3M2 17L5 20L9 14',
+              '!M11 5H22V8H11ZM11 16H22V19H11Z|M2 6L5 9L9 3M2 17L5 20L9 14'),
+ 'document-new': ('M12 21H5V3H14L19 8V11 M14 3V8H19|M18 14V22M14 18H22',
+                  'M11 21H6Q4 21 4 19V5Q4 3 6 3H14L19 8V11 M14 3V8H19 M18 14V22M14 18H22',
+                  '!M4 3H13V10H20V12H12V21H4ZM15 3L20 8H15Z|M18 14V22M14 18H22'),
+ 'draw-freehand': ('M3 21L5 14L16 3H18L21 6V8L10 19Z M13 6L18 11|M5 14L10 19',
+                   'M3 21L5 15L16 4Q18 2 20 4Q22 6 20 8L9 19Z M13 7L17 11M5 15L9 19',
+                   '!M3 21L5 14L12 7L17 12L10 19ZM5 19L8 18L6 16Z|!M14 5L17 2L22 7L19 10Z'),
+ 'edit-undo': ('M4 9H16L21 14V18H12|M9 3L3 9L9 15',
+               'M4 9H14C23 9 23 19 15 19H12M9 4L4 9L9 14',
+               '!M8 7H13Q23 7 21 20Q19 12 12 12H8Z|!M2 9.5L10 2V17Z'),
+ 'folder-notes': ('M6 3H19L21 5V18L18 21H5L3 19V6Z M8 3V21|M12 3V12L15 10L18 12V3',
+                  'M7 3H18Q20 3 20 5V19Q20 21 18 21H7Q4 21 4 18V6Q4 3 7 3Z M8 3V21 M12 3V11L15 9L18 11V3',
+                  '!M4 5L6 3H19L21 5V18L18 21H4ZM7 5V19H9V5Z|!M12 3H18V13L15 11L12 13Z'),
+ 'insert-image': ('M3 5H18L21 8V19H3Z M3 16L9 10L15 16L18 13L21 16|M14 9L15 8L16 9L15 10Z',
+                  'M5 4H19Q21 4 21 6V18Q21 20 19 20H5Q3 20 3 18V6Q3 4 5 4Z M3 16L9 10L15 16L18 13L21 16M16 '
+                  '9h.2',
+                  '!M2 4H22V20H2ZM4 6V16L10 10L16 16L19 13L20 14V6Z|!M14 9A2 2 0 1 1 18 9A2 2 0 1 1 14 9'),
+ 'search': ('M3 7L7 3H13L17 7V13L13 17H7L3 13Z|M15 15L21 21',
+            'M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10 M15 15L21 21',
+            '!M18 10A8 8 0 1 1 2 10A8 8 0 1 1 18 10M15 10A5 5 0 1 0 5 10A5 5 0 1 0 15 10|!M14 17L17 14L23 '
+            '20L20 23Z'),
+ 'view-history': ('M3 9L8 3H16L21 8V16L16 21H8L4 17 M3 4V9H8|M12 7V12L16 14',
+                  'M3 9A9 9 0 1 1 4 17M3 4V9H8M12 7V12L16 14',
+                  '!M3 10A10 10 0 1 1 3 17L6 16A7 7 0 1 0 6 10ZM1 5L9 12H1Z|M12 8V12L16 14')}
+
+PAGE = 'M4 21V3H14L20 9V21Z M14 3V9H20'
+FOLDER = 'M2 19V5H9L12 8H22V19Z'
+GRID = 'M3 4H21V20H3Z M3 10H21M10 4V20'
+PLUS = 'M17 12V22M12 17H22'
+CLOCK = 'M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z'
+CAL = 'M3 5H21V21H3ZM3 10H21M8 3V7M16 3V7'
+LINK = 'M9 9L15 3H19L21 5V9L16 14M15 15L9 21H5L3 19V15L8 10|M8 16L16 8'
+TRASH = 'M5 6L6 21H18L19 6M3 6H21M9 6V3H15V6|M10 10V17M14 10V17'
+TAG = 'M3 3H12L22 13L13 22L3 12Z|M7 7H9V9H7Z'
+COPY = 'M7 8H20V21H7ZM4 16V3H15'
+PASTE = 'M8 5H4V21H20V5H16M8 3H16V8H8Z'
+T = 'M4 8V4H20V8M12 4V20M8 20H16'
+CROSS = 'M5 5L19 19M5 19L19 5'
+SYNC = 'M3 10L9 4H20M16 1L20 4L16 8|M21 14L15 20H4M8 16L4 20L8 23'
+PATHS = {
+    'folder': FOLDER,
+    'folder-new': 'M11 19H2V5H9L12 8H22V10|' + PLUS,
+    'folder-open': 'M2 19V5H9L12 8H20|M2 19L6 11H22L18 19Z',
+    'folder-pictures': FOLDER + '|M5 16L9 12L13 16L16 13L19 16',
+    'folder-sync': FOLDER + '|M6 14L9 11H16M18 14L15 17H8',
+    'view-pim-notes': 'M3 3H17V21H3Z M17 6H21V12H17M17 13H20V18H17|M7 8H13M7 12H11',
+    'note': 'M4 3H20V15L14 21H4Z M14 21V15H20|M8 8H16M8 12H12',
+    'text-x-generic': PAGE + '|M8 13H16M8 17H14',
+    'application-pdf': PAGE + '|M7 18L12 10L16 18L7 15',
+    'document-import': 'M5 10V3H15L20 8V21H5V18|M2 14H13M10 11L13 14L10 17',
+    'document-new-from-template': 'M11 21H4V3H20V10M4 9H20M10 9V18|' + PLUS,
+    'document-save-as-template': 'M4 3H17L21 7V21H4ZM8 3V9H16V3|M8 21V13H17V21M12 13V21',
+    'document-open-recent': 'M10 21H4V3H14L20 9H14V3|M22 16A6 6 0 1 1 10 16A6 6 0 1 1 22 16M16 13V16L19 18',
+    'document-open-remote': 'M10 5H4V20H19V14|M10 14L21 3M13 3H21V11',
+    'document-print-preview': 'M7 8V3H17V8M7 17H2V8H22V17H17|M7 13H17V21H7Z',
+    'document-sync': SYNC,
+    'tab-new': 'M10 19H2V5H10L13 9H22V11M2 9H13|' + PLUS,
+    'bookmark-new': 'M12 17L5 21V3H18V10|' + PLUS,
+    'dialog-close': CROSS, 'dialog-ok': 'M3 12L9 18L21 5',
+    'list-add': 'M4 12H20M12 4V20', 'list-remove': 'M4 12H20',
+    'go-jump': 'M3 19V13L7 9H21|M15 3L21 9L15 15',
+    'go-top': 'M5 3H19|M5 15L12 8L19 15M12 8V21',
+    'go-bottom': 'M5 21H19|M5 9L12 16L19 9M12 16V3',
+    'go-up': 'M5 15L12 8L19 15', 'go-down': 'M5 9L12 16L19 9',
+    'go-previous': 'M15 5L8 12L15 19', 'go-next': 'M9 5L16 12L9 19',
+    'edit-copy': COPY, 'edit-duplicate': COPY + '|M10 14H17M13.5 11V17',
+    'edit-paste': PASTE + '|M8 13H16M8 17H14', 'edit-paste-style': PASTE + '|M9 12H15M12 12V18',
+    'edit-cut': 'M9 17A3 3 0 1 1 3 17A3 3 0 1 1 9 17M21 17A3 3 0 1 1 15 17A3 3 0 1 1 21 17|M8 15L19 3M16 15L5 3',
+    'edit-delete': TRASH, 'edit-delete-remove': 'M2 12L9 5H22V19H9Z|M12 9L18 15M12 15L18 9',
+    'edit-clear': 'M3 15L14 4L21 11L11 21H9Z|M8 10L15 17M10 21H21',
+    'edit-clear-all': 'M19 3L12 10M9 8L16 15L10 21H2L4 13Z|M6 20L9 16M15 21H22',
+    'edit-select-all': 'M3 8V3H8M16 3H21V8M21 16V21H16M8 21H3V16|M8 8H16V16H8Z',
+    'edit-select-lasso': 'M7 17C-3 12 3 3 13 4C24 4 25 18 10 17|M10 17A2 2 0 1 1 6 17A2 2 0 1 1 10 17M9 19Q12 23 16 20',
+    'draw-text': T, 'draw-highlight': 'M4 16L15 3L21 9L10 19Z|M3 21H15M8 12L14 17',
+    'format-text-bold': 'M6 4H14L17 6V10L14 12H6ZM6 12H16L19 15V18L16 20H6Z M8 4V20',
+    'format-text-italic': 'M10 4H20M4 20H14|M15 4L9 20',
+    'format-text-underline': 'M5 3V12L9 16H15L19 12V3|M4 21H20',
+    'format-text-strikethrough': 'M18 6L15 3H9L6 6V9L16 14L18 16V18L15 21H9L6 18|M2 12H22',
+    'format-text-color': 'M5 16L11 3H13L19 16M8 11H16|!M3 19H21V22H3Z',
+    'format-fill-color': 'M3 12L12 3L20 11L11 20ZM5 3L12 10|M5 12H18M20 15L18 20L20 22L22 20Z',
+    'format-list-ordered': 'M10 6H21M10 17H21|M3 4L5 3V9M2 14H6V16L2 20H6',
+    'format-list-unordered': 'M10 6H21M10 17H21|!M2 4H6V8H2ZM2 15H6V19H2Z',
+    'format-indent-more': 'M3 4H21M12 9H21M12 15H21M3 20H21|M4 9L7 12L4 15',
+    'format-indent-less': 'M3 4H21M12 9H21M12 15H21M3 20H21|M7 9L4 12L7 15',
+    'insert-link': LINK, 'insert-table': GRID,
+    'mail-attachment': 'M8 12L15 5C20 0 25 6 20 11L11 20C6 25 -2 17 4 11L12 3|M17 9L10 16Q6 18 8 12',
+    'tag': TAG, 'tag-folder': FOLDER + '|M7 11H12L16 15L13 18L7 14Z',
+    'starred-symbolic': 'M12 2L15 9L22 10L17 15L18 22L12 18L6 22L7 15L2 10L9 9Z',
+    'tools-check-spelling': 'M2 15L7 3H9L14 15M4 11H12|M10 17L14 21L22 11',
+    'languages': 'M2 6H14M8 3V6M4 9L12 16M12 6L9 12L3 17|M12 21L17 10L22 21M14 17H20',
+    'preferences-desktop-font': 'M2 19L8 4L14 19M4 14H12|M15 12H21V19H16V16H21',
+    'clock': CLOCK + '|M12 6V12L17 15', 'view-calendar': CAL + '|M8 14H9M15 14H16M8 17H9',
+    'view-calendar-day': CAL + '|M10 14L13 13V18',
+    'view-calendar-time-spent': 'M9 21H3V5H21V9M3 10H14M8 3V7M16 3V7|M22 16A6 6 0 1 1 10 16A6 6 0 1 1 22 16M16 13V16H19',
+    'configure': 'M3 6H7M12 6H21M3 12H13M18 12H21M3 18H6M11 18H21|M7 4H12V8H7ZM13 10H18V14H13ZM6 16H11V20H6Z',
+    'color-picker': 'M4 21L5 15L14 6L18 10L9 19ZM11 5L19 13|M15 7L19 3L21 5L17 9',
+    'view-fullscreen': 'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15',
+    'view-split-left-right': 'M2 4H22V20H2Z|M9 4V20M14 4V20',
+    'sidebar-collapse-left': 'M2 4H22V20H2ZM8 4V20|M17 8L13 12L17 16',
+    'sidebar-expand-left': 'M2 4H22V20H2ZM8 4V20|M13 8L17 12L13 16',
+    'view-sort-ascending': 'M11 5H14M11 12H18M11 19H22|M5 20V4M2 7L5 4L8 7',
+    'zoom-in': 'M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21|M7 10H13M10 7V13',
+    'zoom-out': 'M17 10A7 7 0 1 1 3 10A7 7 0 1 1 17 10M15 15L21 21|M7 10H13',
+    'zoom-original': 'M3 8L6 6V18M16 8L19 6V18|M12 9V10M12 14V15',
+    'system-run': 'M2 4H22V20H2Z|M6 8L10 12L6 16M13 16H18',
+    'merge': 'M4 21V17L12 9L20 17V21|M12 10V3M8 7L12 3L16 7',
+    'object-rotate-left': 'M8 10H20V21H8Z|M16 6Q6 0 3 11M2 6L3 11L7 8',
+    'games-config-background': 'M3 3H21V21H3Z|M9 3V21M15 3V21M3 9H21M3 15H21',
+    'image-missing': 'M3 5H21V19H3Z|M8 8L16 16M8 16L16 8',
+}
+
+for align, short in [('left', 'M3 10H15'), ('right', 'M9 10H21'), ('center', 'M6 10H18')]:
+    PATHS['format-justify-' + align] = 'M3 5H21M3 15H21|' + short + short.replace('10', '20')
+for what, box, x, y in [('row', 'M3 3H21V12H3ZM3 7H21', 12, 18),
+                        ('column', 'M3 3H12V21H3ZM7 3V21', 18, 12)]:
+    minus = f'M{x-3} {y}h6'
+    PATHS['edit-table-delete-' + what] = box + '|' + minus
+    for side in (['above', 'below'] if what == 'row' else ['left', 'right']):
+        PATHS['edit-table-insert-' + what + '-' + side] = box + '|' + minus + f'M{x} {y-3}v6'
+
+ALIASES = {
+    'dialog-cancel': 'dialog-close', 'edit-none': 'dialog-close', 'edit-find': 'search',
+    'edit-undo-history': 'view-history', 'edit-reset': 'view-history', 'edit-redo': 'edit-undo',
+    'edit-rename': 'draw-freehand', 'accessories-text-editor': 'draw-freehand',
+    'draw-eraser': 'edit-clear', 'link': 'insert-link', 'user-trash': 'edit-delete',
+    'arrow-down': 'go-down', 'arrow-up': 'go-up', 'arrow-right': 'go-next',
+    'object-rotate-right': 'object-rotate-left', 'document-open': 'folder-open',
+    'system-file-manager': 'folder',
+}
+STYLES = [('chisel', 'miter', 'square', 1.8), ('ink', 'round', 'round', 2),
+          ('block', 'bevel', 'square', 2.65)]
+PALETTES = {'dark': ('#e5ebf2', '#7ed9cf'), 'light': ('#273347', '#00766f')}
+
+
+def render(name, index, palette):
+    family, join, cap, width = STYLES[index]
+    key = ALIASES.get(name, name)
+    if key in MASTERS:
+        paths = MASTERS[key][index]
+        if family == 'block':
+            width = 2.5
+    else:
+        paths = PATHS[key]
+    if family == 'ink':
+        palette = (palette[0], palette[0])
+    transform = ''
+    if name in ('edit-redo', 'object-rotate-right', 'edit-table-insert-column-left'):
+        transform = ' transform="translate(24 0) scale(-1 1)"'
+    elif name == 'edit-table-insert-row-above':
+        transform = ' transform="translate(0 24) scale(1 -1)"'
+    result = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
+              f'stroke-linejoin="{join}" stroke-linecap="{cap}" stroke-width="{width}">']
+    for path, color in zip(paths.split('|'), palette):
+        paint = (f'fill="{color}" fill-rule="evenodd"' if path.startswith('!')
+                 else f'fill="none" stroke="{color}"')
+        result.append(f'<path d="{path.lstrip("!")}" {paint}{transform}/>')
+    return ''.join(result) + '</svg>'
+
+
+if __name__ == '__main__':
+    for i, style in enumerate(STYLES):
+        for mode, colors in PALETTES.items():
+            directory = Path(sys.argv[1]) / style[0] / mode
+            directory.mkdir(parents=True, exist_ok=True)
+            for name in sorted(MASTERS.keys() | PATHS.keys() | ALIASES.keys()):
+                file = directory / (name + '.svg')
+                svg = render(name, i, colors)
+                if not file.exists() or file.read_text() != svg:
+                    file.write_text(svg)

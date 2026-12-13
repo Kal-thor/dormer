@@ -40,13 +40,13 @@ Kirigami.Dialog {
     customFooterActions: [
         Kirigami.Action {
             text: i18n("Cancel")
-            icon.name: "dialog-cancel"
+            icon.source: Icons.get("dialog-cancel"); icon.color: "transparent"
             onTriggered: dlg.close()
         },
         Kirigami.Action {
             text: dlg.chosen.length > 0 ? i18np("Move %1 File to Trash", "Move %1 Files to Trash", dlg.chosen.length)
                                        : i18n("Move to Trash")
-            icon.name: "user-trash"
+            icon.source: Icons.get("user-trash"); icon.color: "transparent"
             enabled: dlg.chosen.length > 0
             onTriggered: {
                 const n = dlg.chosen.length, bytes = dlg.chosenSize
@@ -117,7 +117,7 @@ Kirigami.Dialog {
                             visible: !cell.modelData.image
                             width: Kirigami.Units.iconSizes.huge
                             height: width
-                            source: cell.modelData.name.toLowerCase().endsWith(".pdf") ? "application-pdf" : "text-x-generic"
+                            source: Icons.get(cell.modelData.name.toLowerCase().endsWith(".pdf") ? "application-pdf" : "text-x-generic")
                             opacity: cell.ticked ? 1 : 0.35
                         }
                         QQC2.CheckBox {

@@ -179,7 +179,7 @@ QQC2.Popup {
                     anchors.centerIn: parent
                     width: parent.width - Kirigami.Units.gridUnit * 2
                     visible: list.count === 0
-                    icon.name: field.text.trim().length > 0 ? "edit-none" : "search"
+                    icon.source: Icons.get(field.text.trim().length > 0 ? "edit-none" : "search"); icon.color: "transparent"
                     text: field.text.trim().length > 0 ? i18n("No pages match") : i18n("Search all your notes")
                     explanation: field.text.trim().length > 0
                         ? (popup.scope !== "all" ? i18n("Try searching all notebooks.") : "")

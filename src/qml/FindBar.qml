@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Find on this page: highlights every match; Enter / F3 for the next one, Shift+Enter for the previous.
 import QtQuick
+import Dormer
 import QtQuick.Controls as QQC2
 import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
@@ -49,7 +50,7 @@ QQC2.ToolBar {
             opacity: 0.75
         }
         QQC2.ToolButton {
-            icon.name: "go-up"
+            icon.source: Icons.get("go-up"); icon.color: "transparent"
             display: QQC2.AbstractButton.IconOnly
             text: i18n("Previous match (Shift+F3)")
             enabled: bar.count > 0
@@ -59,7 +60,7 @@ QQC2.ToolBar {
             QQC2.ToolTip.visible: hovered
         }
         QQC2.ToolButton {
-            icon.name: "go-down"
+            icon.source: Icons.get("go-down"); icon.color: "transparent"
             display: QQC2.AbstractButton.IconOnly
             text: i18n("Next match (F3)")
             enabled: bar.count > 0
@@ -69,7 +70,7 @@ QQC2.ToolBar {
             QQC2.ToolTip.visible: hovered
         }
         QQC2.ToolButton {
-            icon.name: "search"
+            icon.source: Icons.get("search"); icon.color: "transparent"
             text: i18n("All notebooks")
             enabled: bar.term.length > 0
             focusPolicy: Qt.NoFocus
@@ -79,7 +80,7 @@ QQC2.ToolBar {
         }
         Item { Layout.fillWidth: true }
         QQC2.ToolButton {
-            icon.name: "dialog-close"
+            icon.source: Icons.get("dialog-close"); icon.color: "transparent"
             display: QQC2.AbstractButton.IconOnly
             text: i18n("Close (Esc)")
             focusPolicy: Qt.NoFocus

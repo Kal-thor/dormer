@@ -146,44 +146,44 @@ Item {
         readonly property int c: cell >= 0 ? table.colOfCell(cell) : table.columnCount - 1
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Insert Row Above")
-            icon.name: "edit-table-insert-row-above"
+            icon.source: Icons.get("edit-table-insert-row-above"); icon.color: "transparent"
             onTriggered: table.insertRow(menu.r, menu.c)
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Insert Row Below")
-            icon.name: "edit-table-insert-row-below"
+            icon.source: Icons.get("edit-table-insert-row-below"); icon.color: "transparent"
             onTriggered: table.insertRow(menu.r + 1, menu.c)
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Insert Column Left")
-            icon.name: "edit-table-insert-column-left"
+            icon.source: Icons.get("edit-table-insert-column-left"); icon.color: "transparent"
             onTriggered: table.insertColumn(menu.c, menu.r)
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Insert Column Right")
-            icon.name: "edit-table-insert-column-right"
+            icon.source: Icons.get("edit-table-insert-column-right"); icon.color: "transparent"
             onTriggered: table.insertColumn(menu.c + 1, menu.r)
         }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Delete Row")
-            icon.name: "edit-table-delete-row"
+            icon.source: Icons.get("edit-table-delete-row"); icon.color: "transparent"
             onTriggered: table.page.document.removeTableRow(table.objId, menu.r)
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Delete Column")
-            icon.name: "edit-table-delete-column"
+            icon.source: Icons.get("edit-table-delete-column"); icon.color: "transparent"
             onTriggered: table.page.document.removeTableColumn(table.objId, menu.c)
         }
         QQC2.MenuSeparator {}
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Duplicate Table")
-            icon.name: "edit-copy"
+            icon.source: Icons.get("edit-copy"); icon.color: "transparent"
             onTriggered: table.page.document.duplicateObject(table.objId)
         }
         QQC2.MenuItem {
             text: i18nc("@action:inmenu", "Delete Table")
-            icon.name: "edit-delete"
+            icon.source: Icons.get("edit-delete"); icon.color: "transparent"
             onTriggered: table.remove()
         }
     }

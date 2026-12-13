@@ -105,7 +105,7 @@ QQC2.Control {
                 id: sortButton
                 objectName: "sortPagesButton"
                 visible: nav.sortable
-                icon.name: "view-sort-ascending"
+                icon.source: Icons.get("view-sort-ascending"); icon.color: "transparent"
                 display: QQC2.AbstractButton.IconOnly
                 text: i18n("Sort pages")
                 checkable: true
@@ -117,7 +117,7 @@ QQC2.Control {
             }
             QQC2.ToolButton {
                 visible: nav.collapseText.length > 0
-                icon.name: nav.collapseIcon
+                icon.source: Icons.get(nav.collapseIcon); icon.color: "transparent"
                 display: QQC2.AbstractButton.IconOnly
                 text: nav.collapseText
                 onClicked: nav.collapseRequested()
@@ -179,7 +179,7 @@ QQC2.Control {
                         }
                         Kirigami.Icon {
                             visible: item.kind !== Library.Page && !nav.compact
-                            source: item.iconName
+                            source: Icons.get(item.iconName)
                             Layout.preferredWidth: Kirigami.Units.iconSizes.small
                             Layout.preferredHeight: Kirigami.Units.iconSizes.small
                         }
@@ -249,7 +249,7 @@ QQC2.Control {
         QQC2.ToolButton {
             visible: nav.addText.length > 0
             Layout.fillWidth: true
-            icon.name: "list-add"
+            icon.source: Icons.get("list-add"); icon.color: "transparent"
             text: nav.addText
             display: nav.compact ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
             onClicked: nav.addRequested()
