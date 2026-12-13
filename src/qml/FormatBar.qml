@@ -111,6 +111,46 @@ QQC2.ToolBar {
     property alias currentTab: ribbonSettings.tab
     readonly property int tabIndex: Math.max(0, tabs.findIndex(t => t.key === currentTab))
     function showTab(key) { currentTab = key }
+
+    // Command palette: every button on every tab, as [{name, group, shortcut, icon, enabled, run}].
+    // Read from the buttons themselves, so new ribbon buttons show up without a list to keep in step.
+    // A button's shortcut comes from its tooltip, e.g. "Bold (Ctrl+B)".
+    function commands() {
+        const out = []
+        const seen = {}
+        const scName = /\(([^()]*?(?:Ctrl|Alt|Shift|F\d+|Esc)[^()]*)\)/
+        const visit = (item, tab) => {
+            for (const c of item.children) {
+                const isButton = c.hasOwnProperty("checkable") && typeof c.clicked === "function" && c.icon !== undefined
+                if (isButton) {
+                    const tip = c.tip !== undefined ? String(c.tip) : ""
+                    const tipName = tip.replace(/\s*\([^)]*\)\s*$/, "").replace(/\s*;.*$/, "")
+                    const text = String(c.text || "")
+                    const name = text.length > 3 ? text : (tipName || text)
+                    if (name.length > 0) {
+                        const m = tip.match(scName)
+                        const shortcut = m ? m[1].split(/[;,]/)[0].trim() : ""
+                        const key = tab.key + "\u0001" + name
+                        if (!seen[key]) {
+                            seen[key] = true
+                            const button = c
+                            out.push({ name: name, group: tab.label, shortcut: shortcut, icon: c.icon.name || "",
+                                       enabled: c.enabled,
+                                       run: () => {
+                                           if (bar.currentTab !== tab.key && !bar.collapsed)
+                                               bar.showTab(tab.key)
+                                           button.clicked()
+                                       } })
+                        }
+                    }
+                }
+                visit(c, tab)
+            }
+        }
+        for (let t = 0; t < ribbonStack.children.length && t < tabs.length; ++t)
+            visit(ribbonStack.children[t], tabs[t])
+        return out
+    }
     // picking a pen (shortcut or tablet) brings up Draw; leaving Draw goes back to typing
     onToolChanged: if (tool !== "none" && currentTab !== "draw") currentTab = "draw"
     onCurrentTabChanged: if (currentTab !== "draw" && tool !== "none") toolPicked("none")
@@ -274,6 +314,7 @@ QQC2.ToolBar {
 
         // ---- tool row ----
         StackLayout {
+            id: ribbonStack
             visible: !bar.collapsed
             Layout.fillWidth: true
             Layout.preferredHeight: Kirigami.Units.iconSizes.medium + Kirigami.Units.smallSpacing * 3

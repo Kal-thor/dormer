@@ -136,6 +136,9 @@ Kirigami.ApplicationWindow {
         property string dailySectionId: ""
         property string dailyTitleFormat: ""
         property string dailyTemplate: "builtin:daily"
+        // quick switcher and command palette: most recent first (page ids; "group\u0001name" of commands)
+        property string recentPages: "[]"
+        property string recentCommands: "[]"
     }
 
     Library {
@@ -744,6 +747,98 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    // ---- quick switcher (Ctrl+O) and command palette (Ctrl+P) ----
+    function rememberPage(id) {
+        if (!id || id.length === 0)
+            return
+        let list = []
+        try { list = JSON.parse(settings.recentPages) } catch (e) {}
+        list = [id].concat(list.filter(x => x !== id)).slice(0, 30)
+        settings.recentPages = JSON.stringify(list)
+    }
+    function recentList(json) {
+        try { return JSON.parse(json) } catch (e) { return [] }
+    }
+    function shortcutText(s) {
+        if (typeof s === "string")
+            return s
+        if (s === StandardKey.New)
+            return "Ctrl+N"
+        return ""
+    }
+    // Everything the palette can run: the ribbon's buttons (read from the ribbon) and the window's menu actions.
+    function collectCommands() {
+        const out = canvas.ribbon ? canvas.ribbon.commands() : []
+        const seen = {}
+        for (const c of out)
+            seen[c.name.toLowerCase()] = true
+        const menu = i18nc("command palette group", "Menu")
+        const visit = (actions) => {
+            for (let i = 0; i < actions.length; ++i) {
+                const a = actions[i]
+                if (!a || a.visible === false)
+                    continue
+                if (a.children && a.children.length > 0) {
+                    visit(a.children)
+                    continue
+                }
+                const name = String(a.text || "").replace(/…$/, "")
+                if (name.length === 0 || seen[name.toLowerCase()])
+                    continue
+                seen[name.toLowerCase()] = true
+                out.push({ name: name, group: menu, shortcut: shortcutText(a.shortcut), icon: a.icon.name || "",
+                           enabled: a.enabled, run: () => a.trigger() })
+            }
+        }
+        visit(mainPage.actions)
+        const extra = [
+            { name: i18n("Customize Tags"), icon: "tag", run: () => root.customizeTags() },
+            { name: i18n("Pick a Day for a Daily Note"), icon: "view-calendar", run: () => root.showDailyCalendar(null) }
+        ]
+        for (const e of extra)
+            if (!seen[e.name.toLowerCase()])
+                out.push({ name: e.name, group: menu, shortcut: "", icon: e.icon, enabled: true, run: e.run })
+        return out
+    }
+    property var paletteEditBox: null
+    function showQuick(commandsMode) {
+        // read the commands while the text box still has focus, so formatting commands count as available
+        paletteEditBox = canvas.ribbon && canvas.ribbon.editing ? canvas.activeBox : null
+        quick.commands = collectCommands()
+        quick.recentCommands = recentList(settings.recentCommands)
+        quick.recentIds = recentList(settings.recentPages)
+        quick.sectionPath = root.currentSectionPath
+        quick.start(commandsMode)
+    }
+    function runCommand(cmd) {
+        let list = recentList(settings.recentCommands)
+        const key = cmd.group + "\u0001" + cmd.name
+        settings.recentCommands = JSON.stringify([key].concat(list.filter(x => x !== key)).slice(0, 8))
+        const box = paletteEditBox
+        paletteEditBox = null
+        if (box && box.editor)
+            box.editor.forceActiveFocus() // back to the text and its selection, then run
+        Qt.callLater(cmd.run)
+    }
+    QuickSwitcher {
+        id: quick
+        parent: QQC2.Overlay.overlay
+        x: parent ? Math.round((parent.width - width) / 2) : 0
+        y: Kirigami.Units.gridUnit * 3
+        library: lib
+        app: root
+        onPageChosen: (path) => { if (pageDoc.dirty) pageDoc.save(); root.open(lib.indexForPath(path)) }
+        onCommandChosen: (cmd) => root.runCommand(cmd)
+        onCreateRequested: (title) => {
+            const sec = lib.indexForPath(sectionPath)
+            if (!sec.valid)
+                return
+            if (pageDoc.dirty)
+                pageDoc.save()
+            root.open(lib.createPage(sec, title))
+        }
+    }
+
     function open(index) {
         if (!index || !index.valid)
             return
@@ -756,6 +851,8 @@ Kirigami.ApplicationWindow {
         if (layoutLoader.item && layoutLoader.item.select)
             layoutLoader.item.select(pageIndex.valid ? pageIndex : index)
         settings.lastPath = root.currentPath
+        if (pageIndex.valid)
+            rememberPage(lib.idAt(pageIndex))
     }
 
     // ---- rename / delete (anything in the library) ----
@@ -1479,6 +1576,20 @@ Kirigami.ApplicationWindow {
                 shortcut: "Ctrl+Shift+N"
                 enabled: lib.kindAt(root.currentIndex()) === Library.Page
                 onTriggered: root.newPage(true)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Go to Page…")
+                icon.name: "go-jump"
+                shortcut: "Ctrl+O"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                onTriggered: root.showQuick(false)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Command Palette…")
+                icon.name: "system-run"
+                shortcut: "Ctrl+P"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                onTriggered: root.showQuick(true)
             },
             Kirigami.Action {
                 text: i18nc("@action:inmenu", "New Page from Template…")

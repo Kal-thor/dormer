@@ -1,6 +1,6 @@
 set(CORE_DIR ${CMAKE_SOURCE_DIR}/src/core)
 add_executable(tst_storage tst_storage.cpp
-    ${CORE_DIR}/ulid.cpp ${CORE_DIR}/storage.cpp ${CORE_DIR}/library.cpp ${CORE_DIR}/pagedocument.cpp ${CORE_DIR}/searchindex.cpp ${CORE_DIR}/pagehistory.cpp ${CORE_DIR}/syncmerge.cpp ${CORE_DIR}/nodelistmodel.cpp ${CORE_DIR}/tags.cpp ${CORE_DIR}/templates.cpp ${CORE_DIR}/links.cpp ${CORE_DIR}/styledtext.cpp ${CORE_DIR}/printout.cpp)
+    ${CORE_DIR}/ulid.cpp ${CORE_DIR}/storage.cpp ${CORE_DIR}/library.cpp ${CORE_DIR}/pagedocument.cpp ${CORE_DIR}/searchindex.cpp ${CORE_DIR}/pagehistory.cpp ${CORE_DIR}/syncmerge.cpp ${CORE_DIR}/nodelistmodel.cpp ${CORE_DIR}/tags.cpp ${CORE_DIR}/templates.cpp ${CORE_DIR}/fuzzy.cpp ${CORE_DIR}/links.cpp ${CORE_DIR}/styledtext.cpp ${CORE_DIR}/printout.cpp)
 target_include_directories(tst_storage PRIVATE ${CORE_DIR})
 target_link_libraries(tst_storage PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Sql Qt6::Test)
 add_test(NAME tst_storage COMMAND tst_storage)

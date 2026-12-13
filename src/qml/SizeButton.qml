@@ -20,6 +20,7 @@ QQC2.ToolButton {
     // not `text`: the desktop style's ToolButton background paints `text` itself, under our own label (a ghost copy)
     readonly property string label: size > 0 ? String(Math.round(size * 10) / 10) : i18nc("@item default font size, short", "Auto")
     Accessible.name: label
+    readonly property string tip: i18n("Font size")   // the command palette's name for it
     contentItem: RowLayout {
         spacing: Kirigami.Units.smallSpacing
         QQC2.Label {

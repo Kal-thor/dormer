@@ -6,6 +6,7 @@
 #include "syncmerge.h"
 #include "pagehistory.h"
 #include "templates.h"
+#include "fuzzy.h"
 
 #include <QCollator>
 #include <QCryptographicHash>
@@ -1882,4 +1883,53 @@ bool Library::setSectionSort(const QModelIndex &index, const QString &mode)
     resort(sec);
     Q_EMIT sectionSortChanged(sec->path);
     return true;
+}
+
+// ---- quick switcher ----
+QVariantList Library::quickFind(const QString &query, const QStringList &recentIds, int limit) const
+{
+    struct Hit { int score; const Node *n; QString html, where; int recent; };
+    QList<Hit> hits;
+    QHash<QString, int> recentRank;
+    for (int i = 0; i < recentIds.size(); ++i)
+        if (!recentRank.contains(recentIds.at(i)))
+            recentRank.insert(recentIds.at(i), i);
+    const bool empty = Fuzzy::tokens(query).isEmpty();
+    const std::function<void(const Node *)> walk = [&](const Node *n) {
+        for (const auto &c : n->children) {
+            const int recent = recentRank.value(c->id, -1);
+            const QString where = whereOf(c.get());
+            if (empty) {
+                if (recent >= 0)
+                    hits << Hit{-recent, c.get(), c->name.toHtmlEscaped(), where, recent};
+            } else {
+                const Fuzzy::Match m = Fuzzy::match(query, c->name, where);
+                if (m.ok()) {
+                    int score = m.score;
+                    if (recent >= 0)
+                        score += 60 - std::min(recent, 30) * 2; // recently opened first among similar matches
+                    if (c->kind == Page)
+                        score += 4;
+                    hits << Hit{score, c.get(), Fuzzy::highlight(c->name, m.positions), where, recent};
+                }
+            }
+            walk(c.get());
+        }
+    };
+    walk(m_root.get());
+    std::stable_sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) { return a.score > b.score; });
+    const int floor = (!empty && !hits.isEmpty()) ? Fuzzy::cutoff(hits.first().score) : INT_MIN;
+    QVariantList out;
+    for (const Hit &h : std::as_const(hits)) {
+        if (out.size() >= limit || h.score < floor)
+            break;
+        out.append(QVariantMap{{u"id"_s, h.n->id},
+                               {u"kind"_s, int(h.n->kind)},
+                               {u"name"_s, h.n->name},
+                               {u"nameHtml"_s, h.html},
+                               {u"where"_s, h.where},
+                               {u"path"_s, h.n->path},
+                               {u"recent"_s, h.recent >= 0}});
+    }
+    return out;
 }

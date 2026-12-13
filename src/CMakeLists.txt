@@ -9,6 +9,8 @@ set(DORMER_CORE_SOURCES
     core/syncmerge.cpp core/syncmerge.h
     core/tags.cpp core/tags.h
     core/templates.cpp core/templates.h
+    core/fuzzy.cpp core/fuzzy.h
+    ui/fuzzymatcher.cpp ui/fuzzymatcher.h
     core/links.cpp core/links.h
     core/styledtext.cpp core/styledtext.h
     core/printout.cpp core/printout.h
@@ -43,6 +45,7 @@ qt_add_qml_module(dormer
         qml/TemplatePicker.qml
         qml/TemplatePreview.qml
         qml/DailyCalendar.qml
+        qml/QuickSwitcher.qml
         qml/HistoryTimeline.qml
         qml/NavList.qml
         qml/SectionTabs.qml

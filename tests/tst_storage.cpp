@@ -4,6 +4,7 @@
 #include "searchindex.h"
 #include "tags.h"
 #include "templates.h"
+#include "fuzzy.h"
 #include "links.h"
 #include "printout.h"
 #include "nodelistmodel.h"
@@ -1069,6 +1070,72 @@ private Q_SLOTS:
     }
 
 
+
+
+    void quickFind()
+    {
+        // matching rules
+        QVERIFY(Fuzzy::match(u"plan"_s, u"Planning Q1"_s).ok());
+        QVERIFY(Fuzzy::match(u"pq1"_s, u"Planning Q1"_s).ok());                 // letters in order
+        QVERIFY(!Fuzzy::match(u"q1p"_s, u"Planning Q1"_s).ok());
+        QVERIFY(Fuzzy::match(u"fimm"_s, u"Fimmvörðuháls hike"_s).ok());
+        QVERIFY(Fuzzy::match(u"vordu"_s, u"Fimmvörðuháls"_s).ok() == false);    // ð is its own letter
+        QVERIFY(Fuzzy::match(u"cafe"_s, u"Café notes"_s).ok());                  // accents ignored
+        QVERIFY(Fuzzy::match(u"CAFÉ"_s, u"cafe notes"_s).ok());
+        QVERIFY(Fuzzy::match(u"plan work"_s, u"Planning"_s, u"Work › Projects"_s).ok()); // a word in the path
+        QVERIFY(!Fuzzy::match(u"plan home"_s, u"Planning"_s, u"Work › Projects"_s).ok());
+        // prefix > word start > substring > scattered; shorter wins ties
+        const int prefix = Fuzzy::match(u"plan"_s, u"Planning"_s).score;
+        const int word = Fuzzy::match(u"plan"_s, u"Q1 planning"_s).score;
+        const int sub = Fuzzy::match(u"plan"_s, u"Airplane"_s).score;
+        const int scattered = Fuzzy::match(u"plan"_s, u"People and notes"_s).score;
+        QVERIFY2(prefix > word && word > sub && sub > scattered, qPrintable(u"%1 %2 %3 %4"_s.arg(prefix).arg(word).arg(sub).arg(scattered)));
+        QVERIFY(Fuzzy::match(u"plan"_s, u"Plan"_s).score > Fuzzy::match(u"plan"_s, u"Planning notes"_s).score);
+        QCOMPARE(Fuzzy::highlight(u"a<b"_s, {0, 2}), u"<b>a</b>&lt;<b>b</b>"_s);
+        const Fuzzy::Match m = Fuzzy::match(u"pq"_s, u"Planning Q1"_s);
+        QCOMPARE(Fuzzy::highlight(u"Planning Q1"_s, m.positions), u"<b>P</b>lanning <b>Q</b>1"_s);
+
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex work = lib.createNotebook(u"Work"_s);
+        const QModelIndex proj = lib.createSection(work, u"Projects"_s);
+        const QString planning = lib.idAt(lib.createPage(proj, u"Planning Q1"_s));
+        const QString roadmap = lib.idAt(lib.createPage(proj, u"Roadmap"_s));
+        const QModelIndex home = lib.createNotebook(u"Home"_s);
+        const QModelIndex garden = lib.createSection(home, u"Garden"_s);
+        const QString plants = lib.idAt(lib.createPage(garden, u"Plants to plan"_s));
+
+        auto names = [](const QVariantList &l) {
+            QStringList out;
+            for (const QVariant &v : l)
+                out << v.toMap().value(u"name"_s).toString();
+            return out;
+        };
+        QVariantList r = lib.quickFind(u"plan"_s);
+        QCOMPARE(names(r).first(), u"Planning Q1"_s);
+        QVERIFY(names(r).contains(u"Plants to plan"_s));
+        QCOMPARE(r.first().toMap().value(u"where"_s).toString(), u"Work  ›  Projects"_s);
+        QCOMPARE(r.first().toMap().value(u"nameHtml"_s).toString(), u"<b>Plan</b>ning Q1"_s);
+        // sections and notebooks are found too
+        QCOMPARE(lib.quickFind(u"gard"_s).first().toMap().value(u"kind"_s).toInt(), int(Library::Section));
+        QCOMPARE(names(lib.quickFind(u"home"_s)).first(), u"Home"_s);
+        // the path narrows it down
+        QCOMPARE(names(lib.quickFind(u"plan garden"_s)), QStringList{u"Plants to plan"_s});
+        // recent pages: first when the query is empty, and lifted among matches
+        QCOMPARE(names(lib.quickFind(QString(), {roadmap, plants, u"gone"_s})), (QStringList{u"Roadmap"_s, u"Plants to plan"_s}));
+        QCOMPARE(names(lib.quickFind(u"pla"_s, {plants})).first(), u"Plants to plan"_s);
+        QCOMPARE(lib.quickFind(u"pla"_s, {plants}).first().toMap().value(u"recent"_s).toBool(), true);
+        QVERIFY(lib.quickFind(u"zzzz"_s).isEmpty());
+        // weak scattered matches are dropped when good ones exist, and never come from the path alone
+        lib.createPage(garden, u"Budget"_s);
+        lib.createPage(garden, u"Paint colours"_s);
+        QVERIFY(!names(lib.quickFind(u"pla"_s)).contains(u"Budget"_s));
+        QVERIFY(!names(lib.quickFind(u"pla"_s)).contains(u"Paint colours"_s));
+        QCOMPARE(names(lib.quickFind(u"pcol"_s)), QStringList{u"Paint colours"_s}); // scattered still works alone
+        QCOMPARE(lib.quickFind(u"p"_s, {}, 2).size(), 2);
+        Q_UNUSED(planning)
+    }
 
     void sortPages()
     {

@@ -151,6 +151,10 @@ public:
     Q_INVOKABLE bool setSectionSort(const QModelIndex &index, const QString &mode);
     static QStringList sortModes();
     Q_INVOKABLE QString templatesDir() const;
+    // Quick switcher: notebooks, groups, sections and pages matching `query` (fuzzy, see core/fuzzy.h), best first:
+    // [{id, kind, name, nameHtml (matches in bold), where, path, recent}]. Pages in `recentIds` rank higher; an empty
+    // query lists those recent pages (most recent first).
+    Q_INVOKABLE QVariantList quickFind(const QString &query, const QStringList &recentIds = {}, int limit = 50) const;
     // Every section in library order: [{id, name, where ("Notebook › Group › Section"), path}]
     Q_INVOKABLE QVariantList sectionList() const;
 

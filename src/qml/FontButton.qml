@@ -55,6 +55,7 @@ QQC2.ToolButton {
     // not `text`: the desktop style's ToolButton background paints `text` itself, under our own label (a ghost copy)
     readonly property string label: family || i18nc("@item default font", "Default font")
     Accessible.name: label
+    readonly property string tip: i18n("Font")   // the command palette's name for it
     font.family: family || Kirigami.Theme.defaultFont.family
     display: QQC2.AbstractButton.TextOnly
     Layout.preferredWidth: Kirigami.Units.gridUnit * 8
