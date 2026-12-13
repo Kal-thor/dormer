@@ -7,12 +7,26 @@ QtObject {
     readonly property Settings prefs: Settings {
         category: "Appearance"
         property string family: "chisel"
+        property string accentMode: "system"
+        property string customAccent: "#de8642"
     }
     readonly property SystemPalette colors: SystemPalette {}
     readonly property var families: ["chisel", "ink", "block"]
     readonly property int index: Math.max(0, families.indexOf(prefs.family))
     readonly property string mode: colors.window.hslLightness < 0.5 ? "dark" : "light"
-    readonly property string base: "qrc:/ui-icons/" + families[index] + "/" + mode + "/"
+    readonly property var accents: [
+        { key: "system", label: qsTr("System accent"), value: colors.highlight },
+        { key: "teal", label: qsTr("Original teal"), value: mode === "dark" ? "#7ed9cf" : "#00766f" },
+        { key: "gold", label: qsTr("Gold"), value: mode === "dark" ? "#f4bd53" : "#976000" },
+        { key: "blue", label: qsTr("Blue"), value: mode === "dark" ? "#70bfff" : "#1565bc" },
+        { key: "violet", label: qsTr("Violet"), value: mode === "dark" ? "#baa0ff" : "#7146b5" },
+        { key: "mono", label: qsTr("Monochrome"), value: mode === "dark" ? "#e5ebf2" : "#273347" },
+        { key: "custom", label: qsTr("Custom"), value: prefs.customAccent }
+    ]
+    readonly property int accentIndex: Math.max(0, accents.findIndex(a => a.key === prefs.accentMode))
+    readonly property color accent: accents[accentIndex].value
+    readonly property string base: "image://dormericons/" + accent.toString().slice(-6) + "/"
+                                   + families[index] + "/" + mode + "/"
 
     function get(name) {
         if (!name) return ""

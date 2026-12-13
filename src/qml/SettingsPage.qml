@@ -106,6 +106,28 @@ FormCard.FormCardPage {
             onActivated: (i) => Icons.prefs.family = Icons.families[i]
         }
         FormCard.FormComboBoxDelegate {
+            id: accentCombo
+            text: i18n("Icon accent")
+            visible: Icons.prefs.family !== "ink"
+            model: Icons.accents
+            textRole: "label"
+            currentIndex: Icons.accentIndex
+            onActivated: (i) => {
+                const key = Icons.accents[i].key
+                if (key === "custom")
+                    iconColor.openPicker()
+                else
+                    Icons.prefs.accentMode = key
+            }
+        }
+        FormCard.FormButtonDelegate {
+            visible: Icons.prefs.family !== "ink" && Icons.prefs.accentMode === "custom"
+            text: i18n("Change custom accent…")
+            description: Icons.prefs.customAccent
+            icon.source: Icons.get("color-picker"); icon.color: "transparent"
+            onClicked: iconColor.openPicker()
+        }
+        FormCard.FormComboBoxDelegate {
             text: i18n("Notebooks, sections and pages")
             model: page.app.layouts
             textRole: "label"
@@ -362,6 +384,19 @@ FormCard.FormCardPage {
         onAccepted: page.app.setLibraryPath(selectedFolder.toString().replace(/^file:\/\//, ""))
     }
 
+    ColorDialog {
+        id: iconColor
+        title: i18n("Icon Accent")
+        function openPicker() {
+            selectedColor = Icons.prefs.customAccent
+            open()
+        }
+        onAccepted: {
+            Icons.prefs.customAccent = selectedColor.toString()
+            Icons.prefs.accentMode = "custom"
+        }
+        onRejected: accentCombo.currentIndex = Qt.binding(() => Icons.accentIndex)
+    }
     ColorDialog {
         id: colorDialog
         title: i18nc("@title:window", "Page Colour")

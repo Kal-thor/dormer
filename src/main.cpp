@@ -1,4 +1,5 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
+#include "ui/iconprovider.h"
 #include <QApplication>
 #include <QIcon>
 #include <QQmlApplicationEngine>
@@ -56,6 +57,7 @@ int main(int argc, char *argv[])
 #endif
 
     QQmlApplicationEngine engine;
+    engine.addImageProvider(QStringLiteral("dormericons"), new IconProvider);
     KLocalization::setupLocalizedContext(&engine);
     // Test hook: open every page once, then quit (tools/smoke-open-all.sh checks no file changed).
     engine.rootContext()->setContextProperty(QStringLiteral("smokeOpenAll"), qEnvironmentVariableIsSet("DORMER_SMOKE_OPEN_ALL"));
