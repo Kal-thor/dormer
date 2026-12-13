@@ -3,6 +3,7 @@
 #include "searchindex.h"
 #include "storage.h"
 
+#include <QCryptographicHash>
 #include <QDir>
 #include <QFile>
 #include <QFileInfo>
@@ -140,9 +141,33 @@ QList<int> PageHistory::thinning(const QList<QDateTime> &times, const QDateTime 
     return drop;
 }
 
+QString PageHistory::storeConflict(const QString &copyPath, const QString &notebookRoot, const QJsonObject &page, const QString &label)
+{
+    QFile f(copyPath);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    const QString hash = QString::fromLatin1(QCryptographicHash::hash(f.readAll(), QCryptographicHash::Sha1).toHex().left(10));
+    const QString id = page.value(u"id"_s).toString();
+    QDateTime when = QDateTime::fromString(page.value(u"modified"_s).toString(), Qt::ISODateWithMs).toUTC();
+    if (!when.isValid())
+        when = QFileInfo(copyPath).lastModified().toUTC();
+    const QString dir = notebookRoot + u"/.history/"_s + id;
+    QDir().mkpath(dir);
+    const QString file = dir + u'/' + when.toString(TimeFormat) + QLatin1String(ConflictMark) + hash + u".json"_s;
+    if (QFile::exists(file) || QFile::exists(QString(file).replace(QLatin1String(ConflictMark), u"_synced-"_s)))
+        return file; // another device got there first
+    QJsonObject snap;
+    snap.insert(u"format"_s, u"dormer-version/1"_s);
+    snap.insert(u"page"_s, page);
+    snap.insert(u"conflict"_s, QJsonObject{{u"file"_s, QFileInfo(copyPath).fileName()}, {u"label"_s, label}});
+    return Storage::writeJson(file, snap) ? file : QString();
+}
+
 void PageHistory::thin(const QString &dir, const QDateTime &now, int keepDays)
 {
-    const QStringList files = versionFiles(dir);
+    QStringList files = versionFiles(dir);
+    // conflicts waiting for a decision are never thinned away
+    files.removeIf([](const QString &f) { return f.contains(QLatin1String(ConflictMark)); });
     QList<QDateTime> times;
     for (const QString &f : files)
         times << timeOfFile(f);
@@ -168,6 +193,7 @@ void PageHistory::reload()
                 {u"preview"_s, text.left(140)},
                 {u"objects"_s, objects},
                 {u"strokes"_s, strokes},
+                {u"fromSync"_s, snap.contains(u"conflict"_s)},
             };
         }
     }

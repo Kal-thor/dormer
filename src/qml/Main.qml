@@ -81,6 +81,17 @@ Kirigami.ApplicationWindow {
         { key: 3000, label: i18nc("@item:inlistbox autosave delay", "A pause in typing (3 s)") }
     ]
 
+    // Android: move the library to shared storage (Documents/Dormer) so Syncthing can sync it.
+    function useSharedStorage() {
+        const target = Platform.sharedLibraryPath
+        if (target.length === 0)
+            return
+        pageDoc.save()
+        const copied = lib.copyLibraryTo(target)
+        setLibraryPath(target)
+        if (copied)
+            showPassiveNotification(i18n("Notebooks copied to %1. The old copy in app storage is kept until you uninstall.", target), "long")
+    }
     function setLibraryPath(path) {
         pageDoc.save()
         pageDoc.path = ""
@@ -126,6 +137,70 @@ Kirigami.ApplicationWindow {
         onErrorOccurred: (message) => root.showPassiveNotification(message)
         // anything restructured (moves, trash, restore, sync changes on reload): catch up the index
         onModelReset: searchIndex.refresh()
+        // file sync: pages edited elsewhere (no structure change) need re-indexing too
+        onFilesChanged: searchIndex.refresh()
+        onExternallyChanged: root.followExternalChange()
+        onConflictsFound: (titles) => root.showPassiveNotification(
+            i18np("“%2” was changed on two devices at once. Both versions are kept; see the bar above the page.",
+                  "%1 pages were changed on two devices at once. Both versions are kept; see the bar above each page.",
+                  titles.length, titles[0] || i18n("Untitled")), "long")
+    }
+
+    // ---- file sync ----
+    readonly property var syncConflicts: lib.conflicts
+    // The library changed on disk (another device): find the open page again by id.
+    function followExternalChange() {
+        const id = pageDoc.pageId
+        if (pageDoc.loaded && id.length > 0) {
+            pageDoc.checkDisk()
+            const target = lib.pathForId(id)
+            if (target.length > 0) {
+                if (target !== pageDoc.path)
+                    pageDoc.relocate(target)
+                root.currentPath = target
+            } else if (pageDoc.missing) {
+                if (pageDoc.dirty && pageDoc.keepDeleted()) {
+                    lib.reload()
+                    root.currentPath = pageDoc.path
+                    showPassiveNotification(i18n("“%1” was deleted on another device while you were editing it. Your version was kept.", pageDoc.title), "long")
+                } else {
+                    const title = pageDoc.title
+                    const section = lib.indexForPath(root.currentSectionPath)
+                    pageDoc.path = ""
+                    root.currentPath = ""
+                    open(section.valid ? section : lib.firstIndex())
+                    showPassiveNotification(i18n("“%1” was moved or deleted on another device.", title || i18n("Untitled")))
+                    return
+                }
+            }
+        }
+        updateContext()
+        settings.lastPath = root.currentPath
+        if (layoutLoader.item && layoutLoader.item.select)
+            layoutLoader.item.select(root.currentIndex())
+    }
+    function mergeConflict(c) {
+        if (!c)
+            return
+        const r = pageDoc.mergeFrom(c.version)
+        pageDoc.save()
+        lib.resolveConflict(c.version)
+        showPassiveNotification(r.conflicts > 0
+            ? i18np("Merged. %1 box was changed on both devices: their version is beside yours. Ctrl+Z undoes the merge.",
+                    "Merged. %1 boxes were changed on both devices: their versions are beside yours. Ctrl+Z undoes the merge.", r.conflicts)
+            : i18n("Merged. Ctrl+Z undoes it."), "long")
+    }
+    function compareConflict(c) {
+        if (!c)
+            return
+        history.show()
+        history.select(c.version)
+    }
+    function keepMineConflict(c) {
+        if (!c)
+            return
+        lib.resolveConflict(c.version)
+        showPassiveNotification(i18n("Kept this version. Their copy stays in History."))
     }
 
     SearchIndex {
@@ -614,6 +689,8 @@ Kirigami.ApplicationWindow {
         }
         function summary(v) {
             let parts = []
+            if (v.fromSync)
+                parts.push(i18n("copy from another device"))
             if (v.title && v.title !== pageDoc.title)
                 parts.push(i18n("titled “%1”", v.title))
             if (v.preview)
@@ -653,6 +730,12 @@ Kirigami.ApplicationWindow {
             settings.lastPath = root.currentPath
         }
         onSaveFailed: (message) => root.showPassiveNotification(i18n("Could not save: %1", message))
+        onExternallyChanged: (conflicts) => {
+            searchIndex.refresh()
+            if (conflicts > 0)
+                root.showPassiveNotification(i18np("This page was also changed on another device. Where you both changed the same box, their version is beside yours.",
+                                                   "This page was also changed on another device. Where you both changed the same boxes, their versions are beside yours.", conflicts), "long")
+        }
     }
 
     function open(index) {

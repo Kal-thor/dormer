@@ -2,7 +2,9 @@
 // Library: the notebook → section → page tree, read from a folder on disk.
 #pragma once
 #include <QAbstractItemModel>
+#include <QFileSystemWatcher>
 #include <QJsonArray>
+#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 #include <memory>
 #include <vector>
@@ -17,6 +19,11 @@ class Library : public QAbstractItemModel
     Q_PROPERTY(bool environmentOverride READ environmentOverride CONSTANT)
     // Tag set [{emoji, label}], kept in library.json so it travels with the notebooks; built-ins until changed.
     Q_PROPERTY(QVariantList tagDefinitions READ tagDefinitions WRITE setTagDefinitions NOTIFY tagDefinitionsChanged)
+    // File sync: watch the folders and pick up changes made elsewhere (on by default).
+    Q_PROPERTY(bool watching READ watching WRITE setWatching NOTIFY watchingChanged)
+    // Pages changed on two devices at once, waiting for a decision: [{pageId, path, version, title, label}].
+    // `version` is the other copy, kept in the page's history (see PageHistory::storeConflict).
+    Q_PROPERTY(QVariantList conflicts READ conflicts NOTIFY conflictsChanged)
 public:
     // Group: a section group, a folder of sections (and further groups) inside a notebook.
     enum Kind { Notebook = 0, Section = 1, Page = 2, Group = 3 };
@@ -100,6 +107,20 @@ public:
     // Permanently deletes one trashed item.
     Q_INVOKABLE bool deleteFromTrash(const QString &trashPath);
 
+    // ---- file sync ----
+    // Copies the current library into `target` (moving to a synced folder). Refuses if `target` already has
+    // notebooks, so nothing gets mixed or overwritten. The old folder is left as it was.
+    Q_INVOKABLE bool copyLibraryTo(const QString &target);
+    bool watching() const { return m_watching; }
+    void setWatching(bool on);
+    QVariantList conflicts() const { return m_conflicts; }
+    // Rescans the folder (a watcher calls this): merges sync-tool conflict copies, and reloads if anything changed.
+    Q_INVOKABLE void rescan();
+    // The waiting conflict for a page ({} if none).
+    Q_INVOKABLE QVariantMap conflictFor(const QString &pageId) const;
+    // Done with a conflict (merged, or ours kept): the other copy stays in history as a normal version.
+    Q_INVOKABLE bool resolveConflict(const QString &versionFile);
+
     // Called when a PageDocument renamed its file after a title change.
     Q_INVOKABLE void pageRenamed(const QString &oldPath, const QString &newPath, const QString &title);
 
@@ -107,6 +128,14 @@ Q_SIGNALS:
     void rootPathChanged();
     void tagDefinitionsChanged();
     void errorOccurred(const QString &message);
+    void watchingChanged();
+    void conflictsChanged();
+    // The tree changed on disk (another device): the model was reset. Find the open page again by id.
+    void externallyChanged();
+    // Files changed on disk (structure or not): search etc. should catch up.
+    void filesChanged();
+    // New conflict copies of these pages arrived (titles).
+    void conflictsFound(const QStringList &titles);
 
 private:
     struct Node {
@@ -134,6 +163,16 @@ private:
     bool setPageParent(Node *page, const QString &parentId);
     std::unique_ptr<Node> detach(Node *n);
 
+    void fillTree(Node *top) const;
+    QByteArray digestOf(const Node *top) const;
+    void watchFolders();
+    int resolveSyncConflicts();
+    void scanConflicts();
+
     std::unique_ptr<Node> m_root;
     QString m_rootPath;
+    QFileSystemWatcher m_watcher;
+    QTimer m_rescanTimer;
+    bool m_watching = true;
+    QVariantList m_conflicts;
 };

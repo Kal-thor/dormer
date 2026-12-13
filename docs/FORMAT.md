@@ -159,8 +159,26 @@ Links inside the library are ordinary Markdown links with a `dormer://` address,
 Example: `Buy [coffee beans](dormer://page/01M9NFN6X00SQE58JFBMDJXCT9#01M9NFN6X05S9A8K8SN5S3MTV1.1.f13dd0ac)`
 
 ## Sync conflicts
-Because each page is its own file, two devices only conflict when they edit the same page. Conflict copies made by
-Syncthing or Nextcloud (`*.sync-conflict-*`, `* (conflicted copy)*`) will be detected and offered for merging in M7.
+Because each page is its own file, two devices only conflict when they edit the same page. Dormer watches the library
+folder, so changes that arrive from another device show up without a restart.
+
+- **Open page changed on disk.** With no unsaved edits, the new content is shown. With unsaved edits, the two are merged
+  three ways against what was last loaded or saved. A change made on only one side wins, and a change made identically
+  on both sides is kept once. When both sides changed the same object, ours stays and theirs is added as a copy offset
+  by 32 px. Ink merges as sets of stroke ids. The disk version is stored in history first. A page whose file vanished
+  (renamed or moved elsewhere) is found again by id and is never written back under its old name.
+- **Conflict copies** made by sync tools are recognised by name: Syncthing `name.sync-conflict-YYYYMMDD-HHMMSS-DEVICE.ext`,
+  Nextcloud/ownCloud `name (conflicted copy …).ext` and Dropbox `name (…'s conflicted copy …).ext`.
+  - `*.ink.jsonl` copies are merged into the page's ink (the strokes of both), then removed.
+  - `notebook.json` / `section.json` / `group.json` / `library.json` copies: the order lists gain ids only the copy
+    had, and tags are united by emoji. The copy is then removed.
+  - `*.page.json` copies become a history version, `<notebook>/.history/<page id>/<UTC time>_conflict-<sha1:10>.json`,
+    which adds `"conflict": {"file", "label"}` to the usual version format, and the copy is removed. The name depends
+    only on the copy's content, so two devices that both pick it up write the same file. While such a version exists,
+    the page shows a bar with **Merge Both** (adds objects only the copy has; differing objects go beside ours),
+    **Compare…** (opens it in History) and **Keep Mine**. Either decision renames it to `…_synced-<hash>.json`, an
+    ordinary version. Versions waiting for a decision are never thinned.
+  - A conflict copy of a page that no longer exists at all becomes the page again.
 
 ## Tags
 A paragraph is tagged by one or more emoji at its start, after any heading, quote or list marker and checkbox:

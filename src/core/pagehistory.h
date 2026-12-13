@@ -4,6 +4,7 @@
 // the file, at most once per interval, so history holds "what the page looked like before this editing session".
 #pragma once
 #include <QDateTime>
+#include <QJsonObject>
 #include <QObject>
 #include <QVariantList>
 #include <QtQml/qqmlregistration.h>
@@ -37,6 +38,12 @@ public:
     // (last 90 days), one per week; nothing older than keepDays (if set).
     static QList<int> thinning(const QList<QDateTime> &timesNewestFirst, const QDateTime &now, int keepDays);
     static void thin(const QString &dir, const QDateTime &now, int keepDays);
+
+    // File sync: a sync tool's conflict copy of a page becomes a version marked "_conflict-<hash>" in the page's
+    // history (where it can be previewed, merged or restored), until Library::resolveConflict renames it to
+    // a plain version. Same copy → same file name on every device. Returns the version file or "".
+    static inline constexpr auto ConflictMark = "_conflict-";
+    static QString storeConflict(const QString &copyPath, const QString &notebookRoot, const QJsonObject &page, const QString &label);
 
 Q_SIGNALS:
     void pagePathChanged();

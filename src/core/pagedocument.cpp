@@ -7,6 +7,8 @@
 #include "pagehistory.h"
 #include "links.h"
 #include "printout.h"
+#include "syncmerge.h"
+#include <QCryptographicHash>
 
 #include <QDir>
 #include <QFile>
@@ -23,6 +25,7 @@
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QSaveFile>
+#include <QSet>
 #include <cmath>
 
 using namespace Qt::StringLiterals;
@@ -41,12 +44,18 @@ PageDocument::PageDocument(QObject *parent)
     m_timer.setSingleShot(true);
     m_timer.setInterval(800);
     connect(&m_timer, &QTimer::timeout, this, &PageDocument::save);
+    // File sync: look at the files shortly after they change (sync tools write in bursts).
+    m_diskTimer.setSingleShot(true);
+    m_diskTimer.setInterval(300);
+    connect(&m_diskTimer, &QTimer::timeout, this, &PageDocument::checkDisk);
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, &m_diskTimer, qOverload<>(&QTimer::start));
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, &m_diskTimer, qOverload<>(&QTimer::start));
 }
 
 PageDocument::~PageDocument()
 {
-    if (m_dirty && !m_readOnly)
-        save();
+    if (m_dirty && !m_readOnly && !save() && m_missing)
+        keepDeleted();
 }
 
 void PageDocument::setAutosaveDelay(int ms)
@@ -62,8 +71,8 @@ void PageDocument::setPath(const QString &path)
     const QString clean = path.isEmpty() ? QString() : QDir::cleanPath(path);
     if (clean == m_path)
         return;
-    if (m_dirty)
-        save();
+    if (m_dirty && !save() && m_missing)
+        keepDeleted(); // deleted on another device while it had unsaved edits here: bring it back
     m_path = clean;
     load();
     Q_EMIT pathChanged();
@@ -101,42 +110,7 @@ void PageDocument::load()
                 m_raw.insert(u"id"_s, Ulid::generate());
             const QJsonArray objs = m_raw.value(u"objects"_s).toArray();
             for (const QJsonValue &v : objs) {
-                const QJsonObject o = v.toObject();
-                Object obj;
-                obj.raw = o;
-                obj.id = o.value(u"id"_s).toString();
-                if (obj.id.isEmpty())
-                    obj.id = Ulid::generate();
-                obj.kind = o.value(u"type"_s).toString();
-                obj.x = o.value(u"x"_s).toDouble();
-                obj.y = o.value(u"y"_s).toDouble();
-                obj.w = o.value(u"w"_s).toDouble();
-                obj.h = o.value(u"h"_s).toDouble();
-                obj.src = o.value(u"src"_s).toString();
-                if (obj.kind == u"table"_s) {
-                    for (const QJsonValue &r : o.value(u"rows"_s).toArray()) {
-                        QStringList row;
-                        for (const QJsonValue &c : r.toArray())
-                            row << c.toString();
-                        obj.cells << row;
-                    }
-                    for (const QJsonValue &w : o.value(u"cols"_s).toArray())
-                        obj.colWidths << w.toDouble(120);
-                    // normalise: every row as wide as the column list
-                    int n = int(obj.colWidths.size());
-                    for (const QStringList &r : std::as_const(obj.cells))
-                        n = std::max(n, int(r.size()));
-                    n = std::max(n, 1);
-                    while (obj.colWidths.size() < n)
-                        obj.colWidths << 120;
-                    if (obj.cells.isEmpty())
-                        obj.cells << QStringList();
-                    for (QStringList &r : obj.cells)
-                        while (r.size() < n)
-                            r << QString();
-                }
-                obj.z = o.value(u"z"_s).toInt();
-                obj.markdown = o.value(u"md"_s).toString();
+                const Object obj = objectFromJson(v.toObject());
                 m_maxZ = std::max(m_maxZ, obj.z);
                 m_objects.append(obj);
             }
@@ -153,6 +127,15 @@ void PageDocument::load()
     Q_EMIT strokesChanged();
     Q_EMIT titleChanged();
     Q_EMIT backgroundChanged();
+    setMissing(false);
+    if (m_loaded && !m_readOnly) {
+        rememberBase();
+    } else {
+        m_stamp.clear();
+        m_basePage = {};
+        m_baseInk = {};
+    }
+    watchFiles();
     Q_EMIT loadedChanged();
 }
 
@@ -476,53 +459,128 @@ void PageDocument::redo()
     restore(m_redo.takeLast());
 }
 
+PageDocument::Object PageDocument::objectFromJson(const QJsonObject &o)
+{
+    Object obj;
+    obj.raw = o;
+    obj.id = o.value(u"id"_s).toString();
+    if (obj.id.isEmpty())
+        obj.id = Ulid::generate();
+    obj.kind = o.value(u"type"_s).toString();
+    obj.x = o.value(u"x"_s).toDouble();
+    obj.y = o.value(u"y"_s).toDouble();
+    obj.w = o.value(u"w"_s).toDouble();
+    obj.h = o.value(u"h"_s).toDouble();
+    obj.src = o.value(u"src"_s).toString();
+    if (obj.kind == u"table"_s) {
+        for (const QJsonValue &r : o.value(u"rows"_s).toArray()) {
+            QStringList row;
+            for (const QJsonValue &c : r.toArray())
+                row << c.toString();
+            obj.cells << row;
+        }
+        for (const QJsonValue &w : o.value(u"cols"_s).toArray())
+            obj.colWidths << w.toDouble(120);
+        // normalise: every row as wide as the column list
+        int n = int(obj.colWidths.size());
+        for (const QStringList &r : std::as_const(obj.cells))
+            n = std::max(n, int(r.size()));
+        n = std::max(n, 1);
+        while (obj.colWidths.size() < n)
+            obj.colWidths << 120;
+        if (obj.cells.isEmpty())
+            obj.cells << QStringList();
+        for (QStringList &r : obj.cells)
+            while (r.size() < n)
+                r << QString();
+    }
+    obj.z = o.value(u"z"_s).toInt();
+    obj.markdown = o.value(u"md"_s).toString();
+    return obj;
+}
+
+QJsonObject PageDocument::objectToJson(const Object &o)
+{
+    QJsonObject j = o.raw;
+    j.insert(u"id"_s, o.id);
+    j.insert(u"type"_s, o.kind);
+    j.insert(u"x"_s, tidy(o.x));
+    j.insert(u"y"_s, tidy(o.y));
+    j.insert(u"w"_s, tidy(o.w));
+    j.insert(u"z"_s, o.z);
+    if (o.kind == u"text"_s)
+        j.insert(u"md"_s, o.markdown);
+    if (o.h > 0)
+        j.insert(u"h"_s, tidy(o.h));
+    if (!o.src.isEmpty())
+        j.insert(u"src"_s, o.src);
+    if (o.kind == u"table"_s) {
+        QJsonArray rows, cols;
+        for (const QStringList &r : o.cells)
+            rows.append(QJsonArray::fromStringList(r));
+        for (qreal w : o.colWidths)
+            cols.append(tidy(w));
+        j.insert(u"rows"_s, rows);
+        j.insert(u"cols"_s, cols);
+        qreal total = 0;
+        for (qreal w : o.colWidths)
+            total += w;
+        j.insert(u"w"_s, tidy(total));
+    }
+    return j;
+}
+QJsonObject PageDocument::pageJson() const
+{
+    QJsonObject root = m_raw;
+    root.insert(u"format"_s, QLatin1String(Storage::PageFormat));
+    root.insert(u"title"_s, m_title);
+    QJsonArray objs;
+    for (const Object &o : std::as_const(m_objects)) {
+        if (o.kind == u"text"_s && o.markdown.trimmed().isEmpty())
+            continue; // empty text boxes are never written
+        objs.append(objectToJson(o));
+    }
+    root.insert(u"objects"_s, objs);
+    return root;
+}
+
+QJsonArray PageDocument::inkJson() const
+{
+    QJsonArray ink;
+    for (const Stroke &s : std::as_const(m_strokes))
+        ink.append(strokeToJson(s));
+    return ink;
+}
+
 bool PageDocument::save()
 {
     m_timer.stop();
     if (!m_loaded || m_path.isEmpty() || m_readOnly)
         return false;
+    if (!m_stamp.isEmpty()) {
+        // File sync: never write over a file that moved away, or over changes made elsewhere without merging them.
+        if (!QFile::exists(m_path)) {
+            setMissing(true);
+            return false;
+        }
+        if (diskStamp() != m_stamp) {
+            checkDisk(); // merges what came from elsewhere into this document first
+            m_timer.stop();
+            if (m_missing || !m_loaded)
+                return false;
+            if (diskStamp() != m_stamp) {
+                m_timer.start(); // still being written by the sync tool: try again shortly
+                return false;
+            }
+        }
+    }
     if (m_historyMinutes > 0)
         PageHistory::snapshot(m_path, PageHistory::Policy{m_historyMinutes, m_historyKeepDays});
 
-    QJsonObject root = m_raw;
-    root.insert(u"format"_s, QLatin1String(Storage::PageFormat));
-    root.insert(u"title"_s, m_title);
+    QJsonObject root = pageJson();
     root.insert(u"modified"_s, Storage::nowIso());
     if (!root.contains(u"created"_s))
         root.insert(u"created"_s, root.value(u"modified"_s));
-    QJsonArray objs;
-    for (const Object &o : std::as_const(m_objects)) {
-        if (o.kind == u"text"_s && o.markdown.trimmed().isEmpty())
-            continue; // empty text boxes are never written
-        QJsonObject j = o.raw;
-        j.insert(u"id"_s, o.id);
-        j.insert(u"type"_s, o.kind);
-        j.insert(u"x"_s, tidy(o.x));
-        j.insert(u"y"_s, tidy(o.y));
-        j.insert(u"w"_s, tidy(o.w));
-        j.insert(u"z"_s, o.z);
-        if (o.kind == u"text"_s)
-            j.insert(u"md"_s, o.markdown);
-        if (o.h > 0)
-            j.insert(u"h"_s, tidy(o.h));
-        if (!o.src.isEmpty())
-            j.insert(u"src"_s, o.src);
-        if (o.kind == u"table"_s) {
-            QJsonArray rows, cols;
-            for (const QStringList &r : o.cells)
-                rows.append(QJsonArray::fromStringList(r));
-            for (qreal w : o.colWidths)
-                cols.append(tidy(w));
-            j.insert(u"rows"_s, rows);
-            j.insert(u"cols"_s, cols);
-            qreal total = 0;
-            for (qreal w : o.colWidths)
-                total += w;
-            j.insert(u"w"_s, tidy(total));
-        }
-        objs.append(j);
-    }
-    root.insert(u"objects"_s, objs);
 
     // Keep the file name in step with the title: "<title>~<id tail>.page.json".
     const QString oldPath = m_path;
@@ -558,6 +616,8 @@ bool PageDocument::save()
         m_dirty = false;
         Q_EMIT dirtyChanged();
     }
+    rememberBase();
+    watchFiles();
     Q_EMIT saved(oldPath, m_path, m_title);
     return true;
 }
@@ -599,23 +659,47 @@ void PageDocument::loadInk()
         const QJsonObject o = QJsonDocument::fromJson(line).object();
         if (o.isEmpty())
             continue; // a damaged line never takes the rest of the page down
-        Stroke s;
-        s.raw = o;
-        s.id = o.value(u"id"_s).toString();
-        if (s.id.isEmpty())
-            s.id = Ulid::generate();
-        s.tool = o.value(u"tool"_s).toString(u"pen"_s);
-        s.color = QColor(o.value(u"color"_s).toString(u"#202020"_s));
-        s.width = o.value(u"width"_s).toDouble(2);
-        const QJsonArray pts = o.value(u"pts"_s).toArray();
-        s.pts.reserve(pts.size());
-        for (const QJsonValue &v : pts)
-            s.pts.append(float(v.toDouble()));
-        s.pts.resize(s.pts.size() - s.pts.size() % 4);
-        s.updateBounds();
-        if (s.pointCount() > 0)
-            m_strokes.append(s);
+        const Stroke st = strokeFromJson(o);
+        if (st.pointCount() > 0)
+            m_strokes.append(st);
     }
+}
+
+PageDocument::Stroke PageDocument::strokeFromJson(const QJsonObject &o)
+{
+    Stroke s;
+    s.raw = o;
+    s.id = o.value(u"id"_s).toString();
+    if (s.id.isEmpty())
+        s.id = Ulid::generate();
+    s.tool = o.value(u"tool"_s).toString(u"pen"_s);
+    s.color = QColor(o.value(u"color"_s).toString(u"#202020"_s));
+    s.width = o.value(u"width"_s).toDouble(2);
+    const QJsonArray pts = o.value(u"pts"_s).toArray();
+    s.pts.reserve(pts.size());
+    for (const QJsonValue &v : pts)
+        s.pts.append(float(v.toDouble()));
+    s.pts.resize(s.pts.size() - s.pts.size() % 4);
+    s.updateBounds();
+    return s;
+}
+
+QJsonObject PageDocument::strokeToJson(const Stroke &s)
+{
+    QJsonObject o = s.raw;
+    o.insert(u"id"_s, s.id);
+    o.insert(u"tool"_s, s.tool);
+    o.insert(u"color"_s, s.color.name(s.color.alpha() < 255 ? QColor::HexArgb : QColor::HexRgb));
+    o.insert(u"width"_s, std::round(s.width * 10) / 10.0);
+    QJsonArray pts;
+    for (int i = 0; i + 3 < s.pts.size(); i += 4) {
+        pts.append(std::round(s.pts[i] * 10) / 10.0);
+        pts.append(std::round(s.pts[i + 1] * 10) / 10.0);
+        pts.append(std::round(s.pts[i + 2] * 100) / 100.0);
+        pts.append(int(s.pts[i + 3]));
+    }
+    o.insert(u"pts"_s, pts);
+    return o;
 }
 
 bool PageDocument::saveInk(const QString &pagePath, QString *error)
@@ -633,20 +717,7 @@ bool PageDocument::saveInk(const QString &pagePath, QString *error)
         return false;
     }
     for (const Stroke &s : std::as_const(m_strokes)) {
-        QJsonObject o = s.raw;
-        o.insert(u"id"_s, s.id);
-        o.insert(u"tool"_s, s.tool);
-        o.insert(u"color"_s, s.color.name(s.color.alpha() < 255 ? QColor::HexArgb : QColor::HexRgb));
-        o.insert(u"width"_s, std::round(s.width * 10) / 10.0);
-        QJsonArray pts;
-        for (int i = 0; i + 3 < s.pts.size(); i += 4) {
-            pts.append(std::round(s.pts[i] * 10) / 10.0);
-            pts.append(std::round(s.pts[i + 1] * 10) / 10.0);
-            pts.append(std::round(s.pts[i + 2] * 100) / 100.0);
-            pts.append(int(s.pts[i + 3]));
-        }
-        o.insert(u"pts"_s, pts);
-        f.write(QJsonDocument(o).toJson(QJsonDocument::Compact));
+        f.write(QJsonDocument(strokeToJson(s)).toJson(QJsonDocument::Compact));
         f.write("\n");
     }
     if (!f.commit()) {
@@ -1352,4 +1423,206 @@ void PageDocument::removeObjects(const QStringList &ids)
     }
     updateExtent();
     markDirty();
+}
+
+// ---------------- file sync ----------------
+QByteArray PageDocument::diskStamp() const
+{
+    QFile f(m_path);
+    if (!f.open(QIODevice::ReadOnly))
+        return {};
+    QCryptographicHash h(QCryptographicHash::Sha1);
+    h.addData(f.readAll());
+    QFile ink(Storage::inkPathFor(m_path));
+    if (ink.open(QIODevice::ReadOnly)) {
+        h.addData(QByteArrayView("\n--ink--\n"));
+        h.addData(ink.readAll());
+    }
+    return h.result();
+}
+
+void PageDocument::rememberBase()
+{
+    m_basePage = pageJson();
+    m_baseInk = inkJson();
+    m_stamp = diskStamp();
+    m_diskRetries = 0;
+}
+
+void PageDocument::watchFiles()
+{
+    const QStringList old = m_watcher.files() + m_watcher.directories();
+    if (!old.isEmpty())
+        m_watcher.removePaths(old);
+    if (m_readOnly || !m_loaded || m_path.isEmpty())
+        return;
+    QStringList paths{QFileInfo(m_path).absolutePath()};
+    if (QFile::exists(m_path))
+        paths << m_path;
+    if (QFile::exists(Storage::inkPathFor(m_path)))
+        paths << Storage::inkPathFor(m_path);
+    m_watcher.addPaths(paths);
+}
+
+void PageDocument::setMissing(bool missing)
+{
+    if (missing == m_missing)
+        return;
+    m_missing = missing;
+    Q_EMIT missingChanged();
+}
+
+void PageDocument::applyJson(const QJsonObject &page, const QJsonArray &ink)
+{
+    m_raw = page;
+    QVector<Object> incoming;
+    QSet<QString> keep;
+    for (const QJsonValue &v : page.value(u"objects"_s).toArray()) {
+        incoming << objectFromJson(v.toObject());
+        keep.insert(incoming.last().id);
+    }
+    for (int row = int(m_objects.size()) - 1; row >= 0; --row) {
+        const Object &o = m_objects.at(row);
+        if (keep.contains(o.id) || (o.kind == u"text"_s && o.markdown.trimmed().isEmpty()))
+            continue; // (empty boxes are never saved: a box just clicked into stays)
+        beginRemoveRows({}, row, row);
+        m_objects.removeAt(row);
+        endRemoveRows();
+    }
+    for (const Object &o : std::as_const(incoming)) {
+        const int row = rowOf(o.id);
+        if (row >= 0 && m_objects.at(row).kind != o.kind) {
+            beginRemoveRows({}, row, row);
+            m_objects.removeAt(row);
+            endRemoveRows();
+        } else if (row >= 0) {
+            if (objectToJson(m_objects.at(row)) != objectToJson(o)) {
+                m_objects[row] = o;
+                Q_EMIT dataChanged(index(row), index(row));
+            }
+            continue;
+        }
+        const int at = int(m_objects.size());
+        beginInsertRows({}, at, at);
+        m_objects.append(o);
+        endInsertRows();
+    }
+    m_maxZ = 0;
+    for (const Object &o : std::as_const(m_objects))
+        m_maxZ = std::max(m_maxZ, o.z);
+
+    QVector<Stroke> strokes;
+    for (const QJsonValue &v : ink) {
+        const Stroke st = strokeFromJson(v.toObject());
+        if (st.pointCount() > 0)
+            strokes << st;
+    }
+    const bool inkChanged = strokes.size() != m_strokes.size()
+        || !std::equal(strokes.cbegin(), strokes.cend(), m_strokes.cbegin(), [](const Stroke &a, const Stroke &b) { return a.id == b.id; });
+    m_strokes = strokes;
+    if (inkChanged)
+        Q_EMIT strokesChanged();
+    const QString title = page.value(u"title"_s).toString();
+    if (title != m_title) {
+        m_title = title;
+        Q_EMIT titleChanged();
+    }
+    Q_EMIT backgroundChanged();
+    updateExtent();
+}
+
+void PageDocument::checkDisk()
+{
+    if (!m_loaded || m_readOnly || m_path.isEmpty() || m_stamp.isEmpty())
+        return;
+    watchFiles(); // an atomic replace (rename over the file) drops the watch on it
+    if (!QFile::exists(m_path)) {
+        setMissing(true);
+        return;
+    }
+    setMissing(false);
+    const QByteArray now = diskStamp();
+    if (now == m_stamp)
+        return;
+    bool ok = false;
+    const QJsonObject remote = Storage::readJson(m_path, &ok);
+    if (!ok || remote.value(u"id"_s).toString() != pageId()) {
+        // half-written by a tool that doesn't write atomically: look again in a moment
+        if (++m_diskRetries <= 10)
+            m_diskTimer.start(500);
+        return;
+    }
+    m_diskRetries = 0;
+    QJsonArray remoteInk;
+    QFile inkFile(Storage::inkPathFor(m_path));
+    if (inkFile.open(QIODevice::ReadOnly))
+        remoteInk = SyncMerge::parseInk(inkFile.readAll());
+
+    int conflicts = 0;
+    pushUndo(); // Ctrl+Z puts the layout back as it was before the update
+    if (!m_dirty) {
+        applyJson(remote, remoteInk);
+        m_inkDirty = false;
+    } else {
+        // Edits here and there: merge. The other device's version is kept in history either way.
+        const SyncMerge::Result r = SyncMerge::threeWay(m_basePage, m_baseInk, pageJson(), inkJson(), remote, remoteInk);
+        PageHistory::snapshot(m_path, PageHistory::Policy{std::max(1, m_historyMinutes), m_historyKeepDays}, true);
+        applyJson(r.page, r.ink);
+        conflicts = r.conflicts;
+        m_inkDirty = true;
+    }
+    m_basePage = remote;
+    m_baseInk = remoteInk;
+    m_stamp = diskStamp();
+    if (m_dirty)
+        m_timer.start(); // write the merged page
+    Q_EMIT externallyChanged(conflicts);
+}
+
+void PageDocument::relocate(const QString &newPath)
+{
+    const QString clean = newPath.isEmpty() ? QString() : QDir::cleanPath(newPath);
+    if (!m_loaded || m_readOnly || clean.isEmpty() || clean == m_path)
+        return;
+    m_path = clean;
+    setMissing(false);
+    watchFiles();
+    Q_EMIT pathChanged();
+    checkDisk();
+}
+
+bool PageDocument::keepDeleted()
+{
+    if (!m_loaded || m_readOnly || !QFileInfo(m_path).absoluteDir().exists())
+        return false;
+    m_stamp.clear();
+    setMissing(false);
+    m_dirty = true;
+    m_inkDirty = true;
+    Q_EMIT dirtyChanged();
+    return save();
+}
+
+QVariantMap PageDocument::mergeFrom(const QString &file)
+{
+    if (!m_loaded || m_readOnly)
+        return {};
+    bool ok = false;
+    const QJsonObject j = Storage::readJson(file, &ok);
+    if (!ok)
+        return {};
+    QJsonObject otherPage = j;
+    QJsonArray otherInk;
+    if (j.value(u"format"_s).toString() == u"dormer-version/1"_s) {
+        otherPage = j.value(u"page"_s).toObject();
+        otherInk = j.value(u"ink"_s).toArray();
+    }
+    const SyncMerge::Result r = SyncMerge::unionMerge(pageJson(), inkJson(), otherPage, otherInk);
+    if (r.added + r.conflicts > 0) {
+        pushUndo();
+        applyJson(r.page, r.ink);
+        m_inkDirty = true;
+        markDirty();
+    }
+    return {{u"added"_s, r.added}, {u"conflicts"_s, r.conflicts}};
 }

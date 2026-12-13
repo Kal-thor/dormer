@@ -49,8 +49,23 @@ Item {
     // ---- API used by the format bar and shortcuts ----
     function startEditing() { edit.forceActiveFocus() }
     function sync() {
-        if (!loading)
-            page.document.setMarkdown(objId, TextBridge.markdown(edit.textDocument))
+        if (loading)
+            return
+        lastSynced = TextBridge.markdown(edit.textDocument)
+        page.document.setMarkdown(objId, lastSynced)
+    }
+    // What this editor last wrote (or was given). A different `markdown` came from elsewhere: another
+    // device's edit merged in by file sync, so show it.
+    property string lastSynced: ""
+    onMarkdownChanged: {
+        if (loading || markdown === lastSynced)
+            return
+        const pos = edit.cursorPosition
+        loading = true
+        TextBridge.setMarkdown(edit.textDocument, markdown)
+        lastSynced = markdown
+        loading = false
+        edit.cursorPosition = Math.min(pos, edit.length)
     }
     // Toggled with no selection: applied to the next characters typed at pendingPos.
     property var pending: ({})
@@ -730,6 +745,7 @@ Item {
 
     Component.onCompleted: {
         TextBridge.setMarkdown(edit.textDocument, markdown)
+        lastSynced = markdown
         loading = false
     }
     Component.onDestruction: {

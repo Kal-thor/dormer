@@ -3,6 +3,12 @@
 #include "storage.h"
 #include "ulid.h"
 #include "tags.h"
+#include "syncmerge.h"
+#include "pagehistory.h"
+
+#include <QCryptographicHash>
+#include <QJsonDocument>
+#include <QSaveFile>
 
 #include <QDir>
 #include <QFile>
@@ -56,6 +62,12 @@ Library::Library(QObject *parent)
     , m_root(std::make_unique<Node>())
     , m_rootPath(defaultRootPath())
 {
+    // File sync: when files change underneath (Syncthing, Nextcloud…), rescan shortly after the burst settles.
+    m_rescanTimer.setSingleShot(true);
+    m_rescanTimer.setInterval(700);
+    connect(&m_rescanTimer, &QTimer::timeout, this, &Library::rescan);
+    connect(&m_watcher, &QFileSystemWatcher::directoryChanged, &m_rescanTimer, qOverload<>(&QTimer::start));
+    connect(&m_watcher, &QFileSystemWatcher::fileChanged, &m_rescanTimer, qOverload<>(&QTimer::start));
     reload();
 }
 
@@ -195,21 +207,246 @@ void Library::reload()
 {
     beginResetModel();
     m_root->children.clear();
+    fillTree(m_root.get());
+    endResetModel();
+    watchFolders();
+    scanConflicts();
+}
+
+void Library::fillTree(Node *top) const
+{
     const QDir root(m_rootPath);
-    if (root.exists()) {
-        for (const QString &entry : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
-            if (isHidden(entry))
+    if (!root.exists())
+        return;
+    for (const QString &entry : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        if (isHidden(entry))
+            continue;
+        if (auto nb = loadNotebook(root.filePath(entry))) {
+            nb->parent = top;
+            top->children.push_back(std::move(nb));
+        }
+    }
+    // library.json lists the notebook order (drag and drop); unlisted ones follow, by name
+    const QJsonArray order = Storage::readJson(root.filePath(QLatin1String(Storage::LibraryFile))).value(u"notebooks"_s).toArray();
+    sortByOrder(top->children, order, [](const Node &n) { return n.name.toLower(); });
+}
+
+// ---- file sync ----
+QByteArray Library::digestOf(const Node *top) const
+{
+    QCryptographicHash h(QCryptographicHash::Sha1);
+    static const bool debug = qEnvironmentVariableIsSet("DORMER_DEBUG_SYNC");
+    const std::function<void(const Node *)> walk = [&](const Node *n) {
+        const QString line = QString::number(n->kind) + u'|' + n->id + u'|' + n->name + u'|' + n->path + u'|' + n->color
+            + u'|' + n->parentPageId + u'|' + n->created + u'\n';
+        h.addData(line.toUtf8());
+        if (debug)
+            qInfo().noquote() << "digest" << line.trimmed();
+        for (const auto &c : n->children)
+            walk(c.get());
+        h.addData(QByteArrayView("^"));
+    };
+    walk(top);
+    // the tag set lives in library.json too
+    h.addData(QJsonDocument(Storage::readJson(m_rootPath + u'/' + QLatin1String(Storage::LibraryFile)).value(u"tags"_s).toArray()).toJson(QJsonDocument::Compact));
+    return h.result();
+}
+
+void Library::watchFolders()
+{
+    const QStringList old = m_watcher.directories() + m_watcher.files();
+    if (!old.isEmpty())
+        m_watcher.removePaths(old);
+    if (!m_watching || !QDir(m_rootPath).exists())
+        return;
+    QStringList dirs{m_rootPath};
+    const std::function<void(const Node *)> walk = [&](const Node *n) {
+        if (n->kind != Page)
+            dirs << n->path;
+        for (const auto &c : n->children)
+            walk(c.get());
+    };
+    for (const auto &c : m_root->children)
+        walk(c.get());
+    dirs.removeDuplicates();
+    m_watcher.addPaths(dirs);
+}
+
+void Library::setWatching(bool on)
+{
+    if (on == m_watching)
+        return;
+    m_watching = on;
+    watchFolders();
+    Q_EMIT watchingChanged();
+}
+
+void Library::rescan()
+{
+    const int resolved = resolveSyncConflicts();
+    Node fresh;
+    fillTree(&fresh);
+    // compare with the tree as it is in memory now (our own edits update it without a reload)
+    if (digestOf(&fresh) != digestOf(m_root.get())) {
+        reload();
+        Q_EMIT tagDefinitionsChanged();
+        Q_EMIT externallyChanged();
+    } else {
+        watchFolders(); // new folders may have appeared (or been replaced)
+        if (resolved > 0)
+            scanConflicts();
+    }
+    Q_EMIT filesChanged();
+}
+
+int Library::resolveSyncConflicts()
+{
+    int handled = 0;
+    QStringList pages; // page conflicts turned into history versions
+    const std::function<void(const QString &, int)> visit = [&](const QString &dirPath, int depth) {
+        QDir dir(dirPath);
+        for (const QFileInfo &fi : dir.entryInfoList(QDir::Files | QDir::Hidden)) {
+            QString original, label;
+            if (!SyncMerge::parseConflictName(fi.fileName(), &original, &label))
                 continue;
-            if (auto nb = loadNotebook(root.filePath(entry))) {
-                nb->parent = m_root.get();
-                m_root->children.push_back(std::move(nb));
+            const QString orig = dir.filePath(original);
+            const QString copy = fi.absoluteFilePath();
+            if (original.endsWith(QLatin1String(Storage::InkSuffix))) {
+                // ink: strokes from both copies
+                QFile a(orig), b(copy);
+                QJsonArray mine, theirs;
+                if (a.open(QIODevice::ReadOnly))
+                    mine = SyncMerge::parseInk(a.readAll());
+                if (!b.open(QIODevice::ReadOnly))
+                    continue;
+                theirs = SyncMerge::parseInk(b.readAll());
+                b.close();
+                const SyncMerge::Result r = SyncMerge::unionMerge({}, mine, {}, theirs);
+                QSaveFile out(orig);
+                if (!out.open(QIODevice::WriteOnly))
+                    continue;
+                out.write(SyncMerge::inkBytes(r.ink));
+                if (out.commit() && QFile::remove(copy))
+                    ++handled;
+            } else if (original.endsWith(QLatin1String(Storage::PageSuffix))) {
+                bool ok = false;
+                const QJsonObject page = Storage::readJson(copy, &ok);
+                if (!ok)
+                    continue; // still arriving
+                const QString id = page.value(u"id"_s).toString();
+                if (id.isEmpty())
+                    continue;
+                if (!QFile::exists(orig) && pathForId(id).isEmpty()) {
+                    // the page itself is gone (deleted or renamed away on this side): the copy becomes the page
+                    if (QFile::rename(copy, orig))
+                        ++handled;
+                    continue;
+                }
+                if (!PageHistory::storeConflict(copy, Storage::notebookRootFor(copy), page, label).isEmpty() && QFile::remove(copy)) {
+                    pages << page.value(u"title"_s).toString();
+                    ++handled;
+                }
+            } else if (original == QLatin1String(Storage::NotebookFile) || original == QLatin1String(Storage::SectionFile)
+                       || original == QLatin1String(Storage::GroupFile) || original == QLatin1String(Storage::LibraryFile)) {
+                bool okA = false, okB = false;
+                const QJsonObject mine = Storage::readJson(orig, &okA);
+                const QJsonObject theirs = Storage::readJson(copy, &okB);
+                if (!okB)
+                    continue;
+                const bool written = okA ? Storage::writeJson(orig, SyncMerge::mergeMeta(mine, theirs)) : QFile::rename(copy, orig);
+                if (written && (!QFile::exists(copy) || QFile::remove(copy)))
+                    ++handled;
             }
         }
-        // library.json lists the notebook order (drag and drop); unlisted ones follow, by name
-        const QJsonArray order = Storage::readJson(root.filePath(QLatin1String(Storage::LibraryFile))).value(u"notebooks"_s).toArray();
-        sortByOrder(m_root->children, order, [](const Node &n) { return n.name.toLower(); });
+        if (depth > 8)
+            return;
+        for (const QString &sub : dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot))
+            if (!sub.startsWith(u'.') && sub != u"_assets"_s && sub != u"_trash"_s)
+                visit(dir.filePath(sub), depth + 1);
+    };
+    if (QDir(m_rootPath).exists())
+        visit(m_rootPath, 0);
+    if (!pages.isEmpty())
+        Q_EMIT conflictsFound(pages);
+    return handled;
+}
+
+void Library::scanConflicts()
+{
+    QVariantList list;
+    const QDir root(m_rootPath);
+    for (const auto &nb : m_root->children) {
+        const QDir hist(nb->path + u"/.history"_s);
+        for (const QString &id : hist.entryList(QDir::Dirs | QDir::NoDotAndDotDot)) {
+            const QDir d(hist.filePath(id));
+            for (const QString &f : d.entryList({u"*"_s + QLatin1String(PageHistory::ConflictMark) + u"*.json"_s}, QDir::Files, QDir::Name)) {
+                const QJsonObject v = Storage::readJson(d.filePath(f));
+                list << QVariantMap{
+                    {u"pageId"_s, id},
+                    {u"path"_s, pathForId(id)},
+                    {u"version"_s, d.filePath(f)},
+                    {u"title"_s, v.value(u"page"_s).toObject().value(u"title"_s).toString()},
+                    {u"label"_s, v.value(u"conflict"_s).toObject().value(u"label"_s).toString()},
+                };
+            }
+        }
     }
-    endResetModel();
+    if (list != m_conflicts) {
+        m_conflicts = list;
+        Q_EMIT conflictsChanged();
+    }
+}
+
+bool Library::copyLibraryTo(const QString &target)
+{
+    const QString to = QDir::cleanPath(QDir(target).absolutePath());
+    if (to == m_rootPath || to.startsWith(m_rootPath + u'/') || m_root->children.empty())
+        return false;
+    {
+        // anything with notebooks already there stays untouched
+        Library probe;
+        probe.setWatching(false);
+        probe.setRootPath(to);
+        if (probe.rowCount() > 0)
+            return false;
+    }
+    const std::function<bool(const QString &, const QString &)> copyDir = [&](const QString &from, const QString &dest) {
+        if (!QDir().mkpath(dest))
+            return false;
+        const QDir d(from);
+        bool ok = true;
+        for (const QFileInfo &fi : d.entryInfoList(QDir::Files | QDir::Dirs | QDir::NoDotAndDotDot | QDir::Hidden)) {
+            const QString out = dest + u'/' + fi.fileName();
+            if (fi.isDir())
+                ok &= copyDir(fi.absoluteFilePath(), out);
+            else if (!QFile::exists(out))
+                ok &= QFile::copy(fi.absoluteFilePath(), out);
+        }
+        return ok;
+    };
+    return copyDir(m_rootPath, to);
+}
+
+QVariantMap Library::conflictFor(const QString &pageId) const
+{
+    for (const QVariant &v : m_conflicts)
+        if (v.toMap().value(u"pageId"_s).toString() == pageId)
+            return v.toMap();
+    return {};
+}
+
+bool Library::resolveConflict(const QString &versionFile)
+{
+    const QFileInfo fi(versionFile);
+    const QString name = fi.fileName();
+    if (!name.contains(QLatin1String(PageHistory::ConflictMark)) || !fi.absolutePath().contains(u"/.history/"_s))
+        return false;
+    // stays in history as an ordinary version
+    QString plain = name;
+    plain.replace(QLatin1String(PageHistory::ConflictMark), u"_synced-"_s);
+    const bool ok = QFile::rename(versionFile, fi.absoluteDir().filePath(plain));
+    scanConflicts();
+    return ok;
 }
 
 std::unique_ptr<Library::Node> Library::loadNotebook(const QString &dir) const

@@ -831,6 +831,43 @@ Item {
         icon.name: "view-history"
         text: canvas.readOnlyText
     }
+    // File sync: this page was changed on two devices at once; the other copy waits in History.
+    readonly property var syncConflict: {
+        const list = app ? app.syncConflicts : []
+        for (const c of list)
+            if (c.pageId === canvas.document.pageId)
+                return c
+        return null
+    }
+    Kirigami.InlineMessage {
+        id: syncBanner
+        objectName: "syncBanner"
+        anchors { left: parent.left; right: sideExtra.left; top: readOnlyBanner.visible ? readOnlyBanner.bottom : topExtra.bottom
+                  margins: Kirigami.Units.smallSpacing }
+        visible: !canvas.readOnly && canvas.syncConflict !== null && canvas.document.loaded
+        type: Kirigami.MessageType.Warning
+        icon.name: "document-sync"
+        text: i18n("This page was changed on another device at the same time. Their copy is kept in History.")
+        actions: [
+            Kirigami.Action {
+                text: i18nc("@action:button sync conflict", "Merge Both")
+                icon.name: "merge"
+                tooltip: i18n("Adds what's only in their copy. Where both of you changed the same box, theirs goes beside yours.")
+                onTriggered: canvas.app.mergeConflict(canvas.syncConflict)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button sync conflict", "Compare…")
+                icon.name: "view-history"
+                onTriggered: canvas.app.compareConflict(canvas.syncConflict)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button sync conflict", "Keep Mine")
+                icon.name: "dialog-ok"
+                onTriggered: canvas.app.keepMineConflict(canvas.syncConflict)
+            }
+        ]
+    }
+    readonly property Item bannersBottom: syncBanner.visible ? syncBanner : readOnlyBanner.visible ? readOnlyBanner : topExtra
     Loader {
         id: sideExtra
         anchors { right: parent.right; top: formatBar.visible ? formatBar.bottom : parent.top; bottom: parent.bottom }
@@ -852,7 +889,7 @@ Item {
 
     FindBar {
         id: findBar
-        anchors { left: parent.left; right: sideExtra.left; top: readOnlyBanner.visible ? readOnlyBanner.bottom : topExtra.bottom }
+        anchors { left: parent.left; right: sideExtra.left; top: canvas.bannersBottom.bottom }
         visible: canvas.findVisible && canvas.document.loaded
         height: visible ? implicitHeight : 0
         term: canvas.findTerm
@@ -869,7 +906,7 @@ Item {
     Flickable {
         id: flick
         anchors { left: parent.left; right: sideExtra.left; bottom: parent.bottom
-                  top: findBar.visible ? findBar.bottom : readOnlyBanner.visible ? readOnlyBanner.bottom : topExtra.bottom }
+                  top: findBar.visible ? findBar.bottom : canvas.bannersBottom.bottom }
         clip: true
         // Mouse: wheel + scroll bars, middle-drag to pan, Ctrl+wheel to zoom.
         interactive: false

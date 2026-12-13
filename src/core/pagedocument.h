@@ -4,6 +4,8 @@
 #include <QAbstractListModel>
 #include <QColor>
 #include <QDateTime>
+#include <QFileSystemWatcher>
+#include <QJsonArray>
 #include <QRectF>
 #include <QJsonObject>
 #include <QSize>
@@ -40,6 +42,9 @@ class PageDocument : public QAbstractListModel
     // Keep a version at most every N minutes (0 = no history); thin and drop versions older than N days (0 = keep).
     Q_PROPERTY(int historyMinutes READ historyMinutes WRITE setHistoryMinutes NOTIFY historyChanged)
     Q_PROPERTY(int historyKeepDays READ historyKeepDays WRITE setHistoryKeepDays NOTIFY historyChanged)
+    // File sync: the page file disappeared from disk while open (renamed, moved or deleted on another device).
+    // Nothing is written until relocate() or keepDeleted() says where it lives now.
+    Q_PROPERTY(bool missing READ isMissing NOTIFY missingChanged)
 public:
     enum Roles { ObjIdRole = Qt::UserRole + 1, KindRole, PosXRole, PosYRole, BoxWidthRole, ZOrderRole, MarkdownRole,
                  BoxHeightRole, ImageUrlRole, CellsRole, ColumnWidthsRole, PrintoutRole };
@@ -175,6 +180,22 @@ public:
     // One page-undo step; title and look come back too.
     Q_INVOKABLE bool restoreVersion(const QString &snapshotFile);
 
+    // ---- file sync (see syncmerge.h) ----
+    bool isMissing() const { return m_missing; }
+    // Compares the files on disk with what was last loaded or saved (a file watcher calls this). Untouched page:
+    // the new content is shown. Unsaved edits: both sides are merged (3-way), the disk version goes to history.
+    Q_INVOKABLE void checkDisk();
+    // The library found the page under a new file name after a sync: follow it without writing the old one.
+    Q_INVOKABLE void relocate(const QString &newPath);
+    // Another device deleted the open page: write it back where it was (returns false if its folder is gone).
+    Q_INVOKABLE bool keepDeleted();
+    // Adds another copy of this page (a sync conflict copy, or a history version) to it: one undo step.
+    // Returns {added, conflicts} (conflicts = objects that differ; the other copy's version goes beside ours).
+    Q_INVOKABLE QVariantMap mergeFrom(const QString &file);
+    // This page as it would be saved.
+    QJsonObject pageJson() const;
+    QJsonArray inkJson() const;
+
 Q_SIGNALS:
     void printoutProgress(int done, int total);
     void printoutFinished(const QString &firstId, int pages, const QString &error);
@@ -189,6 +210,10 @@ Q_SIGNALS:
     void strokesChanged();
     void readOnlyChanged();
     void historyChanged();
+    void missingChanged();
+    // The page was reloaded or merged from disk (another device). conflicts > 0: both sides changed the same
+    // object; the other device's version was placed beside ours.
+    void externallyChanged(int conflicts);
     // Emitted after every successful save; oldPath != newPath when the title renamed the file.
     void saved(const QString &oldPath, const QString &newPath, const QString &title);
     void saveFailed(const QString &message);
@@ -196,6 +221,23 @@ Q_SIGNALS:
 
 private:
     void load();
+    static Object objectFromJson(const QJsonObject &o);
+    static QJsonObject objectToJson(const Object &o);
+    static Stroke strokeFromJson(const QJsonObject &o);
+    static QJsonObject strokeToJson(const Stroke &s);
+    // Replaces the content with `page` + `ink`, updating only the rows that changed (open editors survive).
+    void applyJson(const QJsonObject &page, const QJsonArray &ink);
+    QByteArray diskStamp() const;
+    void rememberBase();
+    void watchFiles();
+    void setMissing(bool missing);
+    QFileSystemWatcher m_watcher;
+    QTimer m_diskTimer;
+    QJsonObject m_basePage; // last loaded/saved state: the common ancestor for a 3-way merge
+    QJsonArray m_baseInk;
+    QByteArray m_stamp;     // hash of the files as last loaded/saved ("" = not on disk yet)
+    bool m_missing = false;
+    int m_diskRetries = 0;
     void markDirty();
     void updateExtent();
     qreal m_inkRight = 0, m_inkBottom = 0;

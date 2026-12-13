@@ -18,6 +18,18 @@ FormCard.FormCardPage {
 
     title: i18nc("@title:window", "Settings")
 
+    // Asked for storage access to move the notebooks: carry on once Android grants it.
+    property bool wantShared: false
+    Connections {
+        target: Platform
+        function onStorageAccessChanged() {
+            if (page.wantShared && Platform.storageAccess) {
+                page.wantShared = false
+                page.app.useSharedStorage()
+            }
+        }
+    }
+
     function indexOfKey(list, key) {
         for (let i = 0; i < list.length; ++i)
             if (list[i].key === key)
@@ -48,6 +60,32 @@ FormCard.FormCardPage {
             description: page.app.defaultLibraryPath
             icon.name: "edit-reset"
             visible: !page.android && !page.app.libraryLocked && page.app.libraryPath !== page.app.defaultLibraryPath
+            onClicked: page.app.setLibraryPath("")
+        }
+        // Android: the app's own folder (private, removed on uninstall) or Documents/Dormer, which Syncthing can sync
+        FormCard.FormButtonDelegate {
+            readonly property bool inUse: page.app.libraryPath === Platform.sharedLibraryPath
+            visible: page.android && !page.app.libraryLocked
+            enabled: !inUse
+            text: inUse ? i18n("Notebooks are in shared storage") : i18n("Keep Notebooks in Shared Storage")
+            description: inUse ? i18n("Syncthing and file managers can see %1.", Platform.sharedLibraryPath)
+                : Platform.storageAccess ? i18n("Copies your notebooks to %1, where Syncthing can sync them.", Platform.sharedLibraryPath)
+                : i18n("Lets Syncthing sync your notebooks (%1). Android will ask you to allow “All files access” for Dormer.", Platform.sharedLibraryPath)
+            icon.name: "folder-sync"
+            onClicked: {
+                if (Platform.storageAccess) {
+                    page.app.useSharedStorage()
+                } else {
+                    page.wantShared = true
+                    Platform.requestStorageAccess()
+                }
+            }
+        }
+        FormCard.FormButtonDelegate {
+            visible: page.android && !page.app.libraryLocked && page.app.libraryPath !== page.app.defaultLibraryPath
+            text: i18n("Use App Storage")
+            description: i18n("Private to Dormer and not synced; removed if Dormer is uninstalled")
+            icon.name: "edit-reset"
             onClicked: page.app.setLibraryPath("")
         }
         FormCard.FormDelegateSeparator {}

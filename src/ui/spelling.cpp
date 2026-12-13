@@ -8,6 +8,9 @@
 
 #ifdef HAVE_SONNET
 #include <Sonnet/Speller>
+#else
+// built without Sonnet (e.g. Android): m_speller stays empty, but unique_ptr still needs a complete type
+namespace Sonnet { class Speller {}; }
 #endif
 
 using namespace Qt::StringLiterals;
