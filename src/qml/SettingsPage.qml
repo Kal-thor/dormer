@@ -200,6 +200,71 @@ FormCard.FormCardPage {
         }
     }
 
+    FormCard.FormHeader { title: i18nc("@title:group", "Daily notes") }
+    FormCard.FormCard {
+        FormCard.FormComboBoxDelegate {
+            id: dailySectionCombo
+            text: i18n("Section")
+            property var choices: []
+            function refresh() {
+                choices = [{ key: "", label: i18n("“Daily Notes” in the current notebook (made when needed)") }]
+                    .concat(page.app.appLibrary.sectionList().map(s => ({ key: s.id, label: s.where })))
+            }
+            Component.onCompleted: refresh()
+            Connections {
+                target: page.app.appLibrary
+                function onModelReset() { dailySectionCombo.refresh() }
+                function onRowsInserted() { dailySectionCombo.refresh() }
+            }
+            model: choices
+            textRole: "label"
+            currentIndex: Math.max(0, choices.findIndex(c => c.key === page.s.dailySectionId))
+            onActivated: (i) => page.s.dailySectionId = choices[i].key
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormComboBoxDelegate {
+            id: dailyTitleCombo
+            text: i18n("Title")
+            model: page.app.dailyTitleFormats.concat([{ key: "custom", label: i18nc("@item:inlistbox", "Custom…") }])
+            textRole: "label"
+            property bool custom: false
+            readonly property int preset: page.app.dailyTitleFormats.findIndex(f => f.key === page.s.dailyTitleFormat)
+            currentIndex: custom || preset < 0 ? page.app.dailyTitleFormats.length : preset
+            onActivated: (i) => {
+                custom = i >= page.app.dailyTitleFormats.length
+                if (!custom)
+                    page.s.dailyTitleFormat = page.app.dailyTitleFormats[i].key
+                else
+                    customTitle.forceActiveFocus()
+            }
+        }
+        FormCard.FormTextFieldDelegate {
+            id: customTitle
+            visible: dailyTitleCombo.currentIndex === page.app.dailyTitleFormats.length
+            label: i18n("Date format")
+            text: page.s.dailyTitleFormat
+            placeholderText: "dddd d MMMM yyyy"
+            onEditingFinished: page.s.dailyTitleFormat = text.trim()
+        }
+        FormCard.FormTextDelegate {
+            visible: customTitle.visible
+            description: i18n("Example: %1. d = day, ddd/dddd = weekday, M/MMM/MMMM = month, yy/yyyy = year; other text in 'quotes'.",
+                              Qt.locale().toString(new Date(), page.s.dailyTitleFormat || "dddd d MMMM yyyy"))
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormComboBoxDelegate {
+            text: i18n("Template")
+            readonly property var choices: [{ id: "", name: i18n("Blank") }].concat(page.app.appLibrary.templates)
+            model: choices
+            textRole: "name"
+            currentIndex: Math.max(0, choices.findIndex(t => t.id === page.s.dailyTemplate))
+            onActivated: (i) => page.s.dailyTemplate = choices[i].id
+        }
+        FormCard.FormTextDelegate {
+            description: i18n("Ctrl+Shift+D (or Insert ▸ Daily Note) opens today's note. A daily note shows ‹ › to step to the notes before and after it, and a calendar to pick any day. Notes keep their date when renamed or moved.")
+        }
+    }
+
     FormCard.FormHeader { title: i18nc("@title:group", "Saving") }
     FormCard.FormCard {
         FormCard.FormComboBoxDelegate {

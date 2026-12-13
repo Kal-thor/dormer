@@ -25,6 +25,8 @@ class PageDocument : public QAbstractListModel
     Q_PROPERTY(QString pageId READ pageId NOTIFY loadedChanged)
     Q_PROPERTY(QString title READ title WRITE setTitle NOTIFY titleChanged)
     Q_PROPERTY(QDateTime created READ created NOTIFY loadedChanged)
+    // A daily note's date (yyyy-MM-dd), "" for other pages
+    Q_PROPERTY(QString daily READ daily NOTIFY loadedChanged)
     Q_PROPERTY(bool loaded READ isLoaded NOTIFY loadedChanged)
     Q_PROPERTY(bool dirty READ isDirty NOTIFY dirtyChanged)
     Q_PROPERTY(qreal extentRight READ extentRight NOTIFY extentChanged)
@@ -79,6 +81,7 @@ public:
     QString path() const { return m_path; }
     void setPath(const QString &path);
     QString pageId() const { return m_raw.value(QStringLiteral("id")).toString(); }
+    QString daily() const { return m_raw.value(QStringLiteral("daily")).toString(); }
     QString title() const { return m_title; }
     void setTitle(const QString &title);
     QDateTime created() const { return m_created; }

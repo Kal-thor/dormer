@@ -72,6 +72,7 @@ Kirigami.ApplicationWindow {
     }
 
     property alias appSettings: settings
+    readonly property var appLibrary: lib
     readonly property bool libraryLocked: lib.environmentOverride
     readonly property string defaultLibraryPath: lib.defaultPath
     readonly property string libraryPath: lib.rootPath
@@ -130,6 +131,11 @@ Kirigami.ApplicationWindow {
         property int historyMinutes: 10
         property int historyKeepDays: 0
         property string historyStyle: "panel"
+        // daily notes: the section they go in (id; "" = a "Daily Notes" section in the current notebook, made when
+        // first needed), how they're titled (Qt date format; "" = the locale's long date), and their template
+        property string dailySectionId: ""
+        property string dailyTitleFormat: ""
+        property string dailyTemplate: "builtin:daily"
     }
 
     Library {
@@ -880,6 +886,157 @@ Kirigami.ApplicationWindow {
         return lib.indexForPath(root.currentPath)
     }
 
+    // ---- templates ----
+    function pageParent(asSubpage) {
+        let cur = currentIndex()
+        let parent = asSubpage && lib.kindAt(cur) === Library.Page ? cur : lib.sectionOf(cur)
+        if (!parent.valid)
+            parent = lib.sectionOf(lib.firstPage(lib.firstIndex()))
+        return parent
+    }
+    function newPageFromTemplate(asSubpage) {
+        const parent = pageParent(asSubpage)
+        if (!parent.valid) {
+            sectionDialog.open()
+            return
+        }
+        templatePicker.target = parent
+        templatePicker.asSubpage = asSubpage && lib.kindAt(parent) === Library.Page
+        templatePicker.open()
+    }
+    function createFromTemplate(templateId) {
+        templatePicker.close()
+        if (pageDoc.dirty) pageDoc.save()
+        const idx = lib.createPageFromTemplate(templatePicker.target, templateId, "")
+        if (idx.valid) {
+            open(idx)
+            canvas.focusTitle()
+        }
+    }
+    function askSaveTemplate(path) {
+        saveTemplateDialog.path = path
+        const title = path === pageDoc.path ? pageDoc.title : lib.nameAt(lib.indexForPath(path))
+        saveTemplateName.text = title
+        saveTemplateTitle.text = ""
+        saveTemplateDialog.open()
+    }
+    function saveTemplate() {
+        if (saveTemplateDialog.path === pageDoc.path && pageDoc.dirty)
+            pageDoc.save()
+        const name = saveTemplateName.text.trim()
+        if (name.length === 0)
+            return
+        const existed = lib.templates.some(t => !t.builtin && t.name.toLowerCase() === name.toLowerCase())
+        if (lib.saveAsTemplate(saveTemplateDialog.path, name, saveTemplateTitle.text).length > 0)
+            showPassiveNotification(existed ? i18n("Template “%1” replaced.", name)
+                                            : i18n("Saved as the template “%1”. Use it from Insert ▸ Template.", name))
+    }
+    Kirigami.PromptDialog {
+        id: saveTemplateDialog
+        property string path: ""
+        title: i18nc("@title:dialog", "Save Page as Template")
+        standardButtons: Kirigami.Dialog.Save | Kirigami.Dialog.Cancel
+        preferredWidth: Kirigami.Units.gridUnit * 26
+        onOpened: { saveTemplateName.forceActiveFocus(); saveTemplateName.selectAll() }
+        onAccepted: root.saveTemplate()
+        ColumnLayout {
+            QQC2.Label { text: i18n("Template name") }
+            QQC2.TextField {
+                id: saveTemplateName
+                objectName: "templateName"
+                Layout.fillWidth: true
+                onAccepted: saveTemplateDialog.accept()
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                visible: lib.templates.some(t => !t.builtin && t.name.toLowerCase() === saveTemplateName.text.trim().toLowerCase())
+                text: i18n("This replaces your template with the same name.")
+                color: Kirigami.Theme.neutralTextColor
+                wrapMode: Text.Wrap
+            }
+            QQC2.Label { text: i18n("Title for new pages (optional)"); Layout.topMargin: Kirigami.Units.smallSpacing }
+            QQC2.TextField {
+                id: saveTemplateTitle
+                objectName: "templateTitle"
+                Layout.fillWidth: true
+                placeholderText: i18n("e.g. Standup {{date}}")
+                onAccepted: saveTemplateDialog.accept()
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                Layout.preferredWidth: Kirigami.Units.gridUnit * 24
+                wrapMode: Text.Wrap
+                opacity: 0.7
+                font: Kirigami.Theme.smallFont
+                text: i18n("Everything on the page comes along: text, tables, pictures, ink and the page look. In the title and the text, {{date}}, {{time}}, {{weekday}}, {{week}}, {{title}}, {{section}} and {{notebook}} are filled in when a page is made. Dates can have a format and an offset: {{date:yyyy-MM-dd}}, {{date+1:dddd}}.")
+            }
+        }
+    }
+    TemplatePicker {
+        id: templatePicker
+        library: lib
+        onPicked: (templateId) => root.createFromTemplate(templateId)
+    }
+
+    // ---- daily notes ----
+    // Title presets (Qt date formats; "" = the locale's long date). Custom formats are typed in Settings.
+    readonly property var dailyTitleFormats: [
+        { key: "", label: i18nc("@item:inlistbox daily note title, %1 = example", "Long date (%1)", new Date().toLocaleDateString(Qt.locale(), Locale.LongFormat)) },
+        { key: "yyyy-MM-dd", label: Qt.formatDate(new Date(), "yyyy-MM-dd") },
+        { key: "ddd d MMM yyyy", label: Qt.locale().toString(new Date(), "ddd d MMM yyyy") },
+        { key: "dddd d MMMM", label: Qt.locale().toString(new Date(), "dddd d MMMM") }
+    ]
+    function isoDate(d) {
+        return d.getFullYear() + "-" + String(d.getMonth() + 1).padStart(2, "0") + "-" + String(d.getDate()).padStart(2, "0")
+    }
+    // The section daily notes go in (made in the current notebook the first time if none is set or it's gone).
+    function dailySection() {
+        if (settings.dailySectionId.length > 0 && lib.pathForId(settings.dailySectionId).length > 0)
+            return settings.dailySectionId
+        const id = lib.ensureSection(currentIndex(), i18nc("default section name", "Daily Notes"))
+        if (id.length > 0)
+            settings.dailySectionId = id
+        return id
+    }
+    // Opens the daily note for a date (yyyy-MM-dd; "" = today), making it if needed. `sectionId` defaults to the setting.
+    function openDaily(iso, sectionId) {
+        if (pageDoc.dirty) pageDoc.save()
+        const sec = sectionId && sectionId.length > 0 ? sectionId : dailySection()
+        const idx = lib.dailyPage(sec, iso && iso.length > 0 ? iso : isoDate(new Date()), true,
+                                  settings.dailyTitleFormat, settings.dailyTemplate)
+        if (idx.valid) {
+            open(idx)
+            refreshDailyDates()
+        }
+    }
+    // dates with notes in the open daily note's section (for ‹ › and the calendar)
+    property var dailyDates: []
+    function refreshDailyDates() {
+        dailyDates = pageDoc.daily.length > 0 ? lib.dailyDates(lib.idAt(lib.sectionOf(currentIndex()))) : []
+    }
+    Connections {
+        target: pageDoc
+        function onLoadedChanged() { root.refreshDailyDates() }
+    }
+    function openDailySibling(iso) {
+        openDaily(iso, lib.idAt(lib.sectionOf(currentIndex())))
+    }
+    function showDailyCalendar(item) {
+        const sec = pageDoc.daily.length > 0 ? lib.idAt(lib.sectionOf(currentIndex())) : dailySection()
+        dailyCalendar.sectionId = sec
+        dailyCalendar.dates = lib.dailyDates(sec)
+        dailyCalendar.current = pageDoc.daily
+        dailyCalendar.parent = item || root.contentItem
+        dailyCalendar.x = 0
+        dailyCalendar.y = item ? item.height : 0
+        dailyCalendar.show(pageDoc.daily)
+    }
+    DailyCalendar {
+        id: dailyCalendar
+        property string sectionId: ""
+        onPicked: (iso) => root.openDaily(iso, sectionId)
+    }
+
     function newPage(asSubpage) {
         let cur = currentIndex()
         let parent = asSubpage && lib.kindAt(cur) === Library.Page ? cur : lib.sectionOf(cur)
@@ -965,6 +1122,20 @@ Kirigami.ApplicationWindow {
             text: i18nc("@action:inmenu", "Promote Subpage")
             icon.name: "format-indent-less"
             onTriggered: root.setPageLevel(nodeMenu.path, -1)
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind === Library.Page
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "Save as Template…")
+            icon.name: "document-save-as-template"
+            onTriggered: root.askSaveTemplate(nodeMenu.path)
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind === Library.Section
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "New Page from Template…")
+            icon.name: "document-new-from-template"
+            onTriggered: { root.open(lib.indexForPath(nodeMenu.path)); root.newPageFromTemplate(false) }
         }
         QQC2.MenuItem {
             visible: nodeMenu.kind === Library.Page
@@ -1221,6 +1392,20 @@ Kirigami.ApplicationWindow {
                 onTriggered: root.newPage(true)
             },
             Kirigami.Action {
+                text: i18nc("@action:inmenu", "New Page from Template…")
+                icon.name: "document-new-from-template"
+                shortcut: "Ctrl+Alt+N"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                onTriggered: root.newPageFromTemplate(false)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Today's Daily Note")
+                icon.name: "view-calendar-day"
+                shortcut: "Ctrl+Shift+D"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                onTriggered: root.openDaily("")
+            },
+            Kirigami.Action {
                 text: i18nc("@action:button", "New Section")
                 // shown in the header only if enabled in Settings; otherwise in the ⋮ menu (shortcuts always work)
                 displayHint: settings.headerNewButtons ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.AlwaysHide
@@ -1241,6 +1426,13 @@ Kirigami.ApplicationWindow {
                 displayHint: Kirigami.DisplayHint.AlwaysHide
                 enabled: pageDoc.loaded
                 onTriggered: root.askRename(pageDoc.path)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Save Page as Template…")
+                icon.name: "document-save-as-template"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: pageDoc.loaded
+                onTriggered: root.askSaveTemplate(pageDoc.path)
             },
             Kirigami.Action {
                 text: i18nc("@action:inmenu", "Copy Link to Page")

@@ -2,6 +2,7 @@
 // Library: the notebook → section → page tree, read from a folder on disk.
 #pragma once
 #include <QAbstractItemModel>
+#include <QDate>
 #include <QFileSystemWatcher>
 #include <QJsonArray>
 #include <QTimer>
@@ -24,6 +25,9 @@ class Library : public QAbstractItemModel
     // Pages changed on two devices at once, waiting for a decision: [{pageId, path, version, title, label}].
     // `version` is the other copy, kept in the page's history (see PageHistory::storeConflict).
     Q_PROPERTY(QVariantList conflicts READ conflicts NOTIFY conflictsChanged)
+    // Page templates: the built-in presets, then the user's own (<library>/_templates/), by name:
+    // [{id, name, description, builtin}].
+    Q_PROPERTY(QVariantList templates READ templates NOTIFY templatesChanged)
 public:
     // Group: a section group, a folder of sections (and further groups) inside a notebook.
     enum Kind { Notebook = 0, Section = 1, Page = 2, Group = 3 };
@@ -121,6 +125,34 @@ public:
     // Done with a conflict (merged, or ours kept): the other copy stays in history as a normal version.
     Q_INVOKABLE bool resolveConflict(const QString &versionFile);
 
+    // ---- templates (docs/FORMAT.md "Templates") ----
+    QVariantList templates() const;
+    // A template's page as it would come out ({title, objects, background}), placeholders expanded for `near`'s section.
+    Q_INVOKABLE QVariantMap templatePreview(const QString &templateId, const QModelIndex &near) const;
+    // A new page (in a section, or as a subpage of a page) made from a template ("" = blank). Empty title = the template's.
+    Q_INVOKABLE QModelIndex createPageFromTemplate(const QModelIndex &parent, const QString &templateId, const QString &title = {});
+    // Saves a page as a user template (ink and pictures come along). A template with the same name is replaced.
+    // `title` is the title new pages get (placeholders allowed). Returns the template id ("" on failure).
+    Q_INVOKABLE QString saveAsTemplate(const QString &pagePath, const QString &name, const QString &title);
+    Q_INVOKABLE bool renameTemplate(const QString &templateId, const QString &name);
+    // Deletes a user template (sections using it as their default go back to blank pages).
+    Q_INVOKABLE bool removeTemplate(const QString &templateId);
+    // The template new pages in the section containing `index` start from ("" = blank).
+    Q_INVOKABLE QString sectionTemplate(const QModelIndex &index) const;
+    Q_INVOKABLE bool setSectionTemplate(const QModelIndex &index, const QString &templateId);
+    Q_INVOKABLE QString templatesDir() const;
+    // Every section in library order: [{id, name, where ("Notebook › Group › Section"), path}]
+    Q_INVOKABLE QVariantList sectionList() const;
+
+    // ---- daily notes ----
+    // The id of a section called `name` in the notebook of `near` (created if there is none).
+    Q_INVOKABLE QString ensureSection(const QModelIndex &near, const QString &name);
+    // The dates (yyyy-MM-dd, sorted) that have a daily note in the section.
+    Q_INVOKABLE QStringList dailyDates(const QString &sectionId) const;
+    // The daily note for `isoDate` in the section; made (titled with `titleFormat`, from `templateId`) when `create`.
+    Q_INVOKABLE QModelIndex dailyPage(const QString &sectionId, const QString &isoDate, bool create,
+                                      const QString &titleFormat = {}, const QString &templateId = {});
+
     // Called when a PageDocument renamed its file after a title change.
     Q_INVOKABLE void pageRenamed(const QString &oldPath, const QString &newPath, const QString &title);
 
@@ -130,6 +162,7 @@ Q_SIGNALS:
     void errorOccurred(const QString &message);
     void watchingChanged();
     void conflictsChanged();
+    void templatesChanged();
     // The tree changed on disk (another device): the model was reset. Find the open page again by id.
     void externallyChanged();
     // Files changed on disk (structure or not): search etc. should catch up.
@@ -141,6 +174,8 @@ private:
     struct Node {
         Kind kind = Notebook;
         QString id, name, path, color, parentPageId, created;
+        QString templateId; // sections: default template for new pages
+        QString daily;      // pages: the date of a daily note (yyyy-MM-dd)
         Node *parent = nullptr;
         std::vector<std::unique_ptr<Node>> children;
         int row() const;
@@ -159,6 +194,13 @@ private:
     Node *findByPath(Node *from, const QString &path) const;
     static Node *ancestor(Node *n, Kind kind);
     bool appendToOrder(const QString &jsonPath, const QString &key, const QString &id);
+    // createPage with extra page keys (background, daily …) merged into the new file
+    QModelIndex createPageWith(const QModelIndex &parent, const QString &title, const QJsonArray &objects, const QJsonObject &extra);
+    // A template's page JSON (built-in or user); `file` gets the user template's path.
+    QJsonObject templateJson(const QString &templateId, QString *file = nullptr) const;
+    QModelIndex createFromTemplate(const QModelIndex &parent, const QString &templateId, const QString &title, const QDate &date,
+                                   const QJsonObject &extra);
+    Node *findById(Node *from, const QString &id) const;
     bool writeOrder(Node *notebookOrSection);
     bool setPageParent(Node *page, const QString &parentId);
     std::unique_ptr<Node> detach(Node *n);

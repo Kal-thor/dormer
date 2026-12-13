@@ -8,6 +8,7 @@ set(DORMER_CORE_SOURCES
     core/pagehistory.cpp core/pagehistory.h
     core/syncmerge.cpp core/syncmerge.h
     core/tags.cpp core/tags.h
+    core/templates.cpp core/templates.h
     core/links.cpp core/links.h
     core/styledtext.cpp core/styledtext.h
     core/printout.cpp core/printout.h
@@ -39,6 +40,9 @@ qt_add_qml_module(dormer
         qml/FontButton.qml
         qml/SizeButton.qml
         qml/TagsDialog.qml
+        qml/TemplatePicker.qml
+        qml/TemplatePreview.qml
+        qml/DailyCalendar.qml
         qml/HistoryTimeline.qml
         qml/NavList.qml
         qml/SectionTabs.qml

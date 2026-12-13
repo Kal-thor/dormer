@@ -5,6 +5,7 @@
 #include "tags.h"
 #include "syncmerge.h"
 #include "pagehistory.h"
+#include "templates.h"
 
 #include <QCryptographicHash>
 #include <QJsonDocument>
@@ -238,7 +239,7 @@ QByteArray Library::digestOf(const Node *top) const
     static const bool debug = qEnvironmentVariableIsSet("DORMER_DEBUG_SYNC");
     const std::function<void(const Node *)> walk = [&](const Node *n) {
         const QString line = QString::number(n->kind) + u'|' + n->id + u'|' + n->name + u'|' + n->path + u'|' + n->color
-            + u'|' + n->parentPageId + u'|' + n->created + u'\n';
+            + u'|' + n->parentPageId + u'|' + n->created + u'|' + n->templateId + u'|' + n->daily + u'\n';
         h.addData(line.toUtf8());
         if (debug)
             qInfo().noquote() << "digest" << line.trimmed();
@@ -291,6 +292,7 @@ void Library::rescan()
         reload();
         Q_EMIT tagDefinitionsChanged();
         Q_EMIT externallyChanged();
+        Q_EMIT templatesChanged();
     } else {
         watchFolders(); // new folders may have appeared (or been replaced)
         if (resolved > 0)
@@ -529,6 +531,7 @@ std::unique_ptr<Library::Node> Library::loadSection(const QString &dir) const
     sec->id = json.value(u"id"_s).toString();
     sec->name = json.value(u"name"_s).toString(QFileInfo(dir).fileName());
     sec->color = json.value(u"color"_s).toString();
+    sec->templateId = json.value(u"template"_s).toString();
 
     const QDir d(dir);
     std::vector<std::unique_ptr<Node>> pages;
@@ -546,6 +549,7 @@ std::unique_ptr<Library::Node> Library::loadSection(const QString &dir) const
             p->name = kUntitledPage;
         p->parentPageId = pj.value(u"parent"_s).toString();
         p->created = pj.value(u"created"_s).toString();
+        p->daily = pj.value(u"daily"_s).toString();
         pages.push_back(std::move(p));
     }
     sortByOrder(pages, json.value(u"pages"_s).toArray(), [](const Node &n) { return n.created; });
@@ -695,10 +699,18 @@ QModelIndex Library::createSection(const QModelIndex &inContainer, const QString
 
 QModelIndex Library::createPage(const QModelIndex &parent, const QString &title)
 {
-    return createPage(parent, title, QJsonArray());
+    // a section can have a default template for its new pages
+    if (Node *sec = ancestor(nodeAt(parent), Section); sec && !sec->templateId.isEmpty() && !templateJson(sec->templateId).isEmpty())
+        return createFromTemplate(parent, sec->templateId, title, QDate::currentDate(), {});
+    return createPageWith(parent, title, QJsonArray(), {});
 }
 
 QModelIndex Library::createPage(const QModelIndex &parent, const QString &title, const QJsonArray &objects)
+{
+    return createPageWith(parent, title, objects, {});
+}
+
+QModelIndex Library::createPageWith(const QModelIndex &parent, const QString &title, const QJsonArray &objects, const QJsonObject &extra)
 {
     Node *p = nodeAt(parent);
     if (!p)
@@ -715,13 +727,16 @@ QModelIndex Library::createPage(const QModelIndex &parent, const QString &title,
     page->path = QDir::cleanPath(sec->path + u'/' + Storage::pageFileName(page->name, page->id));
     page->parentPageId = p->kind == Page ? p->id : QString();
     page->created = Storage::nowIso();
-    const QJsonObject json{{u"format"_s, QLatin1String(Storage::PageFormat)},
+    page->daily = extra.value(u"daily"_s).toString();
+    QJsonObject json{{u"format"_s, QLatin1String(Storage::PageFormat)},
                            {u"id"_s, page->id},
                            {u"title"_s, title.trimmed()},
                            {u"created"_s, page->created},
                            {u"modified"_s, page->created},
                            {u"parent"_s, page->parentPageId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(page->parentPageId)},
                            {u"objects"_s, objects}};
+    for (auto it = extra.begin(); it != extra.end(); ++it)
+        json.insert(it.key(), it.value());
     QString err;
     if (!Storage::writeJson(page->path, json, &err)) {
         Q_EMIT errorOccurred(err);
@@ -1422,4 +1437,328 @@ void Library::pageRenamed(const QString &oldPath, const QString &newPath, const 
     n->name = title.trimmed().isEmpty() ? kUntitledPage : title.trimmed();
     const QModelIndex idx = indexOf(n);
     Q_EMIT dataChanged(idx, idx);
+}
+
+
+// ---- templates ----
+QString Library::templatesDir() const
+{
+    return m_rootPath + u'/' + QLatin1String(Templates::Dir);
+}
+
+QVariantList Library::templates() const
+{
+    QVariantList out = Templates::builtinList();
+    QList<QVariantMap> mine;
+    const QDir dir(templatesDir());
+    for (const QString &entry : dir.entryList({u"*"_s + QLatin1String(Storage::PageSuffix)}, QDir::Files, QDir::Name)) {
+        const QJsonObject j = Storage::readJson(dir.filePath(entry));
+        const QString id = j.value(u"id"_s).toString();
+        if (id.isEmpty())
+            continue;
+        const QJsonObject t = j.value(u"template"_s).toObject();
+        mine.append(QVariantMap{{u"id"_s, id},
+                                {u"name"_s, t.value(u"name"_s).toString(j.value(u"title"_s).toString())},
+                                {u"description"_s, t.value(u"description"_s).toString()},
+                                {u"builtin"_s, false}});
+    }
+    std::sort(mine.begin(), mine.end(), [](const QVariantMap &a, const QVariantMap &b) {
+        return a.value(u"name"_s).toString().localeAwareCompare(b.value(u"name"_s).toString()) < 0;
+    });
+    for (const QVariantMap &m : mine)
+        out.append(m);
+    return out;
+}
+
+QJsonObject Library::templateJson(const QString &templateId, QString *file) const
+{
+    if (templateId.isEmpty())
+        return {};
+    if (Templates::isBuiltin(templateId))
+        return Templates::builtin(templateId);
+    const QDir dir(templatesDir());
+    for (const QString &entry : dir.entryList({u"*"_s + QLatin1String(Storage::PageSuffix)}, QDir::Files)) {
+        // files are named "<name>~<last 8 of id>.page.json": check the cheap part first
+        if (!entry.contains(templateId.right(8), Qt::CaseInsensitive))
+            continue;
+        const QJsonObject j = Storage::readJson(dir.filePath(entry));
+        if (j.value(u"id"_s).toString() == templateId) {
+            if (file)
+                *file = dir.filePath(entry);
+            return j;
+        }
+    }
+    return {};
+}
+
+QVariantMap Library::templatePreview(const QString &templateId, const QModelIndex &near) const
+{
+    const QJsonObject tpl = templateJson(templateId);
+    if (tpl.isEmpty())
+        return {};
+    Templates::Context ctx;
+    Node *n = nodeAt(near);
+    if (Node *sec = ancestor(n, Section))
+        ctx.section = sec->name;
+    if (Node *nb = ancestor(n, Notebook))
+        ctx.notebook = nb->name;
+    return Templates::instantiate(tpl, ctx).toVariantMap();
+}
+
+QModelIndex Library::createFromTemplate(const QModelIndex &parent, const QString &templateId, const QString &title, const QDate &date,
+                                        const QJsonObject &extra)
+{
+    QString file;
+    const QJsonObject tpl = templateJson(templateId, &file);
+    if (tpl.isEmpty())
+        return createPageWith(parent, title, QJsonArray(), extra);
+    Templates::Context ctx;
+    ctx.date = date;
+    ctx.title = title;
+    Node *n = nodeAt(parent);
+    if (Node *sec = ancestor(n, Section))
+        ctx.section = sec->name;
+    if (Node *nb = ancestor(n, Notebook))
+        ctx.notebook = nb->name;
+    const QJsonObject made = Templates::instantiate(tpl, ctx);
+    QJsonObject keys = extra;
+    if (made.contains(u"background"_s))
+        keys.insert(u"background"_s, made.value(u"background"_s));
+    const QModelIndex idx = createPageWith(parent, made.value(u"title"_s).toString(), made.value(u"objects"_s).toArray(), keys);
+    if (idx.isValid() && !file.isEmpty()) {
+        const QString path = nodeAt(idx)->path;
+        // pictures the template uses, and its ink
+        Storage::copyPageAssets(path, templatesDir(), Storage::notebookRootFor(path));
+        const QString ink = Storage::inkPathFor(file);
+        if (QFile::exists(ink))
+            QFile::copy(ink, Storage::inkPathFor(path));
+    }
+    return idx;
+}
+
+QModelIndex Library::createPageFromTemplate(const QModelIndex &parent, const QString &templateId, const QString &title)
+{
+    return createFromTemplate(parent, templateId, title, QDate::currentDate(), {});
+}
+
+QString Library::saveAsTemplate(const QString &pagePath, const QString &name, const QString &title)
+{
+    const QString display = name.trimmed();
+    bool ok = false;
+    const QJsonObject page = Storage::readJson(pagePath, &ok);
+    if (!ok || display.isEmpty())
+        return {};
+    // same name: replace that template
+    for (const QVariant &v : templates()) {
+        const QVariantMap m = v.toMap();
+        if (!m.value(u"builtin"_s).toBool() && m.value(u"name"_s).toString().compare(display, Qt::CaseInsensitive) == 0)
+            removeTemplate(m.value(u"id"_s).toString());
+    }
+    QDir dir(templatesDir());
+    if (!dir.exists() && !QDir().mkpath(dir.path()))
+        return {};
+    QJsonObject tpl;
+    tpl.insert(u"format"_s, QLatin1String(Storage::PageFormat));
+    const QString id = Ulid::generate();
+    tpl.insert(u"id"_s, id);
+    tpl.insert(u"title"_s, title.trimmed());
+    tpl.insert(u"created"_s, Storage::nowIso());
+    tpl.insert(u"parent"_s, QJsonValue(QJsonValue::Null));
+    tpl.insert(u"objects"_s, page.value(u"objects"_s).toArray());
+    if (page.contains(u"background"_s))
+        tpl.insert(u"background"_s, page.value(u"background"_s));
+    tpl.insert(u"template"_s, QJsonObject{{u"name"_s, display}});
+    const QString file = dir.filePath(Storage::pageFileName(display, id));
+    QString err;
+    if (!Storage::writeJson(file, tpl, &err)) {
+        Q_EMIT errorOccurred(err);
+        return {};
+    }
+    Storage::copyPageAssets(file, Storage::notebookRootFor(pagePath), dir.path());
+    const QString ink = Storage::inkPathFor(pagePath);
+    if (QFile::exists(ink))
+        QFile::copy(ink, Storage::inkPathFor(file));
+    Q_EMIT templatesChanged();
+    return id;
+}
+
+bool Library::renameTemplate(const QString &templateId, const QString &name)
+{
+    QString file;
+    QJsonObject j = templateJson(templateId, &file);
+    if (file.isEmpty() || name.trimmed().isEmpty())
+        return false;
+    QJsonObject t = j.value(u"template"_s).toObject();
+    t.insert(u"name"_s, name.trimmed());
+    j.insert(u"template"_s, t);
+    if (!Storage::writeJson(file, j))
+        return false;
+    const QString to = QFileInfo(file).dir().filePath(Storage::pageFileName(name.trimmed(), templateId));
+    if (to != file)
+        Storage::movePageFiles(file, to);
+    Q_EMIT templatesChanged();
+    return true;
+}
+
+bool Library::removeTemplate(const QString &templateId)
+{
+    QString file;
+    templateJson(templateId, &file);
+    if (file.isEmpty())
+        return false;
+    Storage::removePageFiles(file); // its pictures stay in _templates/_assets (other templates may share them)
+    // sections that used it make blank pages again
+    const std::function<void(Node *)> clear = [&](Node *n) {
+        if (n->kind == Section && n->templateId == templateId)
+            setSectionTemplate(indexOf(n), QString());
+        for (auto &c : n->children)
+            if (c->kind != Page)
+                clear(c.get());
+    };
+    clear(m_root.get());
+    Q_EMIT templatesChanged();
+    return true;
+}
+
+QString Library::sectionTemplate(const QModelIndex &index) const
+{
+    Node *sec = ancestor(nodeAt(index), Section);
+    return sec ? sec->templateId : QString();
+}
+
+bool Library::setSectionTemplate(const QModelIndex &index, const QString &templateId)
+{
+    Node *sec = ancestor(nodeAt(index), Section);
+    if (!sec)
+        return false;
+    const QString file = sec->path + u'/' + QLatin1String(Storage::SectionFile);
+    QJsonObject json = Storage::readJson(file);
+    if (templateId.isEmpty())
+        json.remove(u"template"_s);
+    else
+        json.insert(u"template"_s, templateId);
+    QString err;
+    if (!Storage::writeJson(file, json, &err)) {
+        Q_EMIT errorOccurred(err);
+        return false;
+    }
+    sec->templateId = templateId;
+    return true;
+}
+
+// ---- daily notes ----
+Library::Node *Library::findById(Node *from, const QString &id) const
+{
+    if (id.isEmpty())
+        return nullptr;
+    if (from != m_root.get() && from->id == id)
+        return from;
+    for (auto &c : from->children)
+        if (Node *n = findById(c.get(), id))
+            return n;
+    return nullptr;
+}
+
+QString Library::ensureSection(const QModelIndex &near, const QString &name)
+{
+    Node *nb = ancestor(nodeAt(near), Notebook);
+    if (!nb && !m_root->children.empty())
+        nb = m_root->children.front().get();
+    if (!nb)
+        nb = nodeAt(createNotebook(u"My Notebook"_s));
+    if (!nb)
+        return {};
+    const std::function<Node *(Node *)> find = [&](Node *n) -> Node * {
+        for (auto &c : n->children) {
+            if (c->kind == Section && c->name.compare(name, Qt::CaseInsensitive) == 0)
+                return c.get();
+            if (c->kind == Group)
+                if (Node *f = find(c.get()))
+                    return f;
+        }
+        return nullptr;
+    };
+    if (Node *sec = find(nb))
+        return sec->id;
+    Node *made = nodeAt(createSection(indexOf(nb), name));
+    return made ? made->id : QString();
+}
+
+QStringList Library::dailyDates(const QString &sectionId) const
+{
+    QStringList out;
+    Node *sec = findById(m_root.get(), sectionId);
+    if (!sec || sec->kind != Section)
+        return out;
+    const std::function<void(Node *)> walk = [&](Node *n) {
+        for (auto &c : n->children) {
+            if (!c->daily.isEmpty())
+                out.append(c->daily);
+            walk(c.get());
+        }
+    };
+    walk(sec);
+    out.sort();
+    out.removeDuplicates();
+    return out;
+}
+
+QModelIndex Library::dailyPage(const QString &sectionId, const QString &isoDate, bool create, const QString &titleFormat,
+                               const QString &templateId)
+{
+    Node *sec = findById(m_root.get(), sectionId);
+    const QDate date = QDate::fromString(isoDate, Qt::ISODate);
+    if (!sec || sec->kind != Section || !date.isValid())
+        return {};
+    const std::function<Node *(Node *)> find = [&](Node *n) -> Node * {
+        for (auto &c : n->children) {
+            if (c->daily == isoDate)
+                return c.get();
+            if (Node *f = find(c.get()))
+                return f;
+        }
+        return nullptr;
+    };
+    if (Node *page = find(sec))
+        return indexOf(page);
+    if (!create)
+        return {};
+    const QString title = Templates::dailyTitle(date, titleFormat);
+    const QModelIndex idx = createFromTemplate(indexOf(sec), templateId, title, date, QJsonObject{{u"daily"_s, isoDate}});
+    if (!idx.isValid())
+        return {};
+    // keep the section in date order: put it before the first later daily note (top level only)
+    Node *made = nodeAt(idx);
+    QString before;
+    for (auto &c : sec->children)
+        if (c.get() != made && !c->daily.isEmpty() && c->daily > isoDate) {
+            before = c->path;
+            break;
+        }
+    if (!before.isEmpty()) {
+        const QString path = made->path;
+        if (placePageBefore(path, before))
+            return indexForPath(path);
+    }
+    return idx;
+}
+
+QVariantList Library::sectionList() const
+{
+    QVariantList out;
+    const std::function<void(Node *)> walk = [&](Node *n) {
+        for (auto &c : n->children) {
+            if (c->kind == Section) {
+                const QString where = whereOf(c.get());
+                out.append(QVariantMap{{u"id"_s, c->id},
+                                       {u"name"_s, c->name},
+                                       {u"where"_s, where.isEmpty() ? c->name : where + u"  ›  "_s + c->name},
+                                       {u"path"_s, c->path}});
+            } else if (c->kind != Page) {
+                walk(c.get());
+            }
+        }
+    };
+    walk(m_root.get());
+    return out;
 }

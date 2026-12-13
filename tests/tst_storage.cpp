@@ -3,6 +3,7 @@
 #include "pagedocument.h"
 #include "searchindex.h"
 #include "tags.h"
+#include "templates.h"
 #include "links.h"
 #include "printout.h"
 #include "nodelistmodel.h"
@@ -1065,6 +1066,145 @@ private Q_SLOTS:
         QCOMPARE(d.rowCount(), 1);
         // not a PDF
         QVERIFY(!d.isPrintable(QUrl::fromLocalFile(dir.path() + u"/x.png"_s)));
+    }
+
+
+    void templatesAndDaily()
+    {
+        // placeholders
+        Templates::Context ctx;
+        ctx.locale = QLocale(QLocale::English, QLocale::UnitedKingdom);
+        ctx.date = QDate(2026, 12, 12);
+        ctx.time = QTime(9, 5);
+        ctx.title = u"Standup"_s;
+        ctx.section = u"Meetings"_s;
+        QCOMPARE(Templates::expand(u"{{date:yyyy-MM-dd}} {{date+1:ddd}} {{date - 7:d MMM}}"_s, ctx), u"2026-12-12 Sun 5 Dec"_s);
+        QCOMPARE(Templates::expand(u"{{weekday}}, week {{week}}, {{time:HH:mm}}, {{title}} in {{section}}"_s, ctx),
+                 u"Saturday, week 50, 09:05, Standup in Meetings"_s);
+        QCOMPARE(Templates::expand(u"{{nope}} {{ date : yyyy }} {not}"_s, ctx), u"{{nope}} 2026 {not}"_s);
+        QVERIFY(!Templates::expand(u"{{date}}"_s, ctx).contains(u"{{"_s));
+
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        QCOMPARE(lib.templates().size(), Templates::builtinList().size());
+        const QModelIndex nb = lib.createNotebook(u"NB"_s);
+        const QModelIndex sec = lib.createSection(nb, u"Meetings"_s);
+
+        // a built-in: placeholders expanded, fresh ids, table rows
+        const QModelIndex m = lib.createPageFromTemplate(sec, u"builtin:meeting"_s);
+        QVERIFY(m.isValid());
+        QVERIFY(lib.nameAt(m).startsWith(u"Meeting "_s));
+        QVERIFY(!lib.nameAt(m).contains(u"{{"_s));
+        QJsonObject pj = Storage::readJson(lib.pathAt(m));
+        QVERIFY(pj.value(u"objects"_s).toArray().at(0).toObject().value(u"md"_s).toString().contains(u"## Agenda"_s));
+        QVERIFY(!pj.value(u"objects"_s).toArray().at(0).toObject().value(u"id"_s).toString().isEmpty());
+        QVERIFY(!pj.contains(u"template"_s));
+        const QModelIndex w = lib.createPageFromTemplate(sec, u"builtin:weekly"_s, u"My week"_s);
+        QCOMPARE(lib.nameAt(w), u"My week"_s);
+        QCOMPARE(Storage::readJson(lib.pathAt(w)).value(u"objects"_s).toArray().at(1).toObject().value(u"rows"_s).toArray().size(), 8);
+
+        // save a page (text with placeholders, a picture, ink, a look) as a template
+        const QString src = lib.pathAt(lib.createPage(sec, u"Retro"_s));
+        {
+            PageDocument d;
+            d.setPath(src);
+            d.setMarkdown(d.addTextBox(48, 140), u"Retro for {{section}} on {{date:yyyy-MM-dd}}"_s);
+            QVERIFY(!d.addImageData(QByteArray("template picture bytes"), u"png"_s, QSize(4, 4), 300, 140).isEmpty());
+            PageDocument::Stroke s;
+            s.tool = u"pen"_s;
+            s.color = QColor(u"#000000"_s);
+            s.width = 2;
+            s.pts = {1, 1, 0.5f, 0, 5, 5, 0.5f, 10};
+            d.addStroke(s);
+            d.setBackground(QVariantMap{{u"pattern"_s, u"grid"_s}});
+            QVERIFY(d.save());
+        }
+        QSignalSpy changed(&lib, &Library::templatesChanged);
+        const QString tid = lib.saveAsTemplate(src, u"Retro"_s, u"Retro {{date:d MMM}}"_s);
+        QVERIFY(!tid.isEmpty());
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(lib.templates().size(), Templates::builtinList().size() + 1);
+        QCOMPARE(lib.templates().last().toMap().value(u"name"_s).toString(), u"Retro"_s);
+        QVERIFY(QDir(dir.path() + u"/_templates/_assets"_s).entryList(QDir::Files).size() == 1);
+        lib.reload();
+        QCOMPARE(lib.rowCount(), 1); // _templates is not a notebook
+
+        // in another notebook: the picture is copied there, ink comes along, look kept
+        const QModelIndex nb2 = lib.createNotebook(u"Other"_s);
+        const QModelIndex sec2 = lib.createSection(nb2, u"S2"_s);
+        const QModelIndex made = lib.createPageFromTemplate(sec2, tid);
+        QVERIFY(made.isValid());
+        const QString madePath = lib.pathAt(made);
+        QVERIFY(lib.nameAt(made).startsWith(u"Retro "_s));
+        pj = Storage::readJson(madePath);
+        QCOMPARE(pj.value(u"background"_s).toObject().value(u"pattern"_s).toString(), u"grid"_s);
+        const QJsonArray objs = pj.value(u"objects"_s).toArray();
+        QCOMPARE(objs.size(), 2);
+        QString md, srcAsset;
+        for (const QJsonValue &v : objs) {
+            if (v.toObject().value(u"type"_s) == u"text"_s)
+                md = v.toObject().value(u"md"_s).toString();
+            else
+                srcAsset = v.toObject().value(u"src"_s).toString();
+        }
+        QCOMPARE(md, u"Retro for S2 on "_s + QDate::currentDate().toString(u"yyyy-MM-dd"_s));
+        QVERIFY(QFile::exists(lib.pathAt(nb2) + u'/' + srcAsset));
+        QVERIFY(QFile::exists(Storage::inkPathFor(madePath)));
+
+        // section default template; replacing by name; removing clears the default
+        QVERIFY(lib.setSectionTemplate(sec2, tid));
+        QCOMPARE(lib.sectionTemplate(made), tid);
+        const QModelIndex plain = lib.createPage(sec2, QString());
+        QVERIFY(lib.nameAt(plain).startsWith(u"Retro "_s));
+        {
+            Library again;
+            again.setRootPath(dir.path());
+            QCOMPARE(again.sectionTemplate(again.indexForPath(lib.pathAt(sec2))), tid);
+        }
+        const QString tid2 = lib.saveAsTemplate(src, u"retro"_s, QString());
+        QVERIFY(tid2 != tid);
+        QCOMPARE(lib.templates().size(), Templates::builtinList().size() + 1); // replaced
+        QCOMPARE(lib.sectionTemplate(sec2), QString()); // the old one is gone
+        QVERIFY(lib.renameTemplate(tid2, u"Retrospective"_s));
+        QCOMPARE(lib.templates().last().toMap().value(u"name"_s).toString(), u"Retrospective"_s);
+        QVERIFY(lib.templatePreview(tid2, sec).value(u"objects"_s).toList().size() == 2);
+        QVERIFY(lib.removeTemplate(tid2));
+        QCOMPARE(lib.templates().size(), Templates::builtinList().size());
+        QCOMPARE(lib.createPage(sec2, u"Blank"_s).isValid(), true);
+
+        // daily notes: found by date, made once, kept in date order, survive reload
+        const QString journal = lib.ensureSection(sec, u"Journal"_s);
+        QVERIFY(!journal.isEmpty());
+        QCOMPARE(lib.ensureSection(m, u"journal"_s), journal);
+        QVERIFY(!lib.dailyPage(journal, u"2026-12-12"_s, false).isValid());
+        const QModelIndex d12 = lib.dailyPage(journal, u"2026-12-12"_s, true, u"yyyy-MM-dd ddd"_s, u"builtin:daily"_s);
+        QVERIFY(d12.isValid());
+        QVERIFY(lib.nameAt(d12).startsWith(u"2026-12-12 "_s));
+        const QString d12Path = lib.pathAt(d12);
+        QCOMPARE(Storage::readJson(d12Path).value(u"daily"_s).toString(), u"2026-12-12"_s);
+        QVERIFY(Storage::readJson(d12Path).value(u"objects"_s).toArray().at(0).toObject().value(u"md"_s).toString().contains(u"focus"_s));
+        QCOMPARE(lib.pathAt(lib.dailyPage(journal, u"2026-12-12"_s, true)), d12Path); // not twice
+        lib.dailyPage(journal, u"2026-12-14"_s, true);
+        const QModelIndex d10 = lib.dailyPage(journal, u"2026-12-10"_s, true, QString(), u"builtin:daily"_s);
+        QVERIFY(d10.isValid());
+        QCOMPARE(lib.dailyDates(journal), (QStringList{u"2026-12-10"_s, u"2026-12-12"_s, u"2026-12-14"_s}));
+        const QModelIndex jsec = lib.indexForPath(lib.pathForId(journal));
+        QCOMPARE(lib.rowCount(jsec), 3);
+        QCOMPARE(Storage::readJson(lib.pathAt(lib.index(0, 0, jsec))).value(u"daily"_s).toString(), u"2026-12-10"_s);
+        // the date survives a title change and a reload
+        {
+            PageDocument d;
+            d.setPath(d12Path);
+            QCOMPARE(d.daily(), u"2026-12-12"_s);
+            d.setTitle(u"Big day"_s);
+            QVERIFY(d.save());
+            lib.pageRenamed(d12Path, d.path(), d.title());
+        }
+        Library again;
+        again.setRootPath(dir.path());
+        QCOMPARE(again.dailyDates(journal).size(), 3);
+        QCOMPARE(again.nameAt(again.dailyPage(journal, u"2026-12-12"_s, false)), u"Big day"_s);
     }
 
     void tags()

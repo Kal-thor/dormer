@@ -985,11 +985,82 @@ Item {
                     color: Kirigami.Theme.disabledTextColor
                     opacity: 0.6
                 }
-                QQC2.Label {
-                    text: canvas.document.created.toLocaleDateString(Qt.locale(), Locale.LongFormat) + "   "
-                        + canvas.document.created.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
-                    opacity: 0.7
-                    font: Kirigami.Theme.smallFont
+                RowLayout {
+                    id: dateRow
+                    spacing: Kirigami.Units.smallSpacing
+                    // daily notes: their own date, then ‹ previous · today · next › and a calendar
+                    readonly property string daily: canvas.document.daily
+                    readonly property var dates: canvas.app && daily.length > 0 ? canvas.app.dailyDates : []
+                    readonly property string prev: {
+                        let p = ""
+                        for (const d of dates)
+                            if (d < daily)
+                                p = d
+                        return p
+                    }
+                    readonly property string next: {
+                        for (const d of dates)
+                            if (d > daily)
+                                return d
+                        return ""
+                    }
+                    readonly property string today: canvas.app ? canvas.app.isoDate(new Date()) : ""
+                    function dayLabel(iso) {
+                        return Qt.locale().toString(new Date(iso + "T12:00:00"), "ddd d MMM")
+                    }
+                    QQC2.Label {
+                        id: dateLabel
+                        // a daily note titled with the long date doesn't need it twice
+                        visible: text !== canvas.document.title
+                        text: dateRow.daily.length > 0
+                            ? new Date(dateRow.daily + "T12:00:00").toLocaleDateString(Qt.locale(), Locale.LongFormat)
+                            : canvas.document.created.toLocaleDateString(Qt.locale(), Locale.LongFormat) + "   "
+                              + canvas.document.created.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+                        opacity: 0.7
+                        font: Kirigami.Theme.smallFont
+                    }
+                    Item { implicitWidth: Kirigami.Units.largeSpacing; visible: dailyNav.visible && dateLabel.visible }
+                    RowLayout {
+                        id: dailyNav
+                        objectName: "dailyNav"
+                        visible: dateRow.daily.length > 0 && !canvas.readOnly && canvas.app !== null
+                        spacing: 0
+                        component NavButton: QQC2.ToolButton {
+                            font: Kirigami.Theme.smallFont
+                            topPadding: 1
+                            bottomPadding: 1
+                            QQC2.ToolTip.visible: hovered && QQC2.ToolTip.text.length > 0
+                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        }
+                        NavButton {
+                            objectName: "dailyPrev"
+                            text: "‹ " + (dateRow.prev ? dateRow.dayLabel(dateRow.prev) : i18n("Previous"))
+                            enabled: dateRow.prev.length > 0
+                            QQC2.ToolTip.text: i18n("The daily note before this one")
+                            onClicked: canvas.app.openDailySibling(dateRow.prev)
+                        }
+                        NavButton {
+                            objectName: "dailyToday"
+                            text: i18n("Today")
+                            visible: dateRow.daily !== dateRow.today
+                            QQC2.ToolTip.text: i18n("Today's daily note (Ctrl+Shift+D)")
+                            onClicked: canvas.app.openDailySibling(dateRow.today)
+                        }
+                        NavButton {
+                            objectName: "dailyNext"
+                            text: (dateRow.next ? dateRow.dayLabel(dateRow.next) : i18n("Next")) + " ›"
+                            enabled: dateRow.next.length > 0
+                            QQC2.ToolTip.text: i18n("The daily note after this one")
+                            onClicked: canvas.app.openDailySibling(dateRow.next)
+                        }
+                        NavButton {
+                            id: calButton
+                            objectName: "dailyCalendar"
+                            icon.name: "view-calendar"
+                            QQC2.ToolTip.text: i18n("Pick a day")
+                            onClicked: canvas.app.showDailyCalendar(calButton)
+                        }
+                    }
                 }
             }
 

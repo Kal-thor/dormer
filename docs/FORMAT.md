@@ -7,6 +7,7 @@ that can be rebuilt at any time.
 ## Layout
 ```
 <library>/                          default: ~/Documents/Dormer (env DORMER_LIBRARY overrides)
+  _templates/                       page templates saved by the user (see "Templates"); _assets/ inside for their pictures
   library.json                      notebook order: {"format": "dormer-library/1", "notebooks": [ids], "tags": [{emoji, label}]}
                                     unlisted notebooks follow, by name; "tags" absent = the built-in tag set
   Work/                             a notebook is a folder with notebook.json
@@ -55,6 +56,7 @@ too. A trashed page records `trash.from` as the section's path relative to the n
   "pages": ["<page id>", "…"] }
 ```
 `pages` is the flat page order across all levels. Pages that aren't listed come after, sorted by `created`.
+Optional `template`: the id of the template new pages in this section start from (`builtin:…` or a user template id).
 
 ## *.page.json
 ```json
@@ -69,6 +71,7 @@ too. A trashed page records `trash.from` as the section's path relative to the n
 ```
 - `background` (optional) is the page's own look: `{"pattern": "plain|ruled|grid|dots", "spacing": 28,
   "paper": "theme|paper|white|night|custom", "paperColor": "#rrggbb"}`. If it's missing, the app default applies.
+- `daily` (optional) marks a daily note: its date, `"yyyy-MM-dd"`. The title is free; the date is what finds the note.
 - `trash` (only on pages inside `_trash/`) is `{"from": "<section folder>", "at": "<iso time>"}` and is used by restore.
   `notebook.json` and `section.json` get `trash: {at}` when they are trashed.
 - `parent` is the id of the parent page for a subpage, otherwise `null`. A subpage nests under its parent only if
@@ -186,3 +189,24 @@ A paragraph is tagged by one or more emoji at its start, after any heading, quot
 An emoji anywhere else in the line is just text. The tag *set* (names, order, Ctrl+2…9) lives in `library.json` →
 `tags`; a tag emoji that isn't in the set still counts and is shown by its emoji. The OneNote importer writes
 ⭐ ❓ ❗ and checkboxes the same way.
+
+## Templates
+A user template is an ordinary page file in `<library>/_templates/` (`<name>~<last 8 of id>.page.json`, with its
+`.ink.jsonl` next to it), plus `"template": {"name": "…", "description": "…"}`. Its pictures are copied into
+`_templates/_assets/` and copied again into the notebook of each page made from it. Built-in templates have ids
+`builtin:meeting|daily|todo|weekly|cornell` and live in the app, not on disk.
+
+Making a page from a template copies `objects` (fresh ids), `background` and the ink, and fills in placeholders in the
+title, text boxes (`md`) and table cells:
+
+| Placeholder | Becomes |
+|---|---|
+| `{{date}}` | the date in the locale's long format; for a daily note, that note's date |
+| `{{date:FORMAT}}` | the date in a Qt date format, e.g. `{{date:yyyy-MM-dd}}`, `{{date:ddd d MMM}}` |
+| `{{date+N}}`, `{{date-N:FORMAT}}` | N days later / earlier |
+| `{{time}}`, `{{time:HH:mm}}` | the current time |
+| `{{weekday}}`, `{{week}}`, `{{year}}` | weekday name, ISO week number, year |
+| `{{title}}`, `{{section}}`, `{{notebook}}` | the new page's title, its section and notebook names |
+
+Unknown placeholders are left as written. Empty list items and empty paragraphs in a template hold a single no-break
+space (U+00A0), because Markdown readers drop empty items; Dormer removes it from a line once something is typed there.

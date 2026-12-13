@@ -568,6 +568,28 @@ QQC2.ToolBar {
                     enabled: bar.pageOpen
                     onClicked: bar.app.newPage(true)
                 }
+                Btn {
+                    objectName: "ribbonTemplate"
+                    icon.name: "document-new-from-template"; text: i18n("Template")
+                    tip: i18n("New page from a template (Ctrl+Alt+N); save any page as one from ⋮ ▸ Save Page as Template…")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    onClicked: bar.app.newPageFromTemplate(false)
+                }
+                Sep {}
+                Btn {
+                    objectName: "ribbonDaily"
+                    icon.name: "view-calendar-day"; text: i18n("Daily Note")
+                    tip: i18n("Open today's daily note, made if needed (Ctrl+Shift+D)")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    onClicked: bar.app.openDaily("")
+                }
+                Btn {
+                    id: dailyCalBtn
+                    objectName: "ribbonDailyCalendar"
+                    icon.name: "view-calendar"; text: i18n("Pick a day")
+                    tip: i18n("Open the daily note for any day")
+                    onClicked: bar.app.showDailyCalendar(dailyCalBtn)
+                }
             }
 
             // Draw: tools, then the pen's colours and widths

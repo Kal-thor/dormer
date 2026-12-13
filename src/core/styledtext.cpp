@@ -346,6 +346,11 @@ QString toMarkdown(const QTextDocument *source)
     auto finish = [](QString md) {
         while (md.endsWith(u'\n'))
             md.chop(1);
+        // Templates keep empty list items and lines with a no-break space (Qt's reader drops truly empty ones).
+        // Once something is typed there it isn't needed any more.
+        static const QRegularExpression placeholder(uR"((^|\n)([ \t]*(?:(?:[-*+]|\d+[.)])[ \t]+(?:\[[ xX]\][ \t])?)?)\x{00a0}(?=[^\s\x{00a0}]))"_s);
+        if (md.contains(QChar(0x00a0)))
+            md.replace(placeholder, u"\\1\\2"_s);
         return md;
     };
     if (runs.isEmpty() && aligns.isEmpty())

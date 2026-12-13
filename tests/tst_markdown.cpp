@@ -8,6 +8,7 @@
 #include <QJsonObject>
 #include <QTextBlock>
 #include "styledtext.h"
+#include "templates.h"
 #include <QTextCursor>
 #include <QTextDocument>
 
@@ -38,6 +39,53 @@ class TestMarkdown : public QObject
 {
     Q_OBJECT
 private Q_SLOTS:
+    // Built-in templates: every heading stays a heading (not swallowed by a list), every list item survives,
+    // and a save after loading gives the same document again.
+    void builtinTemplates()
+    {
+        for (const QVariant &v : Templates::builtinList()) {
+            const QString id = v.toMap().value(u"id"_s).toString();
+            const QJsonObject page = Templates::instantiate(Templates::builtin(id), Templates::Context());
+            for (const QJsonValue &o : page.value(u"objects"_s).toArray()) {
+                const QString md = o.toObject().value(u"md"_s).toString();
+                if (md.isEmpty())
+                    continue;
+                QTextDocument doc;
+                doc.setMarkdown(md);
+                int headings = 0, items = 0;
+                for (QTextBlock b = doc.begin(); b.isValid(); b = b.next()) {
+                    if (b.blockFormat().headingLevel() > 0) {
+                        ++headings;
+                        QVERIFY2(!b.textList(), qPrintable(id + u": heading inside a list: "_s + b.text()));
+                    }
+                    if (b.textList())
+                        ++items;
+                }
+                QCOMPARE(headings, int(md.count(u"\n## "_s) + (md.startsWith(u"## "_s) ? 1 : 0)));
+                QCOMPARE(items, int(md.count(u"- [ ] "_s) + md.count(u"\n1. "_s) + md.count(u"\n2. "_s)));
+                QTextDocument again;
+                again.setMarkdown(doc.toMarkdown());
+                QCOMPARE(again.toMarkdown(), doc.toMarkdown());
+            }
+        }
+        // typing into an empty item drops its no-break space placeholder; the empty ones keep theirs
+        QTextDocument doc;
+        doc.setMarkdown(u"## Focus\n\n- [ ] \u00a0\n- [ ] \u00a0\n\n\u00a0\n\n1. \u00a0"_s);
+        QTextCursor c(doc.findBlockByNumber(1));
+        c.movePosition(QTextCursor::EndOfBlock);
+        c.insertText(u"Ship it"_s);
+        QTextCursor p(doc.findBlockByNumber(3));
+        p.movePosition(QTextCursor::EndOfBlock);
+        p.insertText(u"A note"_s);
+        QTextCursor n(doc.findBlockByNumber(4));
+        n.movePosition(QTextCursor::EndOfBlock);
+        n.insertText(u"First"_s);
+        const QString md = StyledText::toMarkdown(&doc);
+        QVERIFY2(md.contains(u"- [ ] Ship it\n- [ ] \u00a0\n"_s), qPrintable(md));
+        QVERIFY2(md.contains(u"\n\nA note\n"_s), qPrintable(md));
+        QVERIFY2(md.contains(u"First"_s) && !md.contains(u"\u00a0First"_s), qPrintable(md));
+    }
+
     // DORMER_CHECK_LIBRARY=<folder>: every text box there loads and saves the same with styling support as without
     void styledTextOnLibrary()
     {

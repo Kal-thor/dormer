@@ -54,8 +54,8 @@ Effort: S = days, M = a week or two, L = bigger. ✅ = done.
 | **Quick switcher** | Ctrl+O: type a few letters of any page, section or notebook and jump to it (fuzzy match, recent first). | S |
 | **Command palette** | Ctrl+P: every action by name (all ribbon buttons, settings, layouts), with its shortcut shown. | S |
 | **Tags** | `#tag` in text; a tag pane listing them with counts; click a tag to search; tags in search (`tag:recipe`). | M |
-| **Daily notes** | One button / shortcut opens today's page in a chosen section (created from a template if missing), with previous/next day. | S |
-| **Templates** | Save a page as a template; "New page from template" with `{{date}}`, `{{time}}`, `{{title}}` placeholders. Section-level default template (e.g. meeting notes). | S |
+| **Daily notes** | One button / shortcut opens today's page in a chosen section (created from a template if missing), with previous/next day. | ✅ done 2026-12-12 (Ctrl+Shift+D, Insert ▸ Daily Note, ‹ › and a calendar on daily notes; section, title format and template in Settings) |
+| **Templates** | Save a page as a template; "New page from template" with `{{date}}`, `{{time}}`, `{{title}}` placeholders. Section-level default template (e.g. meeting notes). | ✅ done 2026-12-12 (5 built-ins + your own, miniature picker, Ctrl+Alt+N, section default, `{{date:FORMAT}}`/offsets) |
 | **Outline** | A side panel listing the headings on the page; click to jump. | S |
 | **Starred / bookmarks** | Star pages and sections; a Starred list at the top of the sidebar. | S |
 | **Embeds** | Show another page (or one of its text boxes) live inside this page, read-only, with a link to open it. | M |
