@@ -3,6 +3,7 @@
 #pragma once
 #include <QDir>
 #include <QJsonObject>
+#include <QSet>
 #include <QString>
 
 namespace Storage {
@@ -41,4 +42,7 @@ QString notebookRootFor(const QString &pagePath);
 QString storeAsset(const QString &notebookRoot, const QByteArray &data, const QString &ext, QString *error = nullptr);
 // Copies the assets a page file references from one notebook to another (when a page changes notebook).
 bool copyPageAssets(const QString &pagePath, const QString &fromRoot, const QString &toRoot);
+// File names in _assets that `text` refers to ("_assets/<name>" anywhere: picture src, printout PDFs, Markdown links,
+// table cells, unknown keys). Reading the raw text keeps it format-agnostic and errs on the side of "used".
+QSet<QString> assetRefsIn(const QString &text);
 }

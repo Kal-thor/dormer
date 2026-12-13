@@ -89,7 +89,8 @@ the sorted order into `pages`, so readers that ignore `sort` see the same order.
 - `image` objects: `{ "id", "type": "image", "x", "y", "w", "h", "z", "src": "_assets/5e13…62.png", "natural": [600, 217] }`.
   `src` is relative to the **notebook** folder. The asset keeps the original file's bytes (a pasted bitmap is stored as
   PNG). Identical pictures share one file. Removing a picture from a page never deletes the asset, so undo and other
-  pages keep working; unused assets will be cleaned up by a later "tidy notebook" action. Moving a page to another
+  pages keep working; Tidy Notebook moves assets no page file refers to into the notebook's trash
+  (`_trash/Unused files <date>/` with a `tidy.json`); files still used by trashed pages or `.history` versions stay. Moving a page to another
   notebook copies the assets it uses.
 - `table` objects: `{ "id", "type": "table", "x", "y", "w", "z", "cols": [120, 180, 180], "rows": [["Item", "Qty", "Note"], ["Milk", "2", "oat"]] }`.
   Each cell is plain text (it may contain newlines). `cols` holds the column widths, and `w` is their sum (written for

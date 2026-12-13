@@ -1626,3 +1626,25 @@ QVariantMap PageDocument::mergeFrom(const QString &file)
     }
     return {{u"added"_s, r.added}, {u"conflicts"_s, r.conflicts}};
 }
+
+QStringList PageDocument::assetRefs() const
+{
+    QSet<QString> refs;
+    auto scan = [&](const QVector<Object> &objects) {
+        for (const Object &o : objects) {
+            refs += Storage::assetRefsIn(o.src);
+            refs += Storage::assetRefsIn(o.markdown);
+            for (const QStringList &row : o.cells)
+                for (const QString &cell : row)
+                    refs += Storage::assetRefsIn(cell);
+            if (!o.raw.isEmpty())
+                refs += Storage::assetRefsIn(QString::fromUtf8(QJsonDocument(o.raw).toJson(QJsonDocument::Compact)));
+        }
+    };
+    scan(m_objects);
+    for (const Snapshot &s : m_undo)
+        scan(s.objects);
+    for (const Snapshot &s : m_redo)
+        scan(s.objects);
+    return QStringList(refs.begin(), refs.end());
+}

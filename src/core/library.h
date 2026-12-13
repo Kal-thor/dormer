@@ -31,7 +31,8 @@ class Library : public QAbstractItemModel
     Q_PROPERTY(QVariantList templates READ templates NOTIFY templatesChanged)
 public:
     // Group: a section group, a folder of sections (and further groups) inside a notebook.
-    enum Kind { Notebook = 0, Section = 1, Page = 2, Group = 3 };
+    // Files: only in the trash, the unused pictures and files that Tidy Notebook put there.
+    enum Kind { Notebook = 0, Section = 1, Page = 2, Group = 3, Files = 4 };
     Q_ENUM(Kind)
     enum Roles { NameRole = Qt::UserRole + 1, KindRole, IdRole, PathRole, ColorRole, IconNameRole };
 
@@ -111,6 +112,16 @@ public:
     Q_INVOKABLE QString restoreFromTrash(const QString &trashPath);
     // Permanently deletes one trashed item.
     Q_INVOKABLE bool deleteFromTrash(const QString &trashPath);
+
+    // ---- tidy notebook ----
+    // Files in a notebook's _assets that nothing refers to any more:
+    // {notebook, files: [{name, path, size, image}], size, keptCount, keptSize}.
+    // Every page file counts, and so do pages in the notebook's trash and old page versions (kept*: files only those
+    // still use, so restoring them keeps working). `alsoUsed` adds names in use elsewhere (the open page's undo steps).
+    Q_INVOKABLE QVariantMap unusedAssets(const QString &notebookPath, const QStringList &alsoUsed = {}) const;
+    // Moves those of `names` that are still unused into the notebook's trash, as one "Unused pictures and files" item
+    // (restore puts them back). Returns the trash item's path ("" if nothing moved).
+    Q_INVOKABLE QString tidyAssets(const QString &notebookPath, const QStringList &names, const QStringList &alsoUsed = {});
 
     // ---- file sync ----
     // Copies the current library into `target` (moving to a synced folder). Refuses if `target` already has

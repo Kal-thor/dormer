@@ -58,6 +58,31 @@ def history_demo(nbdir):
         page = dict(cur, title=title, objects=objs, modified=when.strftime("%Y-%m-%dT%H:%M:%S.000Z"))
         dump(os.path.join(hdir, when.strftime("%Y%m%dT%H%M%SZ") + ".json"), {"format": "dormer-version/1", "page": page})
 
+def png(w, h, rgb):
+    """A plain-colour PNG, no imaging library needed."""
+    import struct, zlib
+    raw = b"".join(b"\x00" + bytes(rgb) * w for _ in range(h))
+    chunk = lambda t, d: struct.pack(">I", len(d)) + t + d + struct.pack(">I", zlib.crc32(t + d) & 0xffffffff)
+    return (b"\x89PNG\r\n\x1a\n" + chunk(b"IHDR", struct.pack(">IIBBBBB", w, h, 8, 2, 0, 0, 0))
+            + chunk(b"IDAT", zlib.compress(raw)) + chunk(b"IEND", b""))
+
+def assets_demo(nbdir):
+    """A picture on 'Iceland 2027', plus pictures and a file no page uses any more (for Tidy Notebook)."""
+    import glob, hashlib
+    adir = os.path.join(nbdir, "_assets"); os.makedirs(adir, exist_ok=True)
+    def store(data, ext):
+        name = hashlib.sha256(data).hexdigest()[:20] + "." + ext
+        with open(os.path.join(adir, name), "wb") as f: f.write(data)
+        return "_assets/" + name
+    used = store(png(160, 90, (70, 130, 180)), "png")
+    path = glob.glob(os.path.join(nbdir, "Travel", "Iceland 2027~*.page.json"))[0]
+    with open(path) as f: p = json.load(f)
+    p["objects"].append({"id": ulid(), "type": "image", "x": 48, "y": 300, "w": 320, "h": 180, "z": 9, "src": used, "natural": [160, 90]})
+    dump(path, p)
+    store(png(120, 120, (200, 90, 60)), "png")      # unused
+    store(png(90, 160, (90, 170, 90)), "png")       # unused
+    store(b"old attachment nobody links to\n", "txt")  # unused
+
 def group_demo(nbdir):
     """A section group 'Clients' with two sections, so groups and drag and drop have something to show."""
     gdir = os.path.join(nbdir, "Clients"); os.makedirs(gdir); ids = []
@@ -89,6 +114,7 @@ def main(root):
             dump(os.path.join(sdir, "section.json"), {"format": "dormer-section/1", "id": sid, "name": sec, "color": COLORS[si % 7], "created": now(), "pages": order})
         if nb == "Personal":
             history_demo(nbdir)
+            assets_demo(nbdir)
         if nb == "Work":
             sec_ids.append(group_demo(nbdir))
         dump(os.path.join(nbdir, "notebook.json"), {"format": "dormer-notebook/1", "id": ulid(), "name": nb, "color": "", "created": now(), "sections": sec_ids})

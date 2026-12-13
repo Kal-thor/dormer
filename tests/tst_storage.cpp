@@ -1072,6 +1072,93 @@ private Q_SLOTS:
 
 
 
+
+    void tidyAssets()
+    {
+        QCOMPARE(Storage::assetRefsIn(u"see [a](_assets/ab12.pdf). and ![](_assets/cd34.png), \"src\": \"_assets/ef56.jpg\""_s),
+                 (QSet<QString>{u"ab12.pdf"_s, u"cd34.png"_s, u"ef56.jpg"_s}));
+        QVERIFY(Storage::assetRefsIn(u"no assets here"_s).isEmpty());
+
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex nb = lib.createNotebook(u"NB"_s);
+        const QString nbPath = lib.pathAt(nb);
+        const QModelIndex sec = lib.createSection(nb, u"S"_s);
+        const QString p1 = lib.pathAt(lib.createPage(sec, u"Pictures"_s));
+        const QString p2 = lib.pathAt(lib.createPage(sec, u"Old"_s));
+        QString removed;
+        {
+            PageDocument d;
+            d.setPath(p1);
+            d.addImageData(QByteArray("picture in use"), u"png"_s, QSize(4, 4), 0, 0);
+            const QString gone = d.addImageData(QByteArray("picture deleted later"), u"png"_s, QSize(4, 4), 0, 100);
+            QVERIFY(!d.addAttachment(QUrl::fromLocalFile(QFileInfo(p2).absoluteFilePath()), 0, 300).isEmpty());
+            QVERIFY(d.save());
+            // delete the second picture: its file stays in _assets
+            d.removeObject(gone);
+            QVERIFY(d.save());
+        }
+        auto names = [](const QVariantMap &m) {
+            QStringList out;
+            for (const QVariant &v : m.value(u"files"_s).toList())
+                out << v.toMap().value(u"name"_s).toString();
+            return out;
+        };
+        const QString assets = nbPath + u"/_assets/"_s;
+        QStringList all = QDir(assets).entryList(QDir::Files);
+        QCOMPARE(all.size(), 3); // picture, deleted picture, attachment (linked from Markdown)
+        QVariantMap scan = lib.unusedAssets(nbPath);
+        QCOMPARE(names(scan).size(), 1);
+        removed = names(scan).first();
+        QVERIFY(scan.value(u"files"_s).toList().first().toMap().value(u"image"_s).toBool());
+        QVERIFY(scan.value(u"size"_s).toLongLong() > 0);
+
+        // a picture only a trashed page uses, and one only an old version uses, are kept
+        {
+            PageDocument d;
+            d.setPath(p2);
+            QVERIFY(!d.addImageData(QByteArray("picture on a page that gets trashed"), u"png"_s, QSize(4, 4), 0, 0).isEmpty());
+            QVERIFY(d.save());
+        }
+        QVERIFY(lib.removeNode(lib.indexForPath(p2)));
+        const QString hist = nbPath + u"/.history/X/20260101T000000Z.json"_s;
+        QDir().mkpath(QFileInfo(hist).path());
+        QFile::copy(assets + removed, assets + u"histonly.png"_s);
+        Storage::writeJson(hist, QJsonObject{{u"objects"_s, QJsonArray{QJsonObject{{u"src"_s, u"_assets/histonly.png"_s}}}}});
+        scan = lib.unusedAssets(nbPath);
+        QCOMPARE(names(scan), QStringList{removed});
+        QCOMPARE(scan.value(u"keptCount"_s).toInt(), 2); // trashed page's picture + history-only picture
+
+        // the open page's undo steps count when passed in
+        QCOMPARE(names(lib.unusedAssets(nbPath, {removed})).size(), 0);
+
+        // tidy: moves into the trash as one item; refuses names that are in use or outside _assets
+        const QString item = lib.tidyAssets(nbPath, {removed, u"../notebook.json"_s, QFileInfo(assets + all.first()).fileName()}, {});
+        QVERIFY(!item.isEmpty());
+        QVERIFY(!QFile::exists(assets + removed));
+        QVERIFY(QFile::exists(item + u'/' + removed));
+        QVERIFY(QFile::exists(nbPath + u"/notebook.json"_s));
+        QCOMPARE(QDir(assets).entryList(QDir::Files).size(), 4); // in use, attachment, trashed page's, history-only
+        QVERIFY(lib.unusedAssets(nbPath).value(u"files"_s).toList().isEmpty());
+        QVERIFY(lib.tidyAssets(nbPath, {removed}).isEmpty()); // nothing left to do
+        bool listed = false;
+        for (const QVariant &v : lib.trashItems())
+            if (v.toMap().value(u"path"_s).toString() == item) {
+                listed = true;
+                QCOMPARE(v.toMap().value(u"kind"_s).toInt(), int(Library::Files));
+                QCOMPARE(v.toMap().value(u"name"_s).toString(), u"Unused pictures and files (1)"_s);
+            }
+        QVERIFY(listed);
+        // restore puts them back; delete removes the item for good
+        QVERIFY(!lib.restoreFromTrash(item).isEmpty());
+        QVERIFY(QFile::exists(assets + removed));
+        QVERIFY(!QDir(item).exists());
+        const QString again = lib.tidyAssets(nbPath, {removed});
+        QVERIFY(lib.deleteFromTrash(again));
+        QVERIFY(!QFile::exists(assets + removed));
+    }
+
     void quickFind()
     {
         // matching rules

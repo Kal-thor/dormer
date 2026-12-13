@@ -9,6 +9,7 @@
 #include <QJsonDocument>
 #include <QRegularExpression>
 #include <QSaveFile>
+#include <QUrl>
 
 QString Storage::sanitize(const QString &name, const QString &fallback)
 {
@@ -156,4 +157,22 @@ void Storage::removePageFiles(const QString &pagePath)
 {
     QFile::remove(pagePath);
     QFile::remove(inkPathFor(pagePath));
+}
+
+QSet<QString> Storage::assetRefsIn(const QString &text)
+{
+    QSet<QString> out;
+    if (!text.contains(QLatin1String(AssetsDir)))
+        return out;
+    // names Dormer writes are "<hex>.<ext>"; accept any plain file name to stay on the safe side
+    static const QRegularExpression re(QStringLiteral(R"(_assets[/\\]+([^/\\\s"'()<>\]\[|?*]+))"));
+    for (auto it = re.globalMatch(text); it.hasNext();)
+    {
+        QString name = QUrl::fromPercentEncoding(it.next().captured(1).toUtf8());
+        while (!name.isEmpty() && QStringLiteral(".,;:!").contains(name.back())) // end of a sentence
+            name.chop(1);
+        if (!name.isEmpty())
+            out.insert(name);
+    }
+    return out;
 }

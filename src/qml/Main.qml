@@ -1153,6 +1153,26 @@ Kirigami.ApplicationWindow {
             }
         }
     }
+    // ---- tidy notebook ----
+    function askTidy(notebookPath) {
+        if (notebookPath.length === 0)
+            return
+        if (pageDoc.dirty)
+            pageDoc.save()
+        tidyDialog.notebookPath = notebookPath
+        // the open page's pictures, including ones its undo steps could bring back
+        tidyDialog.alsoUsed = pageDoc.loaded && lib.pathAt(lib.notebookOf(lib.indexForPath(pageDoc.path))) === notebookPath
+            ? pageDoc.assetRefs() : []
+        tidyDialog.open()
+    }
+    TidyDialog {
+        id: tidyDialog
+        library: lib
+        onTidied: (count, bytes) => root.showPassiveNotification(
+            i18np("Moved 1 unused file (%2) to the trash.", "Moved %1 unused files (%2) to the trash.", count, tidyDialog.sizeText(bytes))
+            + " " + i18n("Trash… can put them back."), "long")
+    }
+
     TemplatePicker {
         id: templatePicker
         library: lib
@@ -1319,6 +1339,13 @@ Kirigami.ApplicationWindow {
             onTriggered: { root.open(lib.indexForPath(nodeMenu.path)); root.newPageFromTemplate(false) }
         }
         QQC2.MenuItem {
+            visible: nodeMenu.kind === Library.Notebook
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "Tidy Notebook…")
+            icon.name: "edit-clear-all"
+            onTriggered: root.askTidy(nodeMenu.path)
+        }
+        QQC2.MenuItem {
             visible: nodeMenu.kind === Library.Section
             height: visible ? implicitHeight : 0
             text: i18nc("@action:inmenu", "Sort Pages…")
@@ -1395,7 +1422,8 @@ Kirigami.ApplicationWindow {
                 contentItem: RowLayout {
                     Kirigami.Icon {
                         source: trashRow.modelData.kind === Library.Page ? "note"
-                              : trashRow.modelData.kind === Library.Section ? "view-pim-notes" : "folder-notes"
+                              : trashRow.modelData.kind === Library.Section ? "view-pim-notes"
+                              : trashRow.modelData.kind === Library.Files ? "folder-pictures" : "folder-notes"
                         Layout.preferredWidth: Kirigami.Units.iconSizes.small
                         Layout.preferredHeight: Kirigami.Units.iconSizes.small
                     }
@@ -1628,6 +1656,13 @@ Kirigami.ApplicationWindow {
                 displayHint: Kirigami.DisplayHint.AlwaysHide
                 enabled: pageDoc.loaded
                 onTriggered: root.askRename(pageDoc.path)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:inmenu", "Tidy Notebook…")
+                icon.name: "edit-clear-all"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: root.currentNotebookPath.length > 0
+                onTriggered: root.askTidy(root.currentNotebookPath)
             },
             Kirigami.Action {
                 text: i18nc("@action:inmenu", "Sort Pages…")

@@ -82,6 +82,8 @@ public:
     void setPath(const QString &path);
     QString pageId() const { return m_raw.value(QStringLiteral("id")).toString(); }
     QString daily() const { return m_raw.value(QStringLiteral("daily")).toString(); }
+    // _assets file names this page uses now or could bring back with undo/redo (Tidy Notebook keeps them).
+    Q_INVOKABLE QStringList assetRefs() const;
     QString title() const { return m_title; }
     void setTitle(const QString &title);
     QDateTime created() const { return m_created; }

@@ -9,6 +9,8 @@
 #include "fuzzy.h"
 
 #include <QCollator>
+#include <QDateTime>
+#include <QDirIterator>
 #include <QCryptographicHash>
 #include <QJsonDocument>
 #include <QSaveFile>
@@ -1354,6 +1356,13 @@ QVariantList Library::trashItems() const
         }
         for (const QString &sub : d.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Time)) {
             const QString p = d.filePath(sub);
+            if (QFile::exists(p + u"/tidy.json"_s)) {
+                const QJsonObject t = Storage::readJson(p + u"/tidy.json"_s);
+                const int n = int(QDir(p).entryList(QDir::Files).size()) - 1;
+                out.append(QVariantMap{{u"name"_s, tr("Unused pictures and files (%n)", nullptr, n)}, {u"kind"_s, int(Files)},
+                                       {u"path"_s, p}, {u"notebook"_s, notebookName}, {u"trashed"_s, t.value(u"at"_s).toString()}});
+                continue;
+            }
             const bool isSection = QFile::exists(p + u'/' + QLatin1String(Storage::SectionFile));
             const bool isGroup = QFile::exists(p + u'/' + QLatin1String(Storage::GroupFile));
             const QJsonObject o = Storage::readJson(p + u'/' + QLatin1String(isSection ? Storage::SectionFile : isGroup ? Storage::GroupFile : Storage::NotebookFile));
@@ -1409,6 +1418,19 @@ QString Library::restoreFromTrash(const QString &trashPath)
         if (!Storage::writeJson(trashPath, obj) || !Storage::movePageFiles(trashPath, result))
             return {};
         appendToOrder(secDir + u'/' + QLatin1String(Storage::SectionFile), u"pages"_s, obj.value(u"id"_s).toString());
+    } else if (QFile::exists(trashPath + u"/tidy.json"_s)) {
+        // tidied files: back into the notebook's _assets (a file that's there again already wins)
+        QDir assets(home.filePath(QLatin1String(Storage::AssetsDir)));
+        assets.mkpath(u"."_s);
+        QDir from(trashPath);
+        for (const QString &f : from.entryList(QDir::Files)) {
+            if (f == u"tidy.json"_s)
+                continue;
+            if (!assets.exists(f))
+                QFile::rename(from.filePath(f), assets.filePath(f));
+        }
+        from.removeRecursively();
+        return QDir::cleanPath(assets.path()); // nothing in the tree changed: no reload
     } else {
         const bool isSection = QFile::exists(trashPath + u'/' + QLatin1String(Storage::SectionFile));
         const bool isGroup = QFile::exists(trashPath + u'/' + QLatin1String(Storage::GroupFile));
@@ -1932,4 +1954,80 @@ QVariantList Library::quickFind(const QString &query, const QStringList &recentI
                                {u"recent"_s, h.recent >= 0}});
     }
     return out;
+}
+
+// ---- tidy notebook ----
+QVariantMap Library::unusedAssets(const QString &notebookPath, const QStringList &alsoUsed) const
+{
+    const QString root = QDir::cleanPath(notebookPath);
+    QDir assets(root + u'/' + QLatin1String(Storage::AssetsDir));
+    QVariantMap out{{u"notebook"_s, root}};
+    QSet<QString> live(alsoUsed.begin(), alsoUsed.end()), kept;
+    // every JSON file in the notebook: pages, conflict copies, the trash and page history (.history)
+    QDirIterator it(root, QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext()) {
+        const QString path = it.next();
+        const QString rel = path.mid(root.size());
+        if (!it.fileName().contains(u".json"_s) || rel.startsWith(u'/' + QLatin1String(Storage::AssetsDir) + u'/'))
+            continue;
+        QFile f(path);
+        if (!f.open(QIODevice::ReadOnly))
+            continue;
+        const QSet<QString> refs = Storage::assetRefsIn(QString::fromUtf8(f.readAll()));
+        if (rel.contains(u"/_trash/"_s) || rel.contains(u"/.history/"_s))
+            kept += refs;
+        else
+            live += refs;
+    }
+    static const QStringList images{u"png"_s, u"jpg"_s, u"jpeg"_s, u"gif"_s, u"webp"_s, u"bmp"_s, u"svg"_s};
+    QVariantList files;
+    qint64 size = 0, keptSize = 0;
+    int keptCount = 0;
+    for (const QFileInfo &fi : assets.entryInfoList(QDir::Files, QDir::Name)) {
+        if (live.contains(fi.fileName()))
+            continue;
+        if (kept.contains(fi.fileName())) {
+            ++keptCount;
+            keptSize += fi.size();
+            continue;
+        }
+        size += fi.size();
+        files.append(QVariantMap{{u"name"_s, fi.fileName()},
+                                 {u"path"_s, fi.absoluteFilePath()},
+                                 {u"size"_s, fi.size()},
+                                 {u"image"_s, images.contains(fi.suffix().toLower())}});
+    }
+    out.insert(u"files"_s, files);
+    out.insert(u"size"_s, size);
+    out.insert(u"keptCount"_s, keptCount);
+    out.insert(u"keptSize"_s, keptSize);
+    return out;
+}
+
+QString Library::tidyAssets(const QString &notebookPath, const QStringList &names, const QStringList &alsoUsed)
+{
+    const QString root = QDir::cleanPath(notebookPath);
+    // check again right now: only files that are still unused go
+    QSet<QString> unused;
+    for (const QVariant &v : unusedAssets(root, alsoUsed).value(u"files"_s).toList())
+        unused.insert(v.toMap().value(u"name"_s).toString());
+    QStringList go;
+    for (const QString &n : names)
+        if (unused.contains(n) && !n.contains(u'/') && !n.contains(u'\\'))
+            go << n;
+    if (go.isEmpty())
+        return {};
+    QDir trash(root + u"/_trash"_s);
+    trash.mkpath(u"."_s);
+    const QString dirName = Storage::uniqueName(trash, u"Unused files "_s + QDateTime::currentDateTime().toString(u"yyyy-MM-dd HH.mm"_s));
+    if (!trash.mkdir(dirName))
+        return {};
+    QDir dest(trash.filePath(dirName));
+    QStringList moved;
+    for (const QString &n : std::as_const(go))
+        if (QFile::rename(root + u'/' + QLatin1String(Storage::AssetsDir) + u'/' + n, dest.filePath(n)))
+            moved << n;
+    Storage::writeJson(dest.filePath(u"tidy.json"_s),
+                       QJsonObject{{u"format"_s, u"dormer-tidy/1"_s}, {u"at"_s, Storage::nowIso()}, {u"files"_s, QJsonArray::fromStringList(moved)}});
+    return QDir::cleanPath(dest.path());
 }

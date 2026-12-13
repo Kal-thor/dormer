@@ -700,6 +700,13 @@ QQC2.ToolBar {
                     display: QQC2.AbstractButton.TextBesideIcon
                     onClicked: bar.app.openTrash()
                 }
+                Btn {
+                    objectName: "ribbonTidy"
+                    icon.name: "edit-clear-all"; text: i18n("Tidy Notebook")
+                    tip: i18n("Find pictures and files no page uses any more, and move them to the trash")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    onClicked: bar.app.askTidy(bar.app.currentNotebookPath)
+                }
                 Sep {}
                 QQC2.Label {
                     leftPadding: Kirigami.Units.smallSpacing

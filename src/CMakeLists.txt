@@ -46,6 +46,7 @@ qt_add_qml_module(dormer
         qml/TemplatePreview.qml
         qml/DailyCalendar.qml
         qml/QuickSwitcher.qml
+        qml/TidyDialog.qml
         qml/HistoryTimeline.qml
         qml/NavList.qml
         qml/SectionTabs.qml
