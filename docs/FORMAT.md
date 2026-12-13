@@ -39,6 +39,7 @@ Each id is a [ULID](https://github.com/ulid/spec): 26 Crockford base32 character
 { "format": "dormer-notebook/1", "id": "01J…", "name": "Work", "color": "", "created": "2026-12-10T…Z",
   "sections": ["<section id>", "…"] }
 ```
+`color` is the notebook icon colour (`#RRGGBB`); empty or absent uses the current icon style.
 `sections` gives the tab order. Sections that aren't listed (for example ones added by sync) come after the listed
 ones, sorted by name.
 

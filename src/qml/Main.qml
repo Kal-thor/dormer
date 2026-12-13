@@ -1290,6 +1290,77 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    QQC2.Dialog {
+        id: bookColors
+        implicitWidth: Math.max(contentItem.implicitWidth + leftPadding + rightPadding, Kirigami.Units.gridUnit * 12)
+        parent: QQC2.Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: i18n("Notebook Icon Color")
+        standardButtons: QQC2.Dialog.Cancel
+        property string path
+        property string bookId
+        property string current
+        function pick(p) {
+            path = p
+            const idx = lib.indexForPath(p)
+            bookId = lib.idAt(idx)
+            current = lib.data(idx, Library.ColorRole) || ""
+            open()
+        }
+        function apply(value) {
+            const idx = lib.indexForPath(path)
+            if (!idx.valid || lib.idAt(idx) !== bookId) {
+                root.showPassiveNotification(i18n("Notebook moved. Choose its color again."))
+            } else {
+                lib.setNotebookColor(idx, value)
+            }
+            close()
+        }
+        contentItem: ColumnLayout {
+            GridLayout {
+                columns: 4
+                Layout.alignment: Qt.AlignHCenter
+                Repeater {
+                    model: ["#ed6064", "#ed8b36", "#dbac28", "#54b76d",
+                            "#20b4ab", "#449deb", "#9875e9", "#e361aa"]
+                    delegate: QQC2.ToolButton {
+                        required property string modelData
+                        Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
+                        Layout.preferredHeight: Layout.preferredWidth
+                        highlighted: bookColors.current.toLowerCase() === modelData
+                        Accessible.name: i18n("Notebook color %1", modelData)
+                        contentItem: Kirigami.Icon {
+                            source: Icons.get("folder-notes")
+                            isMask: true
+                            color: parent.modelData
+                        }
+                        onClicked: bookColors.apply(modelData)
+                    }
+                }
+            }
+            RowLayout {
+                QQC2.Button {
+                    text: i18n("Default")
+                    icon.source: Icons.get("folder-notes"); icon.color: "transparent"
+                    onClicked: bookColors.apply("")
+                }
+                QQC2.Button {
+                    text: i18n("Custom…")
+                    onClicked: {
+                        customBookColor.selectedColor = bookColors.current || Kirigami.Theme.highlightColor
+                        customBookColor.open()
+                    }
+                }
+            }
+        }
+    }
+    ColorDialog {
+        id: customBookColor
+        title: i18n("Notebook Icon Color")
+        onAccepted: bookColors.apply(selectedColor.toString())
+    }
+
     QQC2.Menu {
         id: nodeMenu
         property string path: ""
@@ -1305,6 +1376,13 @@ Kirigami.ApplicationWindow {
             text: i18nc("@action:inmenu", "Rename…")
             icon.source: Icons.get("edit-rename"); icon.color: "transparent"
             onTriggered: root.askRename(nodeMenu.path)
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind === Library.Notebook
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "Notebook Icon Color…")
+            icon.source: Icons.get("color-picker"); icon.color: "transparent"
+            onTriggered: bookColors.pick(nodeMenu.path)
         }
         QQC2.MenuItem {
             visible: nodeMenu.kind === Library.Notebook || nodeMenu.kind === Library.Group

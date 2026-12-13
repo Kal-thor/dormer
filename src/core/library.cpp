@@ -9,6 +9,7 @@
 #include "fuzzy.h"
 
 #include <QCollator>
+#include <QRegularExpression>
 #include <QDateTime>
 #include <QDirIterator>
 #include <QCryptographicHash>
@@ -932,6 +933,32 @@ static bool removeFromOrder(const QString &jsonPath, const QString &key, const Q
             kept.append(v);
     obj.insert(key, kept);
     return Storage::writeJson(jsonPath, obj);
+}
+
+bool Library::setNotebookColor(const QModelIndex &index, const QString &color)
+{
+    static const QRegularExpression rgb(u"^#[0-9a-fA-F]{6}$"_s);
+    if (index.model() != this || (!color.isEmpty() && (color.size() != 7 || !rgb.match(color).hasMatch())))
+        return false;
+    Node *book = nodeAt(index);
+    if (!book || book->kind != Notebook)
+        return false;
+    const QString file = book->path + u'/' + QLatin1String(Storage::NotebookFile);
+    bool ok = false;
+    auto json = Storage::readJson(file, &ok);
+    if (!ok || json.value(u"id"_s).toString() != book->id) {
+        Q_EMIT errorOccurred(u"Cannot update notebook: %1"_s.arg(file));
+        return false;
+    }
+    json.insert(u"color"_s, color);
+    QString error;
+    if (!Storage::writeJson(file, json, &error)) {
+        Q_EMIT errorOccurred(error);
+        return false;
+    }
+    book->color = color;
+    Q_EMIT dataChanged(index, index, {ColorRole});
+    return true;
 }
 
 QString Library::renameNode(const QModelIndex &index, const QString &name)

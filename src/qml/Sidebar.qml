@@ -74,8 +74,11 @@ QQC2.ScrollView {
                 }
                 Kirigami.Icon {
                     source: Icons.get(rowItem.iconName)
-                    Layout.preferredWidth: Kirigami.Units.iconSizes.small
-                    Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                    readonly property bool notebook: rowItem.kind === Library.Notebook
+                    isMask: notebook && rowItem.color.length > 0
+                    color: isMask ? rowItem.color : "transparent"
+                    Layout.preferredWidth: notebook ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
+                    Layout.preferredHeight: Layout.preferredWidth
                 }
                 QQC2.Label {
                     text: rowItem.name

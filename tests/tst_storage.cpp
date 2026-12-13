@@ -113,6 +113,32 @@ private Q_SLOTS:
         QVERIFY(doc.data(doc.index(0), PageDocument::MarkdownRole).toString().contains(u"Welcome to Dormer"_s));
     }
 
+    void notebookIconColor()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        auto book = lib.createNotebook(u"Field notes"_s);
+        const auto section = lib.createSection(book, u"Maps"_s);
+        const QString path = lib.pathAt(book);
+        const QString file = path + u"/notebook.json"_s;
+        const auto original = Storage::readJson(file);
+        QSignalSpy changes(&lib, &Library::dataChanged);
+        QVERIFY(!lib.setNotebookColor(section, u"#11aa77"_s));
+        QVERIFY(!lib.setNotebookColor(book, u"#zzzzzz"_s));
+        QVERIFY(lib.setNotebookColor(book, u"#11aa77"_s));
+        QCOMPARE(changes.size(), 1);
+        QCOMPARE(book.data(Library::ColorRole).toString(), u"#11aa77"_s);
+        lib.reload();
+        book = lib.indexForPath(path);
+        QCOMPARE(book.data(Library::ColorRole).toString(), u"#11aa77"_s);
+        QVERIFY(lib.setNotebookColor(book, QString()));
+        QCOMPARE(Storage::readJson(file), original);
+        QVERIFY(QFile::remove(file));
+        QVERIFY(!lib.setNotebookColor(book, u"#112233"_s));
+        QVERIFY(!QFile::exists(file));
+    }
+
     void orderAndSubpages()
     {
         QTemporaryDir dir;

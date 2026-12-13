@@ -180,8 +180,11 @@ QQC2.Control {
                         Kirigami.Icon {
                             visible: item.kind !== Library.Page && !nav.compact
                             source: Icons.get(item.iconName)
-                            Layout.preferredWidth: Kirigami.Units.iconSizes.small
-                            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                            readonly property bool notebook: item.kind === Library.Notebook
+                            isMask: notebook && item.color.length > 0
+                            color: isMask ? item.color : "transparent"
+                            Layout.preferredWidth: notebook ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
+                            Layout.preferredHeight: Layout.preferredWidth
                         }
                         QQC2.Label {
                             text: item.name

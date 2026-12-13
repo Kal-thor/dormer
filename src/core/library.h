@@ -80,6 +80,7 @@ public:
     Q_INVOKABLE QString nameAt(const QModelIndex &index) const;
     Q_INVOKABLE QString idAt(const QModelIndex &index) const;
     // Renames a notebook/section (JSON name + folder) or a page (title + file). Returns the new path.
+    Q_INVOKABLE bool setNotebookColor(const QModelIndex &index, const QString &color);
     Q_INVOKABLE QString renameNode(const QModelIndex &index, const QString &name);
     // Moves a page (with its subpages), section or notebook into a "_trash" folder. Never deletes files.
     Q_INVOKABLE bool removeNode(const QModelIndex &index);

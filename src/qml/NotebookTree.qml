@@ -252,8 +252,11 @@ QQC2.Control {
                         Kirigami.Icon {
                             visible: row.kind !== Library.Section
                             source: Icons.get(row.kind === Library.Group ? (row.open ? "folder-open" : "folder") : row.iconName)
-                            Layout.preferredWidth: Kirigami.Units.iconSizes.small
-                            Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                            readonly property bool notebook: row.kind === Library.Notebook
+                            isMask: notebook && row.color.length > 0
+                            color: isMask ? row.color : "transparent"
+                            Layout.preferredWidth: notebook ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
+                            Layout.preferredHeight: Layout.preferredWidth
                         }
                         QQC2.Label {
                             Layout.fillWidth: true
