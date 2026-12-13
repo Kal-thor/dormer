@@ -12,7 +12,8 @@ Kirigami.ApplicationWindow {
 
     width: Kirigami.Units.gridUnit * 72
     height: Kirigami.Units.gridUnit * 46
-    minimumWidth: Kirigami.Units.gridUnit * 30
+    // narrow windows (and phones) switch to the one-pane phone layout, so the window can get this small
+    minimumWidth: Kirigami.Units.gridUnit * 18
     minimumHeight: Kirigami.Units.gridUnit * 20
     title: pageDoc.loaded
         ? i18nc("@title:window %1 is the page title", "%1 — Dormer", pageDoc.title.length > 0 ? pageDoc.title : i18n("Untitled page"))
@@ -56,6 +57,36 @@ Kirigami.ApplicationWindow {
         settings.pageSpacing = bg.spacing
         settings.pagePaper = bg.paper
         settings.pagePaperColor = bg.paperColor
+    }
+
+    // Small screens: one pane at a time (notebooks › pages › page). "auto" switches by window width.
+    readonly property var compactModes: [
+        { key: "auto", label: i18nc("@option:radio phone layout", "Automatic (narrow windows and phones)") },
+        { key: "always", label: i18nc("@option:radio phone layout", "Always") },
+        { key: "never", label: i18nc("@option:radio phone layout", "Never") }
+    ]
+    readonly property bool compact: settings.compactMode === "always"
+        || (settings.compactMode === "auto" && root.width < Kirigami.Units.gridUnit * 40)
+    // phone layout: 0 = notebooks and sections, 1 = pages of the section, 2 = the page
+    property int mobileLevel: 2
+    readonly property var mobileTitles: [i18n("Notebooks"), lib.nameAt(lib.indexForPath(root.currentSectionPath)) || i18n("Pages"),
+                                         pageDoc.loaded ? (pageDoc.title.length > 0 ? pageDoc.title : i18n("Untitled page")) : i18n("Dormer")]
+    function mobileUp() {
+        if (mobileLevel > 0)
+            mobileLevel = mobileLevel - 1
+    }
+    // Android's Back key (main.cpp filters it on the window): close an open layer (Settings) or go up a level
+    // in the phone layout; false lets Back close the app as usual
+    function backRequested() {
+        if (root.pageStack.layers.depth > 1) {
+            root.pageStack.layers.pop()
+            return true
+        }
+        if (root.compact && root.mobileLevel > 0) {
+            root.mobileUp()
+            return true
+        }
+        return false
     }
 
     function layoutComponent(key) {
@@ -110,6 +141,7 @@ Kirigami.ApplicationWindow {
         property string lastPath: ""
         property real sidebarWidth: Kirigami.Units.gridUnit * 16
         property string layout: "panes"
+        property string compactMode: "auto"
         // New Page / Subpage / Section buttons in the window header (they're also on the ribbon's Insert tab)
         property bool headerNewButtons: false
         // the notebook/section name written sideways on a collapsed pane
@@ -855,6 +887,9 @@ Kirigami.ApplicationWindow {
         settings.lastPath = root.currentPath
         if (pageIndex.valid)
             rememberPage(lib.idAt(pageIndex))
+        // phone layout: whatever opened a page (search, links, new page…) shows it; picking a section
+        // in the notebook pane sets the pages level right after this
+        root.mobileLevel = pageIndex.valid ? 2 : 1
     }
 
     // ---- rename / delete (anything in the library) ----
@@ -1570,6 +1605,8 @@ Kirigami.ApplicationWindow {
         id: mainPage
         padding: 0
         title: {
+            if (root.compact)
+                return root.mobileTitles[root.mobileLevel]
             let sec = lib.sectionOf(lib.indexForPath(root.currentPath))
             let nb = lib.notebookOf(sec)
             return sec.valid ? lib.nameAt(nb) + "  ›  " + lib.nameAt(sec) : i18n("Dormer")
@@ -1577,8 +1614,18 @@ Kirigami.ApplicationWindow {
 
         actions: [
             Kirigami.Action {
+                // phone layout: up to the pages, then to the notebooks
+                text: root.mobileLevel === 2 ? i18nc("@action:button", "Pages") : i18nc("@action:button", "Notebooks")
+                icon.name: "go-previous"
+                visible: root.compact && root.mobileLevel > 0
+                displayHint: Kirigami.DisplayHint.KeepVisible
+                onTriggered: root.mobileUp()
+            },
+            Kirigami.Action {
                 text: i18nc("@action:button", "Back")
                 icon.name: "go-previous"
+                // the phone layout's back arrow goes up a level; page history is in the ⋮ menu there
+                displayHint: root.compact ? Kirigami.DisplayHint.AlwaysHide : Kirigami.DisplayHint.NoPreference
                 visible: nav.back.length > 0
                 tooltip: i18n("Back to the page you came from (Alt+Left)")
                 onTriggered: nav.goBack()
@@ -1787,7 +1834,7 @@ Kirigami.ApplicationWindow {
         Loader {
             id: layoutLoader
             anchors.fill: parent
-            sourceComponent: root.focusMode ? focusLayout : root.layoutComponent(settings.layout)
+            sourceComponent: root.focusMode ? focusLayout : root.compact ? phoneLayout : root.layoutComponent(settings.layout)
             onLoaded: if (item.select) item.select(root.currentIndex())
         }
 
@@ -1989,6 +2036,49 @@ Kirigami.ApplicationWindow {
                 onSortRequested: (button) => root.showSortMenu(root.currentSectionPath, button)
             }
             Item { id: slot; QQC2.SplitView.fillWidth: true }
+        }
+    }
+
+    Component {
+        id: phoneLayout
+        // Phones and narrow windows: one pane at a time. Notebooks with their sections › the section's pages ›
+        // the page. root.mobileLevel picks the pane; the header's back arrow and Android's Back key go up.
+        // Touch scrolls the lists (drag-reordering is mouse/pen only); long-press opens the item menu.
+        StackLayout {
+            property alias canvasSlot: slot
+            currentIndex: root.mobileLevel
+            NotebookTree {
+                library: lib
+                dnd: dragCtl
+                showHeading: false
+                currentNotebookPath: root.currentNotebookPath
+                currentSectionPath: root.currentSectionPath
+                expandedJson: settings.panesExpanded
+                onExpandedJsonChanged: settings.panesExpanded = expandedJson
+                onSectionActivated: (path) => { root.open(lib.indexForPath(path)); root.mobileLevel = 1 }
+                onContextRequested: (path) => root.showNodeMenu(path)
+                onAddNotebookRequested: notebookDialog.open()
+                onAddSectionRequested: (where) => { sectionDialog.notebookPath = where; sectionDialog.open() }
+                onAddGroupRequested: (where) => { sectionDialog.notebookPath = where; sectionDialog.makeGroup = true; sectionDialog.open() }
+            }
+            NavList {
+                library: lib
+                dnd: dragCtl
+                heading: i18n("Pages")
+                parentPath: root.currentSectionPath
+                flatten: true
+                reorderable: true
+                onDropped: (path, beforePath) => root.dropPage(path, beforePath)
+                currentPath: pageDoc.path
+                addText: i18n("Page")
+                onActivated: (path) => { root.open(lib.indexForPath(path)); root.mobileLevel = 2 }
+                onContextRequested: (path) => root.showNodeMenu(path)
+                onAddRequested: { root.newPage(false); root.mobileLevel = 2 }
+                sortable: root.currentSectionPath.length > 0
+                sortLabel: root.currentSortLabel
+                onSortRequested: (button) => root.showSortMenu(root.currentSectionPath, button)
+            }
+            Item { id: slot }
         }
     }
 

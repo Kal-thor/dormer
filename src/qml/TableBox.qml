@@ -136,7 +136,7 @@ Item {
             }
         }
         TapHandler { acceptedButtons: Qt.LeftButton; onTapped: table.forceActiveFocus() }
-        TapHandler { acceptedButtons: Qt.RightButton; onTapped: { menu.cell = -1; menu.popup() } }
+        TapHandler { acceptedButtons: Qt.RightButton; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus; onTapped: { menu.cell = -1; menu.popup() } }
     }
 
     QQC2.Menu {
@@ -267,6 +267,8 @@ Item {
                     }
                     TapHandler {
                         acceptedButtons: Qt.RightButton
+                        // touch taps ignore acceptedButtons, so without this every tap opened the menu
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
                         onTapped: { menu.cell = cell.index; menu.popup() }
                     }
                 }

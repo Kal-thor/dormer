@@ -85,6 +85,8 @@ Kirigami.Dialog {
 
                 TapHandler {
                     acceptedButtons: Qt.RightButton
+                    // touch taps ignore acceptedButtons, so without this every tap opened the menu
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
                     onTapped: { cardMenu.item = card.modelData; cardMenu.popup() }
                 }
 

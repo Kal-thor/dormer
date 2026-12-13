@@ -6,6 +6,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QMouseEvent>
+#include <QKeyEvent>
 #include <QQuickItem>
 #include <QPointerEvent>
 #include <QEventPoint>
@@ -39,14 +40,20 @@ int main(int argc, char *argv[])
     QApplication::setWindowIcon(QIcon::fromTheme(QStringLiteral(DORMER_APP_ID),
                                                  QIcon(QStringLiteral(":/icons/" DORMER_APP_ID ".svg"))));
 
-    if (QQuickStyle::name().isEmpty()) {
 #if defined(Q_OS_ANDROID)
+    // Qt for Android preselects its Material style, so the name isn't empty here: pick Breeze unless the user
+    // forces a style. Icons: kirigami_package_breeze_icons bundles the ones the QML uses as the theme
+    // "breeze-internal" under assets:/qml/org/kde/kirigami (there is no system icon theme on Android).
+    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
         QQuickStyle::setStyle(QStringLiteral("org.kde.breeze"));
+    QIcon::setThemeSearchPaths(QStringList{QStringLiteral("assets:/qml/org/kde/kirigami")} + QIcon::themeSearchPaths());
+    QIcon::setThemeName(QStringLiteral("breeze-internal"));
+    QIcon::setFallbackThemeName(QStringLiteral("breeze-internal"));
 #else
+    if (QQuickStyle::name().isEmpty())
         QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
-#endif
-    }
     QIcon::setFallbackThemeName(QStringLiteral("breeze"));
+#endif
 
     QQmlApplicationEngine engine;
     KLocalization::setupLocalizedContext(&engine);
@@ -55,6 +62,39 @@ int main(int argc, char *argv[])
     engine.loadFromModule("Dormer", "Main");
     if (engine.rootObjects().isEmpty())
         return 1;
+    // Android's Back key: Kirigami's Back shortcuts take it (and do nothing with a single page), so it never
+    // reached the QML. An application-wide filter claims it at the ShortcutOverride step, then asks the QML on
+    // the key press: backRequested() returns true when it closed a layer or went up a level in the phone layout.
+    // Otherwise, on Android, the window closes (what Back does at the top level of an app).
+    struct BackKey : QObject {
+        QObject *root = nullptr;
+        bool eventFilter(QObject *, QEvent *e) override
+        {
+            const auto t = e->type();
+            if (t != QEvent::ShortcutOverride && t != QEvent::KeyPress && t != QEvent::KeyRelease)
+                return false;
+            if (static_cast<QKeyEvent *>(e)->key() != Qt::Key_Back)
+                return false;
+            if (t == QEvent::ShortcutOverride) {
+                e->accept(); // no shortcut gets it; it comes back as a key press
+                return true;
+            }
+            if (t == QEvent::KeyRelease || static_cast<QKeyEvent *>(e)->isAutoRepeat())
+                return true;
+            QVariant handled;
+            QMetaObject::invokeMethod(root, "backRequested", Q_RETURN_ARG(QVariant, handled));
+#if defined(Q_OS_ANDROID)
+            if (!handled.toBool())
+                QMetaObject::invokeMethod(root, "close", Qt::QueuedConnection);
+            return true;
+#else
+            return handled.toBool(); // a desktop keyboard's Back key never closes the window
+#endif
+        }
+    };
+    static BackKey backKey;
+    backKey.root = engine.rootObjects().first();
+    app.installEventFilter(&backKey);
     if (qEnvironmentVariableIsSet("DORMER_DEBUG_INPUT")) {
         // Dev aid: log where presses go (which item ends up grabbing them).
         struct Spy : QObject {

@@ -201,6 +201,8 @@ Item {
     property point lastClick: Qt.point(-1, -1)
     // ---- zoom + the visible part of the page, in page coordinates ----
     property real zoom: 1.0
+    readonly property bool touchPan: (Kirigami.Settings.tabletMode || Kirigami.Settings.hasTransientTouchInput)
+                                     && (canvas.tool === "none" || canvas.readOnly)
     readonly property var zoomSteps: [0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
     readonly property real viewX: flick.contentX / zoom
     readonly property real viewY: flick.contentY / zoom
@@ -429,6 +431,30 @@ Item {
         bottom *= zoom
         if (bottom > flick.contentY + flick.height - m || top < flick.contentY + m)
             flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, (top + bottom) / 2 - flick.height / 3))
+    }
+    // Keep the caret of the box being typed in on screen: phones shrink the view when the keyboard opens,
+    // and typing can run past the bottom or the right edge.
+    function ensureCaretVisible() {
+        const box = activeBox
+        if (!box || !box.editor || !box.editor.activeFocus || flick.height <= 0)
+            return
+        const r = box.editor.cursorRectangle
+        const p = box.editor.mapToItem(pageArea, r.x, r.y)
+        const m = Kirigami.Units.gridUnit
+        const top = p.y * zoom, bottom = (p.y + r.height) * zoom, left = p.x * zoom
+        if (bottom > flick.contentY + flick.height - m)
+            flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, bottom - flick.height + m * 2))
+        else if (top < flick.contentY + m)
+            flick.contentY = Math.max(0, top - m * 2)
+        if (left > flick.contentX + flick.width - m)
+            flick.contentX = Math.max(0, Math.min(flick.contentWidth - flick.width, left - flick.width + m * 3))
+        else if (left < flick.contentX + m)
+            flick.contentX = Math.max(0, left - m * 3)
+    }
+    Connections {
+        target: canvas.activeBox && canvas.activeBox.editor ? canvas.activeBox.editor : null
+        function onCursorRectangleChanged() { Qt.callLater(canvas.ensureCaretVisible) }
+        function onActiveFocusChanged() { Qt.callLater(canvas.ensureCaretVisible) }
     }
     function ensureVisible(item) {
         const m = Kirigami.Units.gridUnit
@@ -1013,7 +1039,9 @@ Item {
                   top: findBar.visible ? findBar.bottom : canvas.bannersBottom.bottom }
         clip: true
         // Mouse: wheel + scroll bars, middle-drag to pan, Ctrl+wheel to zoom.
-        interactive: false
+        // Touch (phones, touchscreens) with the Type tool: a finger drag pans (taps still reach the boxes);
+        // with an ink tool the finger draws.
+        interactive: canvas.touchPan
         // Infinite canvas: the page fits what's on it (measured from the real boxes, plus ink) with a small
         // margin, and is never smaller than the view. It grows only when something needs the room: typed wider,
         // resized, dragged or dropped past the edge (the view follows a dragged box).
@@ -1023,6 +1051,8 @@ Item {
         // shrinking (a box moved back, zoom out) mustn't leave the view past the end
         onContentWidthChanged: if (contentX > contentWidth - width) contentX = Math.max(0, contentWidth - width)
         onContentHeightChanged: if (contentY > contentHeight - height) contentY = Math.max(0, contentHeight - height)
+        // the on-screen keyboard opening shrinks the view: keep the caret above it
+        onHeightChanged: Qt.callLater(canvas.ensureCaretVisible)
         Connections {
             target: canvas.document
             function onPathChanged() { flick.contentX = 0; flick.contentY = 0 }
@@ -1055,7 +1085,8 @@ Item {
 
             ColumnLayout {
                 id: header
-                x: Kirigami.Units.gridUnit * 3
+                // a narrower margin on phones
+                x: canvas.app && canvas.app.compact ? Kirigami.Units.gridUnit : Kirigami.Units.gridUnit * 3
                 y: Kirigami.Units.gridUnit * 1.5
                 width: Math.min(Kirigami.Units.gridUnit * 32, flick.width - x * 2)
                 spacing: Kirigami.Units.smallSpacing
@@ -1376,7 +1407,8 @@ Item {
         visible: !canvas.document.loaded
         icon.name: "note"
         text: i18n("No page open")
-        explanation: i18n("Pick a page on the left, or press Ctrl+N for a new one.")
+        explanation: canvas.app && canvas.app.compact ? i18n("Go back to the pages to pick one, or add a new page.")
+                                                      : i18n("Pick a page on the left, or press Ctrl+N for a new one.")
     }
 
     // inserting a printout: progress and Cancel

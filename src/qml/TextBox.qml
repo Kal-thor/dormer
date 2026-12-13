@@ -448,7 +448,14 @@ Item {
         }
         TapHandler {
             acceptedButtons: Qt.RightButton
+            // touch taps ignore acceptedButtons, so without this every tap opened the menu
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
             onTapped: boxMenu.popup()
+        }
+        // touch: long-press the bar for the box menu
+        TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            onLongPressed: boxMenu.popup()
         }
     }
 
@@ -655,6 +662,8 @@ Item {
         // Right-click: clipboard, links, and a link to this paragraph
         TapHandler {
             acceptedButtons: Qt.RightButton
+            // touch taps ignore acceptedButtons, so without this every tap opened the menu
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
             onTapped: (point) => {
                 const pos = edit.positionAt(point.position.x, point.position.y)
                 const lo = Math.min(edit.selectionStart, edit.selectionEnd), hi = Math.max(edit.selectionStart, edit.selectionEnd)

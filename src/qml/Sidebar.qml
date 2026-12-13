@@ -89,6 +89,8 @@ QQC2.ScrollView {
             onClicked: sidebar.activated(tree.index(rowItem.row, 0))
             TapHandler {
                 acceptedButtons: Qt.RightButton
+                // touch taps ignore acceptedButtons, so without this every tap opened the menu
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
                 onTapped: sidebar.contextRequested(sidebar.library.pathAt(tree.index(rowItem.row, 0)))
             }
         }

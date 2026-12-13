@@ -132,6 +132,8 @@ Item {
                 opacity: tabs.dragPath === path ? 0.5 : 1
                 DragHandler {
                     target: null
+                    // touch scrolls the list instead (reorder by touch: long-press → Move Up/Down)
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
                     grabPermissions: PointerHandler.CanTakeOverFromAnything
                     onActiveChanged: {
                         const pos = centroid.scenePosition
@@ -174,6 +176,8 @@ Item {
                 onPressAndHold: tabs.contextRequested(path)
                 TapHandler {
                     acceptedButtons: Qt.RightButton
+                    // touch taps ignore acceptedButtons, so without this every tap opened the menu
+                    acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
                     onTapped: tabs.contextRequested(tab.path)
                 }
             }

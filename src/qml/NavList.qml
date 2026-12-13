@@ -163,6 +163,9 @@ QQC2.Control {
                     width: ListView.view.width
                     highlighted: path === nav.currentPath || (nav.dndHover !== null && nav.dndHover.path === path)
                     leftPadding: Kirigami.Units.largeSpacing + depth * Kirigami.Units.gridUnit
+                    // finger-sized rows on phones and tablets
+                    topPadding: Kirigami.Settings.tabletMode ? Kirigami.Units.largeSpacing * 1.5 : undefined
+                    bottomPadding: Kirigami.Settings.tabletMode ? Kirigami.Units.largeSpacing * 1.5 : undefined
                     text: name
 
                     contentItem: RowLayout {
@@ -195,6 +198,8 @@ QQC2.Control {
                         id: dragger
                         enabled: nav.reorderable
                         target: null
+                        // touch scrolls the list instead (reorder by touch: long-press → Move Up/Down)
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
                         grabPermissions: PointerHandler.CanTakeOverFromAnything
                         onActiveChanged: {
                             const pos = centroid.scenePosition
@@ -233,6 +238,8 @@ QQC2.Control {
                     onPressAndHold: nav.contextRequested(path)
                     TapHandler {
                         acceptedButtons: Qt.RightButton
+                        // touch taps ignore acceptedButtons, so without this every tap opened the menu
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
                         onTapped: nav.contextRequested(item.path)
                     }
                 }

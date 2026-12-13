@@ -106,6 +106,14 @@ FormCard.FormCardPage {
             currentIndex: page.indexOfKey(page.app.layouts, page.s.layout)
             onActivated: (i) => page.s.layout = page.app.layouts[i].key
         }
+        FormCard.FormComboBoxDelegate {
+            text: i18n("One pane at a time (phone layout)")
+            description: i18n("Notebooks, then pages, then the page, with a back arrow")
+            model: page.app.compactModes
+            textRole: "label"
+            currentIndex: page.indexOfKey(page.app.compactModes, page.s.compactMode)
+            onActivated: (i) => page.s.compactMode = page.app.compactModes[i].key
+        }
         FormCard.FormSwitchDelegate {
             text: i18n("New page and section buttons in the header")
             description: i18n("They're also on the Insert tab, and in the ⋮ menu (Ctrl+N, Ctrl+Shift+N, Ctrl+T)")

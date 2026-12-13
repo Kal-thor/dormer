@@ -141,10 +141,17 @@ Item {
     }
     TapHandler {
         acceptedButtons: Qt.RightButton
+        // touch taps ignore acceptedButtons, so without this every tap opened the menu
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
         onTapped: {
             img.forceActiveFocus()
             menu.popup()
         }
+    }
+    // touch: long-press for the same menu
+    TapHandler {
+        acceptedDevices: PointerDevice.TouchScreen
+        onLongPressed: { img.forceActiveFocus(); menu.popup() }
     }
 
     QQC2.Menu {

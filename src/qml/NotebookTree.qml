@@ -18,6 +18,8 @@ QQC2.Control {
     // Which notebooks and groups are unfolded: a JSON list of paths, so it can live in Settings.
     property string expandedJson: "[]"
     property string collapseText: ""
+    // the phone layout names the pane in the window header instead
+    property bool showHeading: true
     signal sectionActivated(string path)
     signal contextRequested(string path)
     signal addNotebookRequested()
@@ -130,6 +132,7 @@ QQC2.Control {
     contentItem: ColumnLayout {
         spacing: 0
         RowLayout {
+            visible: tree.showHeading || tree.collapseText.length > 0
             Layout.fillWidth: true
             Layout.leftMargin: Kirigami.Units.largeSpacing
             Layout.rightMargin: Kirigami.Units.smallSpacing
@@ -184,6 +187,9 @@ QQC2.Control {
                     readonly property bool dropInto: tree.hover !== null && tree.hover.path === path && tree.hover.where === Library.Into
                     width: ListView.view.width
                     leftPadding: Kirigami.Units.smallSpacing + depth * Kirigami.Units.gridUnit
+                    // finger-sized rows on phones and tablets
+                    topPadding: Kirigami.Settings.tabletMode ? Kirigami.Units.largeSpacing * 1.5 : undefined
+                    bottomPadding: Kirigami.Settings.tabletMode ? Kirigami.Units.largeSpacing * 1.5 : undefined
                     highlighted: kind === Library.Section && path === tree.currentSectionPath
                     opacity: tree.dnd.active && tree.dnd.path === path ? 0.45 : 1
                     background: Rectangle {
@@ -202,7 +208,7 @@ QQC2.Control {
                             tree.sectionActivated(path)
                     }
                     onPressAndHold: tree.contextRequested(path)
-                    TapHandler { acceptedButtons: Qt.RightButton; onTapped: tree.contextRequested(row.path) }
+                    TapHandler { acceptedButtons: Qt.RightButton; acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus; onTapped: tree.contextRequested(row.path) }
 
                     // a model reset under an active drag would strand it: give up cleanly instead
                     Component.onDestruction: if (rowDrag.active) tree.dnd.cancel()
@@ -210,6 +216,8 @@ QQC2.Control {
                     DragHandler {
                         id: rowDrag
                         target: null
+                        // touch scrolls the list instead (reorder by touch: long-press → Move Up/Down)
+                        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
                         grabPermissions: PointerHandler.CanTakeOverFromAnything
                         onActiveChanged: {
                             if (active)

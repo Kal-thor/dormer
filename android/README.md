@@ -80,4 +80,7 @@ The CMake side is the `if(ANDROID)` block at the end of `src/CMakeLists.txt`. It
   kirigami-addons pulls in qtmultimedia. `DORMER_ANDROID_BUILD_TYPE=MinSizeRel` gives a smaller build.
 - There are no translations yet. Once `po/` exists, ki18n on Android loads catalogs from the APK assets
   (`ecm_install_po_files_as_qm`/ki18n handle that).
-- Not tested on a device yet (no phone was connected during setup).
+- Tested on a TCL 30 XL (Android 12, arm64): Breeze style, bundled icons and the phone layout (one pane at a time,
+  Back key goes up a level) work. `tools/phone-sim.sh` previews the phone layout on the desktop.
+- Host adb: system `/usr/bin/adb` (android-tools) is also installed now. Run with `ADB=/usr/bin/adb` so only
+  one adb server version is in use.
