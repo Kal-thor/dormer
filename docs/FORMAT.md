@@ -114,7 +114,11 @@ One stroke per line, so adding a stroke is a one-line diff:
 ```json
 {"id":"01J…","tool":"pen","color":"#202020","width":2.0,"pts":[x,y,pressure,t, x,y,pressure,t, …]}
 ```
-- `tool` is `pen` or `highlighter`. Erasing removes lines, or splits a stroke into new ones.
+- `tool` is `pen`, `pencil` (grainy graphite; a little less thinning with pressure) or `highlighter`. Readers that don't
+  know `pencil` can draw it as `pen`. Erasing removes lines, or splits a stroke into new ones.
+- `effect` (optional): a special ink drawn instead of the flat colour: `rainbow`, `galaxy`, `lava`, `ocean`, `gold`,
+  `silver`, `rosegold` or `bronze`. `color` then holds a plain stand-in colour, so readers without effects still show
+  something close. Strokes without an effect have no `effect` key.
 - `t` is milliseconds from the first point of the stroke.
 
 ## History (M7): `<notebook>/.history/<page id>/<UTC time>.json`

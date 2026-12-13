@@ -27,63 +27,212 @@ Item {
     property alias scrollY: flick.contentY
 
     // ---- ink ----
-    property string tool: "none"
-    // Presets; "auto" ink follows the page's text colour (dark on light paper, light on dark).
-    readonly property var penColors: [
-        { key: "auto", color: Kirigami.Theme.textColor, label: i18nc("pen colour", "Ink (matches the page)") },
-        { key: "blue", color: "#2e6fd8", label: i18nc("pen colour", "Blue") },
-        { key: "red", color: "#d93b3b", label: i18nc("pen colour", "Red") },
-        { key: "green", color: "#2e9e5b", label: i18nc("pen colour", "Green") },
-        { key: "custom", color: "", label: i18nc("pen colour", "Custom colour…") }
+    property string tool: "none" // none | pen | pencil | highlighter | eraser | lasso
+    readonly property bool drawTool: tool === "pen" || tool === "pencil" || tool === "highlighter"
+    // The pens on the Draw ribbon, OneNote-style: each is {id, type: pen | pencil | highlighter, color: "#rrggbb" or
+    // "auto" (follows the page's text colour), effect: "" or an InkLook effect (galaxy, lava…), width}.
+    // Kept app-wide in [Ink] pens as JSON; empty = this default set.
+    readonly property var defaultPens: [
+        { id: "ink", type: "pen", color: "auto", effect: "", width: 2.5 },
+        { id: "blue", type: "pen", color: "#2e6fd8", effect: "", width: 2.5 },
+        { id: "red", type: "pen", color: "#d93b3b", effect: "", width: 2.5 },
+        { id: "pencil", type: "pencil", color: "auto", effect: "", width: 2.5 },
+        { id: "galaxy", type: "pen", color: "#5a2ab0", effect: "galaxy", width: 4 },
+        { id: "lava", type: "pen", color: "#e0450a", effect: "lava", width: 4 },
+        { id: "yellow", type: "highlighter", color: "#ffe14d", effect: "", width: 18 },
+        { id: "green", type: "highlighter", color: "#7ce38b", effect: "", width: 18 }
     ]
-    readonly property var highlighterColors: [
-        { key: "yellow", color: "#ffe14d", label: i18nc("highlighter colour", "Yellow") },
-        { key: "green", color: "#7ce38b", label: i18nc("highlighter colour", "Green") },
-        { key: "pink", color: "#ff8ad8", label: i18nc("highlighter colour", "Pink") },
-        { key: "blue", color: "#7cc8ff", label: i18nc("highlighter colour", "Blue") },
-        { key: "custom", color: "", label: i18nc("highlighter colour", "Custom colour…") }
+    // what the pen editor offers
+    readonly property var penPalette: [
+        { color: "auto", label: i18nc("pen colour", "Ink (matches the page)") },
+        { color: "#111111", label: i18nc("pen colour", "Black") },
+        { color: "#6b6f76", label: i18nc("pen colour", "Grey") },
+        { color: "#ffffff", label: i18nc("pen colour", "White") },
+        { color: "#d93b3b", label: i18nc("pen colour", "Red") },
+        { color: "#e8730c", label: i18nc("pen colour", "Orange") },
+        { color: "#f2c12e", label: i18nc("pen colour", "Yellow") },
+        { color: "#8bc34a", label: i18nc("pen colour", "Lime") },
+        { color: "#2e9e5b", label: i18nc("pen colour", "Green") },
+        { color: "#14a3a3", label: i18nc("pen colour", "Teal") },
+        { color: "#4aa3ef", label: i18nc("pen colour", "Light Blue") },
+        { color: "#2e6fd8", label: i18nc("pen colour", "Blue") },
+        { color: "#1f3a93", label: i18nc("pen colour", "Navy") },
+        { color: "#6a3fb5", label: i18nc("pen colour", "Purple") },
+        { color: "#e0529c", label: i18nc("pen colour", "Pink") },
+        { color: "#8b5a2b", label: i18nc("pen colour", "Brown") }
     ]
-    readonly property var penWidths: [
-        { key: 1.5, label: i18nc("pen width", "Fine") },
-        { key: 2.5, label: i18nc("pen width", "Medium") },
-        { key: 4, label: i18nc("pen width", "Bold") }
+    readonly property var highlighterPalette: [
+        { color: "#ffe14d", label: i18nc("highlighter colour", "Yellow") },
+        { color: "#c6f24a", label: i18nc("highlighter colour", "Lime") },
+        { color: "#7ce38b", label: i18nc("highlighter colour", "Green") },
+        { color: "#5ee0d6", label: i18nc("highlighter colour", "Turquoise") },
+        { color: "#7cc8ff", label: i18nc("highlighter colour", "Blue") },
+        { color: "#b9a3ff", label: i18nc("highlighter colour", "Lavender") },
+        { color: "#ff8ad8", label: i18nc("highlighter colour", "Pink") },
+        { color: "#ffb347", label: i18nc("highlighter colour", "Orange") },
+        { color: "#ff7a7a", label: i18nc("highlighter colour", "Red") },
+        { color: "#c8c8c8", label: i18nc("highlighter colour", "Grey") }
     ]
-    readonly property var highlighterWidths: [
-        { key: 12, label: i18nc("highlighter width", "Thin") },
-        { key: 18, label: i18nc("highlighter width", "Medium") },
-        { key: 26, label: i18nc("highlighter width", "Wide") }
+    readonly property var penEffects: [
+        { key: "rainbow", label: i18nc("ink effect", "Rainbow") },
+        { key: "galaxy", label: i18nc("ink effect", "Galaxy") },
+        { key: "lava", label: i18nc("ink effect", "Lava") },
+        { key: "ocean", label: i18nc("ink effect", "Ocean") },
+        { key: "gold", label: i18nc("ink effect", "Gold") },
+        { key: "silver", label: i18nc("ink effect", "Silver") },
+        { key: "rosegold", label: i18nc("ink effect", "Rose Gold") },
+        { key: "bronze", label: i18nc("ink effect", "Bronze") }
     ]
+    readonly property var penKinds: [
+        { key: "pen", label: i18nc("pen kind", "Pen") },
+        { key: "pencil", label: i18nc("pen kind", "Pencil") },
+        { key: "highlighter", label: i18nc("pen kind", "Highlighter") }
+    ]
+    readonly property var penSizes: [1, 1.5, 2.5, 4, 6, 9]
+    readonly property var highlighterSizes: [8, 12, 18, 26, 36]
     Settings {
         id: inkSettings
         category: "Ink"
-        property string penColor: "auto"
-        property string penCustom: "#6a3fb5"
-        property real penWidth: 2.5
-        property string hlColor: "yellow"
-        property string hlCustom: "#ffb347"
-        property real hlWidth: 18
+        property string pens: ""
+        property string currentPen: "ink"
+        property string lastPen: "ink"          // Ctrl+Alt+D
+        property string lastHighlighter: "yellow" // Ctrl+Alt+H
     }
-    function colorFor(list, key, custom) {
-        if (key === "custom")
-            return custom
-        for (const c of list)
-            if (c.key === key)
-                return c.color
-        return list[0].color
+    readonly property var pens: {
+        try {
+            const list = JSON.parse(inkSettings.pens)
+            if (Array.isArray(list) && list.length > 0)
+                return list
+        } catch (e) {}
+        return defaultPens
     }
-    readonly property bool isPen: tool === "pen"
+    readonly property var currentPen: penById(inkSettings.currentPen) || pens[0]
+    readonly property string currentPenId: currentPen.id
+    function penById(id) {
+        for (const p of pens)
+            if (p.id === id)
+                return p
+        return null
+    }
+    function setPens(list) { inkSettings.pens = JSON.stringify(list) }
+    function resetPens() {
+        inkSettings.pens = ""
+        inkSettings.currentPen = defaultPens[0].id
+        inkSettings.lastPen = defaultPens[0].id
+        inkSettings.lastHighlighter = "yellow"
+        if (drawTool)
+            tool = defaultPens[0].type
+    }
+    function usePen(id) {
+        const p = penById(id)
+        if (!p)
+            return
+        inkSettings.currentPen = id
+        if (p.type === "highlighter")
+            inkSettings.lastHighlighter = id
+        else
+            inkSettings.lastPen = id
+        pickTool(p.type)
+    }
+    function updatePen(id, changes) {
+        setPens(pens.map(p => p.id === id ? Object.assign({}, p, changes) : p))
+        // the pen in hand changed kind (pen ↔ highlighter): the ink layer follows
+        if (id === currentPenId && drawTool && changes.type !== undefined)
+            tool = changes.type
+    }
+    function addPen(type) {
+        const looks = { pen: { color: "auto", width: 2.5 }, pencil: { color: "auto", width: 2.5 }, highlighter: { color: "#ffe14d", width: 18 } }
+        const pen = Object.assign({ id: "p" + Date.now().toString(36) + Math.floor(Math.random() * 1296).toString(36), type: type, effect: "" },
+                                  looks[type] || looks.pen)
+        setPens(pens.concat([pen]))
+        usePen(pen.id)
+        return pen
+    }
+    function removePen(id) {
+        if (pens.length < 2)
+            return
+        const at = pens.findIndex(p => p.id === id)
+        const list = pens.filter(p => p.id !== id)
+        setPens(list)
+        if (inkSettings.currentPen === id) {
+            const next = list[Math.min(Math.max(at, 0), list.length - 1)]
+            inkSettings.currentPen = next.id
+            if (drawTool)
+                tool = next.type
+        }
+    }
+    function movePen(id, by) {
+        const list = pens.slice()
+        const at = list.findIndex(p => p.id === id)
+        const to = at + by
+        if (at < 0 || to < 0 || to >= list.length)
+            return
+        list.splice(to, 0, list.splice(at, 1)[0])
+        setPens(list)
+    }
+    // the colour strokes are stored with ("auto" resolves to the page's text colour, effects to their stand-in)
+    function penColor(pen, overPrintout) {
+        if (!pen)
+            return Kirigami.Theme.textColor
+        if (pen.effect)
+            return InkLook.baseColor(pen.effect)
+        if (pen.color === "auto")
+            return overPrintout ? "#1f1f1f" : Kirigami.Theme.textColor
+        return pen.color
+    }
+    function penName(pen) {
+        const kind = (penKinds.find(k => k.key === pen.type) || penKinds[0]).label
+        let look = ""
+        if (pen.effect)
+            look = (penEffects.find(e => e.key === pen.effect) || { label: pen.effect }).label
+        else {
+            const c = (pen.type === "highlighter" ? highlighterPalette : penPalette).find(c => c.color === pen.color)
+            look = pen.color === "auto" ? i18nc("pen colour, short", "Ink") : c ? c.label : i18nc("pen colour", "Custom colour")
+        }
+        return i18nc("pen tooltip: look, kind, width", "%1 %2, %3 px", look, kind.toLowerCase(), pen.width)
+    }
+    // lasso: give the selected ink this pen's look
+    function restyleSelectionWith(id) {
+        const p = penById(id)
+        if (p)
+            ink.restyleSelection(p.type, penColor(p, false), p.effect || "", p.width)
+    }
+    function editPen(id, button) {
+        penEditor.openFor(button, id)
+    }
     // "auto" ink is dark where the pen is over a file printout (white paper), like text there
     property bool inkOverPrintout: false
-    readonly property color inkColor: isPen ? (inkSettings.penColor === "auto" && inkOverPrintout ? "#1f1f1f"
-                                                : colorFor(penColors, inkSettings.penColor, inkSettings.penCustom))
-                                            : colorFor(highlighterColors, inkSettings.hlColor, inkSettings.hlCustom)
+    readonly property color inkColor: penColor(currentPen, inkOverPrintout)
     function pickTool(t) {
         tool = t
         if (t !== "none")
             canvas.forceActiveFocus() // leave any text box
     }
-    Shortcut { sequence: "Ctrl+Alt+D"; enabled: !canvas.readOnly; onActivated: canvas.pickTool(canvas.tool === "pen" ? "none" : "pen") }
-    Shortcut { sequence: "Ctrl+Alt+H"; enabled: !canvas.readOnly; onActivated: canvas.pickTool(canvas.tool === "highlighter" ? "none" : "highlighter") }
+    // the last pen / highlighter used from the ribbon (or the first one there)
+    Shortcut {
+        sequence: "Ctrl+Alt+D"
+        enabled: !canvas.readOnly
+        onActivated: {
+            if (canvas.tool === "pen" || canvas.tool === "pencil")
+                return canvas.pickTool("none")
+            const p = canvas.penById(inkSettings.lastPen)
+            const pen = p && p.type !== "highlighter" ? p : canvas.pens.find(q => q.type !== "highlighter")
+            if (pen)
+                canvas.usePen(pen.id)
+        }
+    }
+    Shortcut {
+        sequence: "Ctrl+Alt+H"
+        enabled: !canvas.readOnly
+        onActivated: {
+            if (canvas.tool === "highlighter")
+                return canvas.pickTool("none")
+            const p = canvas.penById(inkSettings.lastHighlighter)
+            const pen = p && p.type === "highlighter" ? p : canvas.pens.find(q => q.type === "highlighter")
+            if (pen)
+                canvas.usePen(pen.id)
+        }
+    }
     Shortcut { sequence: "Ctrl+Alt+E"; enabled: !canvas.readOnly; onActivated: canvas.pickTool(canvas.tool === "eraser" ? "none" : "eraser") }
     Shortcut { sequence: "Ctrl+Alt+S"; enabled: !canvas.readOnly; onActivated: canvas.pickTool(canvas.tool === "lasso" ? "none" : "lasso") }
     // Esc drops an ink selection first, then goes back to typing
@@ -127,8 +276,6 @@ Item {
         ink.previewRevision
         return ink.selectedObjects.indexOf(id) < 0 ? 1 : ink.previewScaleFor(id)
     }
-    // ribbon swatches while the lasso has strokes: they restyle the selection instead of the pen
-    readonly property string restyleTool: tool === "lasso" ? ink.selectionStrokeTool : ""
     // Ink pasted from Dormer arrives selected, with the lasso tool, so it can be moved straight away.
     function pasteInk() {
         if (!ink.canPaste())
@@ -909,33 +1056,13 @@ Item {
         box: canvas.activeBox
         document: canvas.document
         tool: canvas.tool
-        penColors: canvas.penColors
-        highlighterColors: canvas.highlighterColors
-        penWidths: canvas.penWidths
-        highlighterWidths: canvas.highlighterWidths
-        restyleTool: canvas.restyleTool
-        currentColorKey: canvas.restyleTool !== "" ? "" : canvas.isPen ? inkSettings.penColor : inkSettings.hlColor
-        currentCustomColor: (canvas.restyleTool !== "" ? canvas.restyleTool === "pen" : canvas.isPen) ? inkSettings.penCustom : inkSettings.hlCustom
-        currentWidth: canvas.restyleTool !== "" ? -1 : canvas.isPen ? inkSettings.penWidth : inkSettings.hlWidth
+        pens: canvas.pens
+        currentPenId: canvas.currentPenId
         onToolPicked: (t) => canvas.pickTool(t)
-        onColorPicked: (key) => {
-            if (canvas.restyleTool !== "")
-                ink.recolorSelection(canvas.colorFor(canvas.restyleTool === "pen" ? canvas.penColors : canvas.highlighterColors, key, ""))
-            else if (canvas.isPen) inkSettings.penColor = key
-            else inkSettings.hlColor = key
-        }
-        onWidthPicked: (w) => {
-            if (canvas.restyleTool !== "")
-                ink.rewidthSelection(w, canvas.restyleTool)
-            else if (canvas.isPen) inkSettings.penWidth = w
-            else inkSettings.hlWidth = w
-        }
-        onCustomColorRequested: {
-            inkColorDialog.forSelection = canvas.restyleTool !== ""
-            const pen = inkColorDialog.forSelection ? canvas.restyleTool === "pen" : canvas.isPen
-            inkColorDialog.selectedColor = pen ? inkSettings.penCustom : inkSettings.hlCustom
-            inkColorDialog.open()
-        }
+        onPenPicked: (id) => canvas.usePen(id)
+        onPenEditRequested: (id, button) => canvas.editPen(id, button)
+        onPenRestyleRequested: (id) => canvas.restyleSelectionWith(id)
+        onPenAddRequested: (type, button) => canvas.editPen(canvas.addPen(type).id, button)
         onPageMenuRequested: (button) => pageMenu.popup(button, 0, button.height)
         onInsertImageRequested: imageDialog.open()
         onInsertFileRequested: attachDialog.open()
@@ -1267,7 +1394,8 @@ Item {
         document: canvas.document
         tool: canvas.readOnly ? "none" : canvas.tool
         color: canvas.inkColor
-        penWidth: canvas.isPen ? inkSettings.penWidth : inkSettings.hlWidth
+        penWidth: canvas.currentPen.width
+        effect: canvas.currentPen.effect || ""
         offsetX: flick.contentX
         offsetY: flick.contentY
         zoom: canvas.zoom
@@ -1295,7 +1423,7 @@ Item {
 
         // where the pen hovers decides the "auto" ink colour (dark over printouts)
         HoverHandler {
-            enabled: ink.tool === "pen"
+            enabled: ink.tool === "pen" || ink.tool === "pencil"
             onPointChanged: {
                 const x = (point.position.x + flick.contentX) / canvas.zoom
                 const y = (point.position.y + flick.contentY) / canvas.zoom
@@ -1321,20 +1449,19 @@ Item {
 
     ColorDialog {
         id: inkColorDialog
-        property bool forSelection: false
-        title: forSelection ? i18nc("@title:window", "Ink Colour") : canvas.isPen ? i18nc("@title:window", "Pen Colour") : i18nc("@title:window", "Highlighter Colour")
-        onAccepted: {
-            if (forSelection) {
-                ink.recolorSelection(selectedColor)
-                return
-            }
-            if (canvas.isPen) {
-                inkSettings.penCustom = selectedColor.toString()
-                inkSettings.penColor = "custom"
-            } else {
-                inkSettings.hlCustom = selectedColor.toString()
-                inkSettings.hlColor = "custom"
-            }
+        property string penId
+        title: i18nc("@title:window", "Pen Colour")
+        onAccepted: canvas.updatePen(penId, { color: selectedColor.toString(), effect: "" })
+    }
+
+    PenEditor {
+        id: penEditor
+        canvas: canvas
+        onMoreColorsRequested: (id) => {
+            const p = canvas.penById(id)
+            inkColorDialog.penId = id
+            inkColorDialog.selectedColor = canvas.penColor(p, false)
+            inkColorDialog.open()
         }
     }
 

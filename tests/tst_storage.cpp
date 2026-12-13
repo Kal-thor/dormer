@@ -11,6 +11,8 @@
 #include "pagehistory.h"
 #include "storage.h"
 #include "ulid.h"
+#include "inkstyle.h"
+#include <QPainter>
 
 #include <QBuffer>
 #include <QDir>
@@ -367,6 +369,122 @@ private Q_SLOTS:
         const QString trashed = lib.trashItems().first().toMap().value(u"path"_s).toString();
         QVERIFY(lib.deleteFromTrash(trashed));
         QVERIFY(!QFile::exists(trashed));
+    }
+
+    // pen gallery inks: pencil and effects in the format, restyling, and how they render
+    void inkPens()
+    {
+        // an old stroke line comes back byte-identical (no "effect" key appears)
+        const QByteArray old = R"({"color":"#2e6fd8","id":"01JOLD","pts":[10,10,0.5,0,50,10,0.9,16],"tool":"pen","width":2.5})";
+        const auto s0 = PageDocument::strokeFromJson(QJsonDocument::fromJson(old).object());
+        QVERIFY(s0.effect.isEmpty());
+        QCOMPARE(QJsonDocument(PageDocument::strokeToJson(s0)).toJson(QJsonDocument::Compact), old);
+        // pencil + effect round trip; an unknown key from a newer version is kept
+        const QByteArray fx = R"({"color":"#5a2ab0","effect":"galaxy","future":1,"id":"01JFX","pts":[1,2,1,0],"tool":"pencil","width":4})";
+        const auto s1 = PageDocument::strokeFromJson(QJsonDocument::fromJson(fx).object());
+        QCOMPARE(s1.effect, u"galaxy"_s);
+        QCOMPARE(s1.tool, u"pencil"_s);
+        QCOMPARE(QJsonDocument(PageDocument::strokeToJson(s1)).toJson(QJsonDocument::Compact), fx);
+        QVERIFY(InkStyle::isEffect(u"lava"_s) && !InkStyle::isEffect(u"plaid"_s) && !InkStyle::isEffect(QString()));
+        QCOMPARE(InkStyle::effects().size(), 8);
+        for (const QString &e : InkStyle::effects())
+            QVERIFY(InkStyle::baseColor(e).isValid());
+
+        // restyle: one undo step, saved, undo repaints (strokesChanged) and restores the effect-less stroke
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex sec = lib.createSection(lib.createNotebook(u"NB"_s), u"S"_s);
+        const QString path = lib.pathAt(lib.createPage(sec, u"Pens"_s));
+        PageDocument doc;
+        doc.setPath(path);
+        PageDocument::Stroke a;
+        a.tool = u"pen"_s;
+        a.color = QColor(u"#202020"_s);
+        a.width = 2.5;
+        a.pts = {10, 10, 0.5f, 0, 80, 40, 0.9f, 16, 160, 20, 0.7f, 33};
+        doc.addStroke(a);
+        const QString id = doc.strokes().first().id;
+        QSignalSpy changed(&doc, &PageDocument::strokesChanged);
+        doc.restyleStrokes({id}, u"pencil"_s, InkStyle::baseColor(u"lava"_s), u"lava"_s, 6);
+        QCOMPARE(changed.count(), 1);
+        QCOMPARE(doc.strokes().first().effect, u"lava"_s);
+        QCOMPARE(doc.strokes().first().tool, u"pencil"_s);
+        QCOMPARE(doc.strokes().first().width, 6.0);
+        // the same look again changes nothing and adds no undo step
+        doc.restyleStrokes({id}, u"pencil"_s, InkStyle::baseColor(u"lava"_s), u"lava"_s, 6);
+        QCOMPARE(changed.count(), 1);
+        QVERIFY(doc.save());
+        QFile f(Storage::inkPathFor(doc.path()));
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        const QByteArray line = f.readAll();
+        QVERIFY(line.contains("\"effect\":\"lava\""));
+        QVERIFY(line.contains("\"tool\":\"pencil\""));
+        f.close();
+        doc.undo();
+        QCOMPARE(changed.count(), 2);
+        QVERIFY(doc.strokes().first().effect.isEmpty());
+        QCOMPARE(doc.strokes().first().tool, u"pen"_s);
+        doc.redo();
+        QCOMPARE(doc.strokes().first().effect, u"lava"_s);
+        // a plain recolour takes the effect off
+        doc.setStrokeStyle({id}, QColor(u"#d93b3b"_s));
+        QVERIFY(doc.strokes().first().effect.isEmpty());
+        QCOMPARE(doc.strokes().first().color, QColor(u"#d93b3b"_s));
+        // a page reloaded from disk has the effect back after undo + save
+        doc.undo();
+        QVERIFY(doc.save());
+        PageDocument again;
+        again.setPath(doc.path());
+        QCOMPARE(again.strokes().first().effect, u"lava"_s);
+
+        // rendering: effects give many colours, pencil grain leaves paper showing through, all draw something
+        const auto render = [](const QString &tool, const QString &effect, const QColor &color) {
+            PageDocument::Stroke s;
+            s.tool = tool;
+            s.effect = effect;
+            s.color = color;
+            s.width = 10;
+            for (int i = 0; i <= 60; ++i)
+                s.pts << float(10 + i * 6) << float(50 + 25 * std::sin(i / 6.0)) << 1.f << float(i * 8);
+            s.updateBounds();
+            QImage img(400, 100, QImage::Format_ARGB32_Premultiplied);
+            img.fill(Qt::transparent);
+            QPainter p(&img);
+            p.setRenderHint(QPainter::Antialiasing, true);
+            InkStyle::paintStroke(&p, s);
+            p.end();
+            return img;
+        };
+        const auto stats = [](const QImage &img, int *covered) {
+            QSet<int> hues;
+            *covered = 0;
+            for (int y = 0; y < img.height(); ++y)
+                for (int x = 0; x < img.width(); ++x) {
+                    const QColor c = QColor::fromRgba(img.pixel(x, y));
+                    if (c.alpha() < 250)
+                        continue;
+                    ++*covered;
+                    hues.insert(c.hsvHue() / 10 * 1000 + c.value() / 32);
+                }
+            return hues.size();
+        };
+        int plainCover = 0, cover = 0;
+        QCOMPARE(stats(render(u"pen"_s, QString(), Qt::blue), &plainCover), 1);
+        QVERIFY(plainCover > 2000);
+        for (const QString &e : InkStyle::effects()) {
+            const int looks = stats(render(u"pen"_s, e, InkStyle::baseColor(e)), &cover);
+            QVERIFY2(looks >= 4, qPrintable(e + u" gives %1 colours"_s.arg(looks)));
+            QVERIFY2(cover > plainCover * 0.9, qPrintable(e));
+        }
+        stats(render(u"pencil"_s, QString(), QColor(0x4a, 0x4a, 0x4a)), &cover);
+        QVERIFY2(cover > plainCover * 0.25 && cover < plainCover * 0.9, qPrintable(u"pencil covers %1 of %2"_s.arg(cover).arg(plainCover)));
+        // highlighters stay see-through, effects included
+        for (const QString &e : {QString(), u"galaxy"_s}) {
+            const QImage hl = render(u"highlighter"_s, e, QColor(u"#ffe14d"_s));
+            const QColor mid = QColor::fromRgba(hl.pixel(10 + 30 * 6, int(50 + 25 * std::sin(5.0))));
+            QVERIFY2(mid.alpha() > 60 && mid.alpha() < 160, qPrintable(u"alpha %1"_s.arg(mid.alpha())));
+        }
     }
 
     void ink()

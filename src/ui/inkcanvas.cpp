@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "inkcanvas.h"
+#include "inkstyle.h"
 #include <QClipboard>
 #include <QCursor>
 #include <QGuiApplication>
@@ -114,46 +115,9 @@ void InkCanvas::setZoom(qreal z)
 }
 
 // ---- drawing ----
-static qreal pressureWidth(qreal base, qreal p)
-{
-    return base * (0.3 + 0.7 * std::clamp(p, 0.0, 1.0));
-}
-
 void InkCanvas::paintStroke(QPainter *p, const PageDocument::Stroke &s)
 {
-    const int n = s.pointCount();
-    if (n == 0)
-        return;
-    const auto pt = [&](int i) { return QPointF(s.pts[i * 4], s.pts[i * 4 + 1]); };
-    if (s.tool == QLatin1String("highlighter")) {
-        // one path, so overlapping segments don't darken; translucent so text shows through
-        QColor c = s.color;
-        c.setAlphaF(0.38);
-        QPen pen(c, s.width, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin);
-        p->setPen(pen);
-        p->setBrush(Qt::NoBrush);
-        QPainterPath path(pt(0));
-        for (int i = 1; i < n; ++i)
-            path.lineTo(pt(i));
-        if (n == 1)
-            path.lineTo(pt(0) + QPointF(0.1, 0));
-        p->drawPath(path);
-        return;
-    }
-    if (n == 1) {
-        p->setPen(Qt::NoPen);
-        p->setBrush(s.color);
-        const qreal r = pressureWidth(s.width, s.pts[2]) / 2;
-        p->drawEllipse(pt(0), r, r);
-        return;
-    }
-    // pen: per-segment width from pressure, round caps hide the joins
-    QPen pen(s.color, 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
-    for (int i = 1; i < n; ++i) {
-        pen.setWidthF(pressureWidth(s.width, (s.pts[(i - 1) * 4 + 2] + s.pts[i * 4 + 2]) / 2));
-        p->setPen(pen);
-        p->drawLine(pt(i - 1), pt(i));
-    }
+    InkStyle::paintStroke(p, s);
 }
 
 void InkCanvas::paint(QPainter *p)
@@ -216,7 +180,7 @@ void InkCanvas::paint(QPainter *p)
     for (const auto &s : m_doc->strokes())
         if (s.tool != QLatin1String("highlighter"))
             draw(s);
-    if (m_active && m_current.tool == QLatin1String("pen"))
+    if (m_active && m_current.tool != QLatin1String("highlighter"))
         paintStroke(p, m_current);
 
     // selection box, handle and the lasso line are drawn in view pixels
@@ -389,8 +353,8 @@ QString InkCanvas::selectionStrokeTool() const
     if (m_doc)
         for (const auto &s : m_doc->strokes())
             if (m_selected.contains(s.id)) {
-                if (s.tool == QLatin1String("pen"))
-                    return s.tool;
+                if (s.tool != QLatin1String("highlighter"))
+                    return QStringLiteral("pen");
                 tool = s.tool;
             }
     return tool;
@@ -412,6 +376,12 @@ void InkCanvas::rewidthSelection(qreal width, const QString &tool)
 {
     if (m_doc && !m_selected.isEmpty() && width > 0)
         m_doc->setStrokeStyle(m_selected, QColor(), width, tool);
+}
+
+void InkCanvas::restyleSelection(const QString &tool, const QColor &color, const QString &effect, qreal width)
+{
+    if (m_doc && !m_selected.isEmpty())
+        m_doc->restyleStrokes(m_selected, tool, color, InkStyle::isEffect(effect) ? effect : QString(), width);
 }
 
 void InkCanvas::selectAll()
@@ -617,6 +587,7 @@ void InkCanvas::begin(const QPointF &viewPos, qreal pressure, qint64 time, const
         m_current.tool = m_tool;
         m_current.color = m_color;
         m_current.width = m_width;
+        m_current.effect = InkStyle::isEffect(m_effect) ? m_effect : QString();
         m_current.pts = {float(pos.x()), float(pos.y()), float(pressure), 0.f};
         update();
     }

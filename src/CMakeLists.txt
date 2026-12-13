@@ -14,6 +14,7 @@ set(DORMER_CORE_SOURCES
     core/links.cpp core/links.h
     core/styledtext.cpp core/styledtext.h
     core/printout.cpp core/printout.h
+    core/inkstyle.cpp core/inkstyle.h
     core/onenoteimport.cpp core/onenoteimport.h
     core/nodelistmodel.cpp core/nodelistmodel.h
 )
@@ -52,12 +53,14 @@ qt_add_qml_module(dormer
         qml/SectionTabs.qml
         qml/FormatBar.qml
         qml/SettingsPage.qml
+        qml/PenEditor.qml
     SOURCES
         ${DORMER_CORE_SOURCES}
         ui/textbridge.cpp ui/textbridge.h
         ui/textformatter.cpp ui/textformatter.h
         ui/pagepattern.cpp ui/pagepattern.h
         ui/inkcanvas.cpp ui/inkcanvas.h
+        ui/penicon.cpp ui/penicon.h
         ui/findhighlighter.cpp ui/findhighlighter.h
         ui/linkhelper.cpp ui/linkhelper.h
         ui/spelling.cpp ui/spelling.h

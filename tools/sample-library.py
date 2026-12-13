@@ -88,11 +88,14 @@ def ink_demo(nbdir):
     import glob, math
     path = glob.glob(os.path.join(nbdir, "Projects", "Garden planner~*.page.json"))[0]
     strokes = []
-    def add(points, tool="pen", color="#2e6fd8", width=2.5):
+    def add(points, tool="pen", color="#2e6fd8", width=2.5, effect=""):
         pts = []
         for i, (x, y) in enumerate(points):
             pts += [round(x, 1), round(y, 1), 0.6, i * 8]
-        strokes.append({"id": ulid(), "tool": tool, "color": color, "width": width, "pts": pts})
+        s = {"id": ulid(), "tool": tool, "color": color, "width": width, "pts": pts}
+        if effect:
+            s["effect"] = effect
+        strokes.append(s)
     # sun: a circle plus rays
     add([(160 + 34 * math.cos(a / 20 * 2 * math.pi), 300 + 34 * math.sin(a / 20 * 2 * math.pi)) for a in range(21)], color="#e1a23b")
     for k in range(8):
@@ -107,6 +110,13 @@ def ink_demo(nbdir):
     # a wavy underline in red, and a highlighter swipe
     add([(560 + i * 6, 330 + 5 * math.sin(i / 2)) for i in range(40)], color="#d93b3b", width=1.5)
     add([(560, 300), (790, 300)], tool="highlighter", color="#ffe14d", width=18)
+    # pen gallery inks: a galaxy star, a rainbow swoosh, a lava zigzag and a pencil scribble
+    star = [(700 + (46 if k % 2 == 0 else 18) * math.cos(-math.pi / 2 + k * math.pi / 5),
+             430 + (46 if k % 2 == 0 else 18) * math.sin(-math.pi / 2 + k * math.pi / 5)) for k in range(11)]
+    add(star, color="#5a2ab0", width=5, effect="galaxy")
+    add([(260 + i * 8, 540 - 30 * math.sin(i / 40 * math.pi)) for i in range(41)], color="#d93b8c", width=6, effect="rainbow")
+    add([(600 + i * 14, 520 + (12 if i % 2 else -12)) for i in range(13)], color="#e0450a", width=5, effect="lava")
+    add([(260 + i * 5, 600 + 6 * math.sin(i * 1.3) + i * 0.3) for i in range(50)], tool="pencil", color="#4a4a4a", width=2.5)
     with open(path.replace(".page.json", ".ink.jsonl"), "w") as f:
         for s in strokes:
             f.write(json.dumps(s, separators=(",", ":")) + "\n")

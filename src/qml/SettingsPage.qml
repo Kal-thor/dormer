@@ -134,6 +134,20 @@ FormCard.FormCardPage {
         }
     }
 
+    FormCard.FormHeader { title: i18nc("@title:group", "Pens") }
+    FormCard.FormCard {
+        FormCard.FormTextDelegate {
+            text: i18n("Pens on the Draw ribbon")
+            description: i18n("Click the pen in hand to change its kind, thickness, colour or effect; Add Pen makes a new one.")
+        }
+        FormCard.FormButtonDelegate {
+            text: i18n("Reset to the Default Pens")
+            description: i18n("Ink, blue, red, pencil, galaxy, lava, and yellow and green highlighters")
+            icon.name: "edit-reset"
+            onClicked: page.app.resetPens()
+        }
+    }
+
     FormCard.FormHeader { title: i18nc("@title:group", "Spelling") }
     FormCard.FormCard {
         FormCard.FormSwitchDelegate {

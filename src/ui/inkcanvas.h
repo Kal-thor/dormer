@@ -16,7 +16,7 @@ class InkCanvas : public QQuickPaintedItem
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(PageDocument *document READ document WRITE setDocument NOTIFY documentChanged)
-    Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY toolChanged) // none | pen | highlighter | eraser | lasso
+    Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY toolChanged) // none | pen | pencil | highlighter | eraser | lasso
     Q_PROPERTY(QColor selectionColor MEMBER m_selColor NOTIFY styleChanged)
     Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
     Q_PROPERTY(QStringList selection READ selection NOTIFY selectionChanged)
@@ -31,6 +31,8 @@ class InkCanvas : public QQuickPaintedItem
     Q_PROPERTY(QPointF previewExtent READ previewExtent NOTIFY previewChanged)
     Q_PROPERTY(QColor color MEMBER m_color NOTIFY styleChanged)
     Q_PROPERTY(qreal penWidth MEMBER m_width NOTIFY styleChanged)
+    // "" or a pen effect (rainbow, galaxy, lava, …; see InkStyle)
+    Q_PROPERTY(QString effect MEMBER m_effect NOTIFY styleChanged)
     Q_PROPERTY(qreal eraserRadius MEMBER m_eraserRadius NOTIFY styleChanged)
     Q_PROPERTY(qreal offsetX READ offsetX WRITE setOffsetX NOTIFY offsetChanged)
     Q_PROPERTY(qreal offsetY READ offsetY WRITE setOffsetY NOTIFY offsetChanged)
@@ -80,6 +82,10 @@ public:
     // recolour the selected strokes / give the selected strokes made with `tool` a new width (one undo step each)
     Q_INVOKABLE void recolorSelection(const QColor &color);
     Q_INVOKABLE void rewidthSelection(qreal width, const QString &tool);
+    // gives the selected strokes a pen's whole look (one undo step)
+    Q_INVOKABLE void restyleSelection(const QString &tool, const QColor &color, const QString &effect, qreal width);
+    // any strokes in the selection
+    Q_INVOKABLE bool hasStrokeSelection() const { return !m_selected.isEmpty(); }
     Q_INVOKABLE void selectAll();
     Q_INVOKABLE void clearSelection();
     Q_INVOKABLE void deleteSelection();
@@ -128,6 +134,7 @@ private:
     QString m_tool = QStringLiteral("none");
     QColor m_color = QColor(0x20, 0x20, 0x20);
     qreal m_width = 2.0;
+    QString m_effect;
     qreal m_eraserRadius = 8.0;
     QPointF m_offset;
     qreal m_zoom = 1.0;

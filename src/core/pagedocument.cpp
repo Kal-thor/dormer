@@ -444,7 +444,7 @@ void PageDocument::pushUndo()
 static bool sameInk(const QVector<PageDocument::Stroke> &a, const QVector<PageDocument::Stroke> &b)
 {
     return std::equal(a.cbegin(), a.cend(), b.cbegin(), b.cend(), [](const PageDocument::Stroke &x, const PageDocument::Stroke &y) {
-        return x.id == y.id && x.width == y.width && x.color == y.color && x.tool == y.tool && x.pts == y.pts;
+        return x.id == y.id && x.width == y.width && x.color == y.color && x.tool == y.tool && x.effect == y.effect && x.pts == y.pts;
     });
 }
 
@@ -725,6 +725,7 @@ PageDocument::Stroke PageDocument::strokeFromJson(const QJsonObject &o)
     s.tool = o.value(u"tool"_s).toString(u"pen"_s);
     s.color = QColor(o.value(u"color"_s).toString(u"#202020"_s));
     s.width = o.value(u"width"_s).toDouble(2);
+    s.effect = o.value(u"effect"_s).toString();
     const QJsonArray pts = o.value(u"pts"_s).toArray();
     s.pts.reserve(pts.size());
     for (const QJsonValue &v : pts)
@@ -741,6 +742,10 @@ QJsonObject PageDocument::strokeToJson(const Stroke &s)
     o.insert(u"tool"_s, s.tool);
     o.insert(u"color"_s, s.color.name(s.color.alpha() < 255 ? QColor::HexArgb : QColor::HexRgb));
     o.insert(u"width"_s, std::round(s.width * 10) / 10.0);
+    if (s.effect.isEmpty())
+        o.remove(u"effect"_s);
+    else
+        o.insert(u"effect"_s, s.effect);
     QJsonArray pts;
     for (int i = 0; i + 3 < s.pts.size(); i += 4) {
         pts.append(std::round(s.pts[i] * 10) / 10.0);
@@ -1129,7 +1134,7 @@ void PageDocument::setStrokeStyle(const QStringList &ids, const QColor &color, q
         return;
     const auto changes = [&](const Stroke &s) {
         return ids.contains(s.id)
-            && ((color.isValid() && s.color != color) || (width > 0 && s.tool == widthTool && s.width != width));
+            && ((color.isValid() && (s.color != color || !s.effect.isEmpty())) || (width > 0 && s.tool == widthTool && s.width != width));
     };
     if (std::none_of(m_strokes.cbegin(), m_strokes.cend(), changes))
         return;
@@ -1137,10 +1142,37 @@ void PageDocument::setStrokeStyle(const QStringList &ids, const QColor &color, q
     for (Stroke &s : m_strokes) {
         if (!ids.contains(s.id))
             continue;
-        if (color.isValid())
+        if (color.isValid()) {
             s.color = color;
+            s.effect.clear();
+        }
         if (width > 0 && s.tool == widthTool)
             s.width = width;
+        s.updateBounds();
+    }
+    m_inkDirty = true;
+    Q_EMIT strokesChanged();
+    updateExtent();
+    markDirty();
+}
+
+void PageDocument::restyleStrokes(const QStringList &ids, const QString &tool, const QColor &color, const QString &effect, qreal width)
+{
+    if (!m_loaded || m_readOnly || !color.isValid() || width <= 0 || tool.isEmpty())
+        return;
+    const auto changes = [&](const Stroke &s) {
+        return ids.contains(s.id) && (s.tool != tool || s.color != color || s.effect != effect || s.width != width);
+    };
+    if (std::none_of(m_strokes.cbegin(), m_strokes.cend(), changes))
+        return;
+    pushUndo();
+    for (Stroke &s : m_strokes) {
+        if (!ids.contains(s.id))
+            continue;
+        s.tool = tool;
+        s.color = color;
+        s.effect = effect;
+        s.width = width;
         s.updateBounds();
     }
     m_inkDirty = true;

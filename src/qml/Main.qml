@@ -504,6 +504,7 @@ Kirigami.ApplicationWindow {
     function openSearch(term) { searchPopup.start(term === undefined ? canvas.findTerm : term) }
     function openSettings() { root.pageStack.layers.push(Qt.createComponent("Dormer", "SettingsPage"), { app: root }) }
     function setLayout(key) { settings.layout = key }
+    function resetPens() { canvas.resetPens() }
     Shortcut { sequence: "F11"; onActivated: root.focusMode = !root.focusMode }
     Component {
         id: focusLayout

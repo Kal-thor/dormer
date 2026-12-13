@@ -69,8 +69,9 @@ public:
 
     struct Stroke {
         QString id;
-        QString tool; // "pen" | "highlighter"
-        QColor color;
+        QString tool; // "pen" | "pencil" | "highlighter"
+        QColor color; // with an effect: a plain colour standing in for it
+        QString effect; // "" or a pen effect (InkStyle::effects(): rainbow, galaxy, lava, ocean, gold, …)
         qreal width = 2;
         QVector<float> pts; // x, y, pressure, t(ms) per point
         QRectF bounds;      // includes half the max width
@@ -78,6 +79,9 @@ public:
         void updateBounds();
         int pointCount() const { return int(pts.size() / 4); }
     };
+    // one `.ink.jsonl` line ↔ a stroke (unknown keys are kept in `raw` and written back)
+    static Stroke strokeFromJson(const QJsonObject &o);
+    static QJsonObject strokeToJson(const Stroke &s);
 
     explicit PageDocument(QObject *parent = nullptr);
     ~PageDocument() override;
@@ -205,6 +209,8 @@ public:
     QVariantMap insertSelection(const QJsonObject &selection, const QPointF &offset);
     // Recolour (valid colour) and/or re-width (width > 0, only strokes made with `widthTool`) strokes; one undo step.
     void setStrokeStyle(const QStringList &ids, const QColor &color, qreal width = 0, const QString &widthTool = QString());
+    // gives the strokes another pen's whole look (kind, colour, effect, width); one undo step
+    void restyleStrokes(const QStringList &ids, const QString &tool, const QColor &color, const QString &effect, qreal width);
     // lasso rule for objects: at least 60 % of a 3×3 grid of points over the rectangle inside the polygon
     static bool rectInPolygon(const QRectF &rect, const QPolygonF &polygon, qreal degrees = 0); // rect turned about its centre
     Q_INVOKABLE int strokeCount() const { return int(m_strokes.size()); }
@@ -270,8 +276,6 @@ private:
     void load();
     static Object objectFromJson(const QJsonObject &o);
     static QJsonObject objectToJson(const Object &o);
-    static Stroke strokeFromJson(const QJsonObject &o);
-    static QJsonObject strokeToJson(const Stroke &s);
     // Replaces the content with `page` + `ink`, updating only the rows that changed (open editors survive).
     void applyJson(const QJsonObject &page, const QJsonArray &ink);
     QByteArray diskStamp() const;
