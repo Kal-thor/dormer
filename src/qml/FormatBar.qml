@@ -709,7 +709,6 @@ QQC2.ToolBar {
                     id: addPenButton
                     objectName: "ribbonAddPen"
                     icon.source: Icons.get("list-add"); icon.color: "transparent"; text: i18n("Add Pen"); tip: i18n("Add a pen, pencil, fountain pen, brush pen, highlighter or laser pointer to the ribbon")
-                    display: QQC2.AbstractButton.TextBesideIcon
                     onClicked: addPenMenu.popup(addPenButton, 0, addPenButton.height)
                     QQC2.Menu {
                         id: addPenMenu
