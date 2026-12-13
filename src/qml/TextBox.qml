@@ -40,6 +40,11 @@ Item {
     visible: kind === "text"
     x: posX
     y: posY
+    // lasso resize makes boxes larger as a whole ("scale" in the page file); the preview multiplies in
+    required property real objScale
+    readonly property real lassoK: page.lassoScale ? page.lassoScale(objId) : 1
+    scale: objScale * lassoK
+    transformOrigin: Item.TopLeft
     // lasso drag/resize preview (the move itself is saved on release)
     transform: Translate {
         readonly property point d: box.page.lassoOffset ? box.page.lassoOffset(box.objId, box.posX, box.posY) : Qt.point(0, 0)

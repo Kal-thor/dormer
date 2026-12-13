@@ -99,18 +99,17 @@ Item {
         for (let i = 0; i < boxes.count; ++i) {
             const it = boxes.itemAt(i)
             if (it && it.visible && it.width > 0)
-                out.push({ id: it.objId, x: it.x, y: it.y, w: it.width, h: it.height })
+                out.push({ id: it.objId, x: it.x, y: it.y, w: it.width * it.scale, h: it.height * it.scale })
         }
         return out
     }
     function lassoOffset(id, x, y) {
-        if (ink.selectedObjects.indexOf(id) < 0)
-            return Qt.point(0, 0)
-        const s = ink.previewScale, a = ink.previewAnchor, d = ink.previewShift
-        return Qt.point(d.x + (s - 1) * (x - a.x), d.y + (s - 1) * (y - a.y))
+        ink.previewRevision // re-evaluate as the preview changes
+        return ink.selectedObjects.indexOf(id) < 0 ? Qt.point(0, 0) : ink.previewOffset(id)
     }
     function lassoScale(id) {
-        return ink.previewScale !== 1 && ink.selectedObjects.indexOf(id) >= 0 ? ink.previewScale : 1
+        ink.previewRevision
+        return ink.selectedObjects.indexOf(id) < 0 ? 1 : ink.previewScaleFor(id)
     }
     // ribbon swatches while the lasso has strokes: they restyle the selection instead of the pen
     readonly property string restyleTool: tool === "lasso" ? ink.selectionStrokeTool : ""
@@ -221,8 +220,8 @@ Item {
             const it = boxes.itemAt(i)
             if (!it)
                 continue
-            r = Math.max(r, it.x + it.width)
-            b = Math.max(b, it.y + it.height)
+            r = Math.max(r, it.x + it.width * it.scale)
+            b = Math.max(b, it.y + it.height * it.scale)
         }
         // the title area always counts
         r = Math.max(r, Kirigami.Units.gridUnit * 20)
@@ -1000,8 +999,8 @@ Item {
         // margin, and is never smaller than the view. It grows only when something needs the room: typed wider,
         // resized, dragged or dropped past the edge (the view follows a dragged box).
         readonly property real margin: Kirigami.Units.gridUnit * 3
-        contentWidth: Math.max(width, (Math.max(canvas.itemsRight, canvas.document.inkRight) + margin) * canvas.zoom)
-        contentHeight: Math.max(height, (Math.max(canvas.itemsBottom, canvas.document.inkBottom) + margin) * canvas.zoom)
+        contentWidth: Math.max(width, (Math.max(canvas.itemsRight, canvas.document.inkRight, ink.previewExtent.x) + margin) * canvas.zoom)
+        contentHeight: Math.max(height, (Math.max(canvas.itemsBottom, canvas.document.inkBottom, ink.previewExtent.y) + margin) * canvas.zoom)
         // shrinking (a box moved back, zoom out) mustn't leave the view past the end
         onContentWidthChanged: if (contentX > contentWidth - width) contentX = Math.max(0, contentWidth - width)
         onContentHeightChanged: if (contentY > contentHeight - height) contentY = Math.max(0, contentHeight - height)
@@ -1160,6 +1159,7 @@ Item {
                     item.yChanged.connect(f)
                     item.widthChanged.connect(f)
                     item.heightChanged.connect(f)
+                    item.scaleChanged.connect(f)
                     canvas.measureSoon()
                 }
                 onItemRemoved: canvas.measureSoon()
@@ -1225,12 +1225,18 @@ Item {
         onDrawingChanged: if (drawing && tool === "lasso") canvas.forceActiveFocus()
         onContextMenuRequested: (pos) => inkMenu.popup(ink, pos.x, pos.y)
         onObjectRectsNeeded: setObjectRects(canvas.objectRects())
+        onAutoScrollRequested: (dx, dy) => {
+            flick.contentX = Math.max(0, Math.min(flick.contentWidth - flick.width, flick.contentX + dx))
+            flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, flick.contentY + dy))
+        }
 
         QQC2.Menu {
             id: inkMenu
             QQC2.MenuItem { text: i18n("Cut"); icon.name: "edit-cut"; onTriggered: ink.cutSelection() }
             QQC2.MenuItem { text: i18n("Copy"); icon.name: "edit-copy"; onTriggered: ink.copySelection() }
             QQC2.MenuItem { text: i18n("Duplicate"); icon.name: "edit-duplicate"; onTriggered: ink.duplicateSelection() }
+            QQC2.MenuItem { text: i18n("Rotate Left"); icon.name: "object-rotate-left"; onTriggered: ink.rotateSelection(-90) }
+            QQC2.MenuItem { text: i18n("Rotate Right"); icon.name: "object-rotate-right"; onTriggered: ink.rotateSelection(90) }
             QQC2.MenuItem { text: i18n("Delete"); icon.name: "edit-delete"; onTriggered: ink.deleteSelection() }
             QQC2.MenuSeparator {}
             QQC2.MenuItem { text: i18n("Select All"); icon.name: "edit-select-all"; onTriggered: ink.selectAll() }

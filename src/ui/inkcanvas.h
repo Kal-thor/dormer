@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QPointer>
 #include <QQuickPaintedItem>
+#include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
 class InkCanvas : public QQuickPaintedItem
@@ -23,10 +24,11 @@ class InkCanvas : public QQuickPaintedItem
     Q_PROPERTY(QStringList selectedObjects READ selectedObjects NOTIFY selectionChanged)
     // "pen" if any selected stroke is a pen stroke, else "highlighter" if any is, else "" (ribbon restyle swatches)
     Q_PROPERTY(QString selectionStrokeTool READ selectionStrokeTool NOTIFY selectionChanged)
-    // live drag/resize preview for the selected boxes: offset = shift + (scale - 1) * (pos - anchor), page coordinates
-    Q_PROPERTY(QPointF previewShift READ previewShift NOTIFY previewChanged)
-    Q_PROPERTY(QPointF previewAnchor READ previewAnchor NOTIFY previewChanged)
-    Q_PROPERTY(qreal previewScale READ previewScale NOTIFY previewChanged)
+    // bumps whenever the live drag/resize/rotate preview changes; boxes then ask previewOffset()/previewScaleFor()
+    Q_PROPERTY(int previewRevision READ previewRevision NOTIFY previewChanged)
+    // right/bottom edge (page coordinates) of the selection while it's being dragged, (0, 0) otherwise: the page grows
+    // to hold it so auto-scroll can follow
+    Q_PROPERTY(QPointF previewExtent READ previewExtent NOTIFY previewChanged)
     Q_PROPERTY(QColor color MEMBER m_color NOTIFY styleChanged)
     Q_PROPERTY(qreal penWidth MEMBER m_width NOTIFY styleChanged)
     Q_PROPERTY(qreal eraserRadius MEMBER m_eraserRadius NOTIFY styleChanged)
@@ -62,9 +64,14 @@ public:
     QStringList selection() const { return m_selected; }
     QStringList selectedObjects() const { return m_selObjects; }
     QString selectionStrokeTool() const;
-    QPointF previewShift() const { return m_previewShift; }
-    QPointF previewAnchor() const { return m_previewAnchor; }
-    qreal previewScale() const { return m_previewScale; }
+    int previewRevision() const { return m_previewRevision; }
+    QPointF previewExtent() const;
+    // how far a selected box is drawn from its place while the selection is dragged (page coordinates)
+    Q_INVOKABLE QPointF previewOffset(const QString &objectId) const;
+    // how much larger it's drawn while the selection is resized (1 otherwise)
+    Q_INVOKABLE qreal previewScaleFor(const QString &objectId) const;
+    // turns the selection about its centre (ink turns; boxes keep upright and move round); one undo step
+    Q_INVOKABLE void rotateSelection(qreal degrees);
     // QML answers objectRectsNeeded with this: [{id, x, y, w, h}] in page coordinates
     Q_INVOKABLE void setObjectRects(const QVariantList &rects);
     Q_INVOKABLE void select(const QStringList &ids, const QStringList &objectIds = {});
@@ -96,6 +103,8 @@ Q_SIGNALS:
     void selectionChanged();
     void previewChanged();
     void objectRectsNeeded();
+    // while a selection (or the lasso line) is dragged near the edge: scroll the view by (dx, dy) view pixels
+    void autoScrollRequested(qreal dx, qreal dy);
     // right-click on the selection (or on a stroke, which selects it first); pos in item coordinates
     void contextMenuRequested(const QPointF &pos);
 
@@ -130,20 +139,25 @@ private:
     QElapsedTimer m_penTimer;
 
     // lasso
-    enum class Drag { None, Lasso, Move, Resize };
-    enum class Hit { Outside, Inside, Handle };
+    enum class Drag { None, Lasso, Move, Resize, Rotate };
+    enum class Hit { Outside, Inside, Handle, Rotate };
+    QPointF rotateHandle() const; // view coordinates
     Hit hitSelection(const QPointF &viewPos) const;
     QRectF selectionViewRect() const; // the (previewed) selection box in item coordinates
     void updateSelectionBounds();
     void setSelection(QStringList ids, QStringList objectIds = {});
-    void setPreview(const QPointF &shift, const QPointF &anchor, qreal scale);
+    void setPreview(const QTransform &transform, qreal scale);
+    void dragTo(const QPointF &viewPos);
+    void autoScrollTick();
     void refreshObjectRects();
     void updateCursor(const QPointF &viewPos);
     QColor m_selColor = QColor(0x3d, 0xae, 0xe9);
     QStringList m_selected;
     QStringList m_selObjects;
     QHash<QString, QRectF> m_objRects; // page coordinates, refreshed from QML
-    QPointF m_previewShift, m_previewAnchor;
+    int m_previewRevision = 0;
+    QPointF m_lastViewPos;       // last pointer position of a drag (auto-scroll re-applies it)
+    QTimer m_scrollTimer;
     QRectF m_selBounds;          // page coordinates
     Drag m_drag = Drag::None;
     QPolygonF m_lasso;           // page coordinates

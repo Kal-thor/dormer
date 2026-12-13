@@ -103,6 +103,8 @@ the sorted order into `pages`, so readers that ignore `sort` see the same order.
   `{"strokes": [stroke, …], "objects": [object, …], "root": "<notebook folder>"}` (same keys as `.ink.jsonl` lines and page
   objects; pasted items get new ids; `_assets` files are copied when `root` is another notebook), plus a PNG of the ink and
   the text boxes' Markdown as plain text for other apps. Moving, resizing or recolouring strokes keeps their ids.
+- Text boxes and tables may carry `"scale": 2.5` (optional, default 1): drawn that much larger from their top-left corner
+  (lasso resize). `w` stays the unscaled width, so text wraps the same; pictures change `w`/`h` instead.
 - Planned object type: `ink-group` (a reference into the `.ink.jsonl` file).
 
 ## Ink (M4): `<page>.ink.jsonl`

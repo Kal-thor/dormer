@@ -180,8 +180,8 @@ void PageDocument::updateExtent()
 {
     qreal r = 0, b = 0;
     for (const Object &o : std::as_const(m_objects)) {
-        r = std::max(r, o.x + (o.w > 0 ? o.w : 400));
-        b = std::max(b, o.y + (o.h > 0 ? o.h : 200));
+        r = std::max(r, o.x + (o.w > 0 ? o.w : 400) * o.scale);
+        b = std::max(b, o.y + (o.h > 0 ? o.h : 200) * o.scale);
     }
     qreal ir = 0, ib = 0;
     for (const Stroke &st : std::as_const(m_strokes)) {
@@ -218,6 +218,7 @@ QVariant PageDocument::data(const QModelIndex &index, int role) const
     case ZOrderRole: return o.z;
     case MarkdownRole: return o.markdown;
     case BoxHeightRole: return o.h;
+    case ObjScaleRole: return o.scale;
     case CellsRole: {
         QVariantList rows;
         for (const QStringList &r : o.cells)
@@ -245,7 +246,8 @@ QHash<int, QByteArray> PageDocument::roleNames() const
     return {{ObjIdRole, "objId"}, {KindRole, "kind"}, {PosXRole, "posX"}, {PosYRole, "posY"},
             {BoxWidthRole, "boxWidth"}, {ZOrderRole, "zOrder"}, {MarkdownRole, "markdown"},
             {BoxHeightRole, "boxHeight"}, {ImageUrlRole, "imageUrl"}, {CellsRole, "cells"},
-            {ColumnWidthsRole, "columnWidths"}, {PrintoutRole, "printout"}};
+            {ColumnWidthsRole, "columnWidths"}, {PrintoutRole, "printout"},
+            {ObjScaleRole, "objScale"}};
 }
 
 int PageDocument::rowOf(const QString &id) const
@@ -401,6 +403,7 @@ void PageDocument::sendToBack(const QString &id)
 
 void PageDocument::pushUndo()
 {
+    m_mergeKey.clear();
     m_undo.append({m_objects, m_strokes});
     if (m_undo.size() > 100)
         m_undo.removeFirst();
@@ -449,6 +452,7 @@ void PageDocument::restore(Snapshot snap)
 
 void PageDocument::undo()
 {
+    m_mergeKey.clear();
     if (m_undo.isEmpty())
         return;
     const bool full = m_undo.last().fullText;
@@ -458,6 +462,7 @@ void PageDocument::undo()
 
 void PageDocument::redo()
 {
+    m_mergeKey.clear();
     if (m_redo.isEmpty())
         return;
     const bool full = m_redo.last().fullText;
@@ -477,6 +482,7 @@ PageDocument::Object PageDocument::objectFromJson(const QJsonObject &o)
     obj.y = o.value(u"y"_s).toDouble();
     obj.w = o.value(u"w"_s).toDouble();
     obj.h = o.value(u"h"_s).toDouble();
+    obj.scale = std::clamp(o.value(u"scale"_s).toDouble(1), 0.1, 20.0);
     obj.src = o.value(u"src"_s).toString();
     if (obj.kind == u"table"_s) {
         for (const QJsonValue &r : o.value(u"rows"_s).toArray()) {
@@ -518,6 +524,10 @@ QJsonObject PageDocument::objectToJson(const Object &o)
         j.insert(u"md"_s, o.markdown);
     if (o.h > 0)
         j.insert(u"h"_s, tidy(o.h));
+    if (o.scale != 1)
+        j.insert(u"scale"_s, std::round(o.scale * 1000) / 1000.0);
+    else
+        j.remove(u"scale"_s);
     if (!o.src.isEmpty())
         j.insert(u"src"_s, o.src);
     if (o.kind == u"table"_s) {
@@ -859,7 +869,15 @@ void PageDocument::transformStrokes(const QStringList &ids, const QTransform &t,
     transformSelection(ids, {}, t, widthScale);
 }
 
-void PageDocument::transformSelection(const QStringList &strokeIds, const QStringList &objectIds, const QTransform &t, qreal scale)
+QRectF PageDocument::transformedRect(const QRectF &rect, const QTransform &t, qreal scale)
+{
+    const QSizeF size = rect.size() * scale;
+    const QPointF c = t.map(rect.center());
+    return QRectF(c - QPointF(size.width(), size.height()) / 2, size);
+}
+
+void PageDocument::transformSelection(const QStringList &strokeIds, const QStringList &objectIds, const QTransform &t, qreal scale,
+                                      const QHash<QString, QRectF> &rects, const QString &mergeKey)
 {
     if (!m_loaded || m_readOnly || (t.isIdentity() && qFuzzyCompare(scale, 1.0)))
         return;
@@ -870,7 +888,13 @@ void PageDocument::transformSelection(const QStringList &strokeIds, const QStrin
         anyObject = anyObject || objectIds.contains(o.id);
     if (!anyStroke && !anyObject)
         return;
-    pushUndo(); // before touching the vectors: the snapshot shares (and then detaches) them
+    const qint64 now = QDateTime::currentMSecsSinceEpoch();
+    if (mergeKey.isEmpty() || mergeKey != m_mergeKey || now - m_mergeAt > 1500 || m_undo.isEmpty())
+        pushUndo(); // before touching the vectors: the snapshot shares (and then detaches) them
+    else
+        m_redo.clear();
+    m_mergeKey = mergeKey;
+    m_mergeAt = now;
     if (anyStroke) {
         for (Stroke &s : m_strokes) {
             if (!strokeIds.contains(s.id))
@@ -890,14 +914,24 @@ void PageDocument::transformSelection(const QStringList &strokeIds, const QStrin
         Object &o = m_objects[row];
         if (!objectIds.contains(o.id))
             continue;
-        const QPointF p = t.map(QPointF(o.x, o.y));
-        o.x = std::max<qreal>(0, std::round(p.x()));
-        o.y = std::max<qreal>(0, std::round(p.y()));
+        QRectF r = rects.value(o.id);
+        if (r.isEmpty()) // estimate: text boxes have no stored height
+            r = QRectF(o.x, o.y, (o.w > 0 ? o.w : 200) * o.scale, (o.h > 0 ? o.h : 40) * o.scale);
+        const QRectF nr = transformedRect(QRectF(QPointF(o.x, o.y), r.size()), t, scale);
+        o.x = std::max<qreal>(0, std::round(nr.x()));
+        o.y = std::max<qreal>(0, std::round(nr.y()));
         QList<int> roles{PosXRole, PosYRole};
-        if (o.kind == u"image"_s && !qFuzzyCompare(scale, 1.0)) {
-            o.w = std::max<qreal>(8, std::round(o.w * scale));
-            o.h = std::max<qreal>(8, std::round(o.h * scale));
-            roles << BoxWidthRole << BoxHeightRole;
+        if (!qFuzzyCompare(scale, 1.0)) {
+            if (o.kind == u"image"_s) {
+                o.w = std::max<qreal>(8, std::round(o.w * scale));
+                o.h = std::max<qreal>(8, std::round(o.h * scale));
+                roles << BoxWidthRole << BoxHeightRole;
+            } else {
+                o.scale = std::clamp(o.scale * scale, 0.1, 20.0);
+                if (std::abs(o.scale - 1) < 0.01)
+                    o.scale = 1;
+                roles << ObjScaleRole;
+            }
         }
         Q_EMIT dataChanged(index(row), index(row), roles);
     }

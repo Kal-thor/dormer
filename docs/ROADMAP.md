@@ -24,7 +24,7 @@ Effort: S = days, M = a week or two, L = bigger. ✅ = done.
 | ✅ **Tags + tag summary** (2026-12-11) | OneNote's to-do / important / question / idea tags on any paragraph (not just checkboxes), with a "find tags" summary page across notebooks. Shares storage with the `#tag` idea below. | M |
 | **Text styling beyond Markdown** | Font colour, highlight colour, underline, font family and size, paragraph alignment. Needs a small extension to the stored text (spans), with a plain-Markdown fallback. | ✅ done 2026-12-12 (inline `<span>`/`<u>`/`<mark>` + `<!--align-->`; ribbon font, size, U, highlight, font colour, align) |
 | **Spell check** | As-you-type underline + suggestions (Sonnet on KDE, Hunspell elsewhere). | ✅ done 2026-12-12 (Sonnet; red wavy underline, right-click suggestions / add / ignore, Review ribbon + Settings toggle and language) |
-| **Lasso select + move ink** | ✅ done 2026-12-13: ink, text boxes, pictures and tables; move, resize, delete, cut/copy/paste (across notebooks), duplicate, nudge, recolour/re-width ink. Open: rotate, auto-scroll at the edge. | M |
+| **Lasso select + move ink** | ✅ done 2026-12-13: ink, text boxes, pictures and tables; move, resize, delete, cut/copy/paste (across notebooks), duplicate, nudge, recolour/re-width ink, rotate, scaling text/tables, auto-scroll at the edge. Open: turning pictures/text themselves. | M |
 | **Insert / remove space** | Drag a line across the page to push everything below it down (or pull it up), like OneNote's Insert Space. | S |
 | **Shapes** | Lines, arrows, rectangles, ellipses; "ink to shape" turns a rough drawn shape into a clean one. | M |
 | **Ink to text** | Handwriting recognition: convert strokes to a text box, and search inside handwriting. | L |

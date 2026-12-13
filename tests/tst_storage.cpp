@@ -599,8 +599,42 @@ private Q_SLOTS:
         doc.transformSelection({}, {text, pic}, QTransform().translate(100, 100).scale(2, 2).translate(-100, -100), 2);
         QCOMPARE(doc.data(doc.index(doc.rowOf(pic)), PageDocument::PosXRole).toReal(), 500.0);
         QCOMPARE(doc.data(doc.index(doc.rowOf(pic)), PageDocument::BoxWidthRole).toReal(), std::round(picW * 2));
-        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::BoxWidthRole).toReal(), 200.0);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::BoxWidthRole).toReal(), 200.0); // width kept…
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::ObjScaleRole).toReal(), 2.0); // …drawn twice as large
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosXRole).toReal(), 100.0);
+        QCOMPARE(doc.pageJson().value(u"objects"_s).toArray().at(doc.rowOf(text)).toObject().value(u"scale"_s).toDouble(), 2.0);
         doc.undo();
+        QVERIFY(!doc.pageJson().value(u"objects"_s).toArray().at(doc.rowOf(text)).toObject().contains(u"scale"_s));
+
+        // rotate 90° about (150, 150): the stroke turns, the text box (drawn 200×40) keeps upright and its centre goes round
+        const QTransform rot = QTransform().translate(150, 150).rotate(90).translate(-150, -150);
+        QHash<QString, QRectF> rects{{text, QRectF(100, 100, 200, 40)}};
+        doc.transformSelection({pen}, {text}, rot, 1, rects);
+        const QJsonArray rp = doc.strokesJson({pen}).first().toObject().value(u"pts"_s).toArray();
+        QCOMPARE(rp.at(0).toDouble(), 0.0);   // (100, 300) -> (0, 100)
+        QCOMPARE(rp.at(1).toDouble(), 100.0);
+        // centre (200, 120) -> (180, 200); size unchanged -> top-left (80, 180)
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosXRole).toReal(), 80.0);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosYRole).toReal(), 180.0);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::ObjScaleRole).toReal(), 1.0);
+        doc.undo();
+
+        // arrow nudges with the same key share one undo step; another action in between starts a new one
+        doc.transformSelection({pen}, {text}, QTransform::fromTranslate(1, 0), 1, {}, u"nudge:x"_s);
+        doc.transformSelection({pen}, {text}, QTransform::fromTranslate(1, 0), 1, {}, u"nudge:x"_s);
+        doc.transformSelection({pen}, {text}, QTransform::fromTranslate(0, 10), 1, {}, u"nudge:x"_s);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosXRole).toReal(), 102.0);
+        doc.undo();
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosXRole).toReal(), 100.0);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosYRole).toReal(), 100.0);
+        doc.transformSelection({}, {text}, QTransform::fromTranslate(5, 0), 1, {}, u"nudge:x"_s);
+        doc.undo();
+        doc.redo();
+        doc.transformSelection({}, {text}, QTransform::fromTranslate(5, 0), 1, {}, u"nudge:x"_s); // after redo: new step
+        doc.undo();
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosXRole).toReal(), 105.0);
+        doc.undo();
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosXRole).toReal(), 100.0);
 
         // restyle: colour for all selected strokes, width only for the named tool
         doc.setStrokeStyle({pen, hl}, QColor(u"#d93b3b"_s), 4, u"pen"_s);

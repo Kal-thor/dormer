@@ -51,12 +51,13 @@ class PageDocument : public QAbstractListModel
     Q_PROPERTY(bool missing READ isMissing NOTIFY missingChanged)
 public:
     enum Roles { ObjIdRole = Qt::UserRole + 1, KindRole, PosXRole, PosYRole, BoxWidthRole, ZOrderRole, MarkdownRole,
-                 BoxHeightRole, ImageUrlRole, CellsRole, ColumnWidthsRole, PrintoutRole };
+                 BoxHeightRole, ImageUrlRole, CellsRole, ColumnWidthsRole, PrintoutRole, ObjScaleRole };
 
     struct Object {
         QString id;
         QString kind;
         qreal x = 0, y = 0, w = 0, h = 0; // h: images only (text boxes grow with their text)
+        qreal scale = 1; // text boxes and tables: drawn this much larger (lasso resize); pictures change w/h instead
         int z = 0;
         QString markdown;
         QString src; // images: "_assets/<hash>.<ext>", relative to the notebook folder
@@ -181,8 +182,14 @@ public:
     // Adds copies of `strokes` (new ids) shifted by `offset`; returns the new ids.
     QStringList insertStrokes(const QJsonArray &strokes, const QPointF &offset);
     // Mixed selections (lasso: strokes plus text boxes, pictures, tables), each call one undo step.
-    // Objects move with the transform (top-left corner); on resize (scale != 1) pictures scale too, text and tables only move.
-    void transformSelection(const QStringList &strokeIds, const QStringList &objectIds, const QTransform &transform, qreal scale = 1);
+    // Objects keep their shape: their centre follows the transform and they grow by `scale` (pictures through w/h,
+    // text boxes and tables through their `scale`); a rotation moves them round without turning them.
+    // `rects` are the objects' drawn rectangles (text box heights only exist in the UI; missing ones are estimated).
+    // Calls with the same non-empty `mergeKey` within 1.5 s share one undo step (arrow-key nudges).
+    void transformSelection(const QStringList &strokeIds, const QStringList &objectIds, const QTransform &transform, qreal scale = 1,
+                            const QHash<QString, QRectF> &rects = {}, const QString &mergeKey = QString());
+    // where an object drawn at `rect` ends up under the transform (shared with the ink layer's live preview)
+    static QRectF transformedRect(const QRectF &rect, const QTransform &transform, qreal scale);
     void removeSelection(const QStringList &strokeIds, const QStringList &objectIds);
     // {"strokes": [...], "objects": [...], "root": notebook folder (so pictures can follow to another notebook)}
     QJsonObject selectionJson(const QStringList &strokeIds, const QStringList &objectIds) const;
@@ -280,6 +287,8 @@ private:
         bool fullText = false; // undo brings text back too (history restore); normal page undo keeps typing
     };
     void pushUndo();
+    QString m_mergeKey;       // last undo step that later calls with the same key may extend
+    qint64 m_mergeAt = 0;
     void restore(Snapshot snapshot);
     void loadInk();
     bool saveInk(const QString &pagePath, QString *error);

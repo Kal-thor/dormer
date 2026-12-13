@@ -668,6 +668,18 @@ QQC2.ToolBar {
                 Btn {
                     visible: bar.tool === "lasso"
                     enabled: bar.inkSel
+                    icon.name: "object-rotate-left"; text: i18n("Rotate Left"); tip: i18n("Turn the selection 90° to the left (drag the round handle to turn freely, Shift snaps to 15°)")
+                    onClicked: bar.canvas.inkLayer.rotateSelection(-90)
+                }
+                Btn {
+                    visible: bar.tool === "lasso"
+                    enabled: bar.inkSel
+                    icon.name: "object-rotate-right"; text: i18n("Rotate Right"); tip: i18n("Turn the selection 90° to the right")
+                    onClicked: bar.canvas.inkLayer.rotateSelection(90)
+                }
+                Btn {
+                    visible: bar.tool === "lasso"
+                    enabled: bar.inkSel
                     icon.name: "edit-delete"; text: i18n("Delete Selection"); tip: i18n("Delete what the lasso selected (Delete)")
                     onClicked: bar.canvas.inkLayer.deleteSelection()
                 }
@@ -720,7 +732,7 @@ QQC2.ToolBar {
                     visible: bar.tool === "eraser" || bar.tool === "none" || bar.tool === "lasso"
                     leftPadding: Kirigami.Units.largeSpacing
                     text: bar.tool === "eraser" ? i18n("Drag over strokes to remove them")
-                        : bar.tool === "lasso" ? (bar.inkSel ? i18n("Drag to move · corner to resize · arrows nudge")
+                        : bar.tool === "lasso" ? (bar.inkSel ? i18n("Drag to move · corner resizes · knob rotates · arrows nudge")
                                                              : i18n("Draw around ink, text or pictures to select them"))
                         : i18n("Pick a pen to draw")
                     opacity: 0.7

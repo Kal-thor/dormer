@@ -19,6 +19,8 @@ InkCanvas::InkCanvas(QQuickItem *parent)
 {
     setAntialiasing(true);
     setOpaquePainting(false);
+    m_scrollTimer.setInterval(16);
+    connect(&m_scrollTimer, &QTimer::timeout, this, &InkCanvas::autoScrollTick);
     updateInput();
 }
 
@@ -169,7 +171,7 @@ void InkCanvas::paint(QPainter *p)
         QColor fill = m_selColor;
         fill.setAlphaF(0.10);
         for (const QString &id : std::as_const(m_selObjects)) {
-            const QRectF r = m_preview.mapRect(m_objRects.value(id));
+            const QRectF r = PageDocument::transformedRect(m_objRects.value(id), m_preview, m_previewScale);
             if (r.isEmpty())
                 continue;
             p->setPen(QPen(m_selColor, 1.5 / m_zoom));
@@ -228,6 +230,13 @@ void InkCanvas::paint(QPainter *p)
         p->setPen(QPen(Qt::white, 1));
         p->setBrush(m_selColor);
         p->drawRect(QRectF(r.bottomRight() - QPointF(5, 5), QSizeF(10, 10)));
+        // rotate handle: a round knob on a short stem above the box
+        const QPointF knob = rotateHandle();
+        p->setPen(QPen(m_selColor, 1));
+        p->drawLine(QPointF(knob.x(), r.top()), knob + QPointF(0, 6));
+        p->setPen(QPen(Qt::white, 1));
+        p->setBrush(m_selColor);
+        p->drawEllipse(knob, 6, 6);
     }
     if (m_drag == Drag::Lasso && m_lasso.size() > 1) {
         QPolygonF v;
@@ -248,10 +257,18 @@ QRectF InkCanvas::selectionViewRect() const
     return QRectF(r.topLeft() * m_zoom - m_offset, r.size() * m_zoom).adjusted(-3, -3, 3, 3);
 }
 
+QPointF InkCanvas::rotateHandle() const
+{
+    const QRectF r = selectionViewRect();
+    return QPointF(r.center().x(), r.top() - 22);
+}
+
 InkCanvas::Hit InkCanvas::hitSelection(const QPointF &viewPos) const
 {
     if (!hasSelection())
         return Hit::Outside;
+    if (QLineF(viewPos, rotateHandle()).length() <= 10)
+        return Hit::Rotate;
     const QRectF r = selectionViewRect();
     if (QRectF(r.bottomRight() - QPointF(9, 9), QSizeF(18, 18)).contains(viewPos))
         return Hit::Handle;
@@ -305,16 +322,47 @@ void InkCanvas::setSelection(QStringList ids, QStringList objectIds)
     }
 }
 
-void InkCanvas::setPreview(const QPointF &shift, const QPointF &anchor, qreal scale)
+void InkCanvas::setPreview(const QTransform &transform, qreal scale)
 {
-    m_previewShift = shift;
-    m_previewAnchor = anchor;
+    m_preview = transform;
     m_previewScale = scale;
-    m_preview = QTransform::fromTranslate(shift.x(), shift.y());
-    if (scale != 1)
-        m_preview = QTransform().translate(anchor.x(), anchor.y()).scale(scale, scale).translate(-anchor.x(), -anchor.y());
+    ++m_previewRevision;
     update();
     Q_EMIT previewChanged();
+}
+
+QPointF InkCanvas::previewExtent() const
+{
+    if (m_preview.isIdentity() || !hasSelection())
+        return {};
+    return m_preview.mapRect(m_selBounds).bottomRight();
+}
+
+QPointF InkCanvas::previewOffset(const QString &id) const
+{
+    if (m_preview.isIdentity() || !m_selObjects.contains(id))
+        return {};
+    const QRectF r = m_objRects.value(id);
+    return PageDocument::transformedRect(r, m_preview, m_previewScale).topLeft() - r.topLeft();
+}
+
+qreal InkCanvas::previewScaleFor(const QString &id) const
+{
+    return m_selObjects.contains(id) ? m_previewScale : 1;
+}
+
+void InkCanvas::rotateSelection(qreal degrees)
+{
+    if (!m_doc || !hasSelection())
+        return;
+    refreshObjectRects();
+    updateSelectionBounds();
+    const QPointF c = m_selBounds.center();
+    const QTransform t = QTransform().translate(c.x(), c.y()).rotate(degrees).translate(-c.x(), -c.y());
+    m_doc->transformSelection(m_selected, m_selObjects, t, 1, m_objRects);
+    refreshObjectRects();
+    updateSelectionBounds();
+    update();
 }
 
 QString InkCanvas::selectionStrokeTool() const
@@ -361,7 +409,7 @@ void InkCanvas::selectAll()
 void InkCanvas::clearSelection()
 {
     if (!m_preview.isIdentity())
-        setPreview({}, {}, 1);
+        setPreview({}, 1);
     setSelection({}, {});
 }
 
@@ -440,7 +488,9 @@ void InkCanvas::nudge(qreal dx, qreal dy)
     dy = std::max(dy, -m_selBounds.top());
     if (dx == 0 && dy == 0)
         return;
-    m_doc->transformSelection(m_selected, m_selObjects, QTransform::fromTranslate(dx, dy));
+    // a burst of arrow presses on the same selection is one undo step
+    m_doc->transformSelection(m_selected, m_selObjects, QTransform::fromTranslate(dx, dy), 1, m_objRects,
+                              QStringLiteral("nudge:") + (m_selected + m_selObjects).join(u','));
     refreshObjectRects();
     updateSelectionBounds();
     update();
@@ -501,6 +551,7 @@ void InkCanvas::updateCursor(const QPointF &viewPos)
 {
     switch (hitSelection(viewPos)) {
     case Hit::Handle: setCursor(QCursor(Qt::SizeFDiagCursor)); break;
+    case Hit::Rotate: setCursor(QCursor(Qt::OpenHandCursor)); break;
     case Hit::Inside: setCursor(QCursor(Qt::SizeAllCursor)); break;
     default: setCursor(QCursor(Qt::CrossCursor)); break;
     }
@@ -524,8 +575,10 @@ void InkCanvas::begin(const QPointF &viewPos, qreal pressure, qint64 time, const
     const QPointF pos = toPage(viewPos);
     if (m_tool == QLatin1String("lasso")) {
         m_dragStart = pos;
-        setPreview({}, {}, 1);
+        setPreview({}, 1);
+        m_lastViewPos = viewPos;
         switch (hitSelection(viewPos)) {
+        case Hit::Rotate: m_drag = Drag::Rotate; setCursor(QCursor(Qt::ClosedHandCursor)); break;
         case Hit::Handle: m_drag = Drag::Resize; break;
         case Hit::Inside: m_drag = Drag::Move; break;
         default:
@@ -552,34 +605,87 @@ void InkCanvas::begin(const QPointF &viewPos, qreal pressure, qint64 time, const
     Q_EMIT drawingChanged();
 }
 
-void InkCanvas::extend(const QPointF &viewPos, qreal pressure, qint64 time)
+// Lasso line, move, resize or rotate follows the pointer (view coordinates).
+void InkCanvas::dragTo(const QPointF &viewPos)
 {
-    if (!m_active)
-        return;
     const QPointF pos = toPage(viewPos);
-    if (m_drag == Drag::Lasso) {
+    switch (m_drag) {
+    case Drag::Lasso:
         if (QLineF(m_lasso.last(), pos).length() * m_zoom >= 2) {
             m_lasso << pos;
             update();
         }
-        return;
-    }
-    if (m_drag == Drag::Move) {
+        break;
+    case Drag::Move: {
         QPointF d = pos - m_dragStart;
         d.setX(std::max(d.x(), -m_selBounds.left())); // never off the top/left of the page
         d.setY(std::max(d.y(), -m_selBounds.top()));
-        setPreview(d, {}, 1);
-        return;
+        setPreview(QTransform::fromTranslate(d.x(), d.y()), 1);
+        break;
     }
-    if (m_drag == Drag::Resize) {
+    case Drag::Resize: {
         // keeps the shape: scale about the top-left corner, following the pointer's larger stretch
         const QPointF a = m_selBounds.topLeft();
         const QSizeF size = m_selBounds.size();
         const qreal sx = size.width() > 1 ? (pos.x() - a.x()) / size.width() : 1;
         const qreal sy = size.height() > 1 ? (pos.y() - a.y()) / size.height() : 1;
-        setPreview({}, a, std::clamp(std::max(sx, sy), 0.1, 20.0));
+        const qreal s = std::clamp(std::max(sx, sy), 0.1, 20.0);
+        setPreview(QTransform().translate(a.x(), a.y()).scale(s, s).translate(-a.x(), -a.y()), s);
+        break;
+    }
+    case Drag::Rotate: {
+        // about the centre; Shift snaps to 15°
+        const QPointF c = m_selBounds.center();
+        qreal deg = qRadiansToDegrees(std::atan2(pos.y() - c.y(), pos.x() - c.x()) - std::atan2(m_dragStart.y() - c.y(), m_dragStart.x() - c.x()));
+        if (QGuiApplication::keyboardModifiers() & Qt::ShiftModifier)
+            deg = std::round(deg / 15) * 15;
+        setPreview(QTransform().translate(c.x(), c.y()).rotate(deg).translate(-c.x(), -c.y()), 1);
+        break;
+    }
+    case Drag::None: break;
+    }
+}
+
+void InkCanvas::autoScrollTick()
+{
+    if (m_drag == Drag::None || !m_active) {
+        m_scrollTimer.stop();
         return;
     }
+    const qreal m = 24, speed = 0.5; // faster the further past the edge zone
+    const QPointF p = m_lastViewPos;
+    qreal dx = 0, dy = 0;
+    if (p.x() < m) dx = -(m - p.x()) * speed - 2;
+    else if (p.x() > width() - m) dx = (p.x() - width() + m) * speed + 2;
+    if (p.y() < m) dy = -(m - p.y()) * speed - 2;
+    else if (p.y() > height() - m) dy = (p.y() - height() + m) * speed + 2;
+    if (dx == 0 && dy == 0) {
+        m_scrollTimer.stop();
+        return;
+    }
+    const QPointF before = m_offset;
+    Q_EMIT autoScrollRequested(dx, dy); // QML scrolls; offsetX/Y follow synchronously
+    if (m_offset != before)
+        dragTo(m_lastViewPos);
+}
+
+void InkCanvas::extend(const QPointF &viewPos, qreal pressure, qint64 time)
+{
+    if (!m_active)
+        return;
+    if (m_drag != Drag::None) {
+        m_lastViewPos = viewPos;
+        dragTo(viewPos);
+        // near the edge of the view: keep scrolling while the pointer stays there
+        const qreal m = 24;
+        const bool edge = viewPos.x() < m || viewPos.y() < m || viewPos.x() > width() - m || viewPos.y() > height() - m;
+        if (edge && !m_scrollTimer.isActive())
+            m_scrollTimer.start();
+        else if (!edge)
+            m_scrollTimer.stop();
+        return;
+    }
+    const QPointF pos = toPage(viewPos);
     if (m_tool == QLatin1String("eraser")) {
         m_doc->eraseAt(pos, m_eraserRadius);
         return;
@@ -601,6 +707,9 @@ void InkCanvas::finish()
     if (m_drag != Drag::None) {
         const Drag drag = m_drag;
         m_drag = Drag::None;
+        m_scrollTimer.stop();
+        if (drag == Drag::Rotate)
+            updateCursor(m_lastViewPos);
         if (m_doc && drag == Drag::Lasso) {
             // a closed loop selects what's mostly inside it; a click (or tiny loop) picks the stroke under it
             refreshObjectRects();
@@ -628,13 +737,13 @@ void InkCanvas::finish()
             const QTransform t = m_preview;
             const qreal scale = drag == Drag::Resize ? m_previewScale : 1;
             // the boxes jump to their new place in the same frame the preview ends
-            m_doc->transformSelection(m_selected, m_selObjects, t, scale);
-            setPreview({}, {}, 1);
+            m_doc->transformSelection(m_selected, m_selObjects, t, scale, m_objRects);
+            setPreview({}, 1);
             refreshObjectRects();
             updateSelectionBounds();
         }
         if (!m_preview.isIdentity())
-            setPreview({}, {}, 1);
+            setPreview({}, 1);
         update();
         Q_EMIT drawingChanged();
         return;
