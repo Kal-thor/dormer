@@ -105,6 +105,8 @@ the sorted order into `pages`, so readers that ignore `sort` see the same order.
   the text boxes' Markdown as plain text for other apps. Moving, resizing or recolouring strokes keeps their ids.
 - Text boxes and tables may carry `"scale": 2.5` (optional, default 1): drawn that much larger from their top-left corner
   (lasso resize). `w` stays the unscaled width, so text wraps the same; pictures change `w`/`h` instead.
+- Any box may carry `"rot": 29.7` (optional, default 0): turned that many degrees clockwise about its centre (after
+  `scale`). `x`/`y`/`w`/`h` describe the box before turning.
 - Planned object type: `ink-group` (a reference into the `.ink.jsonl` file).
 
 ## Ink (M4): `<page>.ink.jsonl`

@@ -26,6 +26,7 @@
 #include <QJsonDocument>
 #include <QSaveFile>
 #include <QSet>
+#include <QtMath>
 #include <cmath>
 
 using namespace Qt::StringLiterals;
@@ -180,8 +181,10 @@ void PageDocument::updateExtent()
 {
     qreal r = 0, b = 0;
     for (const Object &o : std::as_const(m_objects)) {
-        r = std::max(r, o.x + (o.w > 0 ? o.w : 400) * o.scale);
-        b = std::max(b, o.y + (o.h > 0 ? o.h : 200) * o.scale);
+        const QRectF box = turnedRect(QRectF(o.x, o.y, (o.w > 0 ? o.w : 400) * o.scale, (o.h > 0 ? o.h : 200) * o.scale), o.rot)
+                               .boundingRect();
+        r = std::max(r, box.right());
+        b = std::max(b, box.bottom());
     }
     qreal ir = 0, ib = 0;
     for (const Stroke &st : std::as_const(m_strokes)) {
@@ -219,6 +222,7 @@ QVariant PageDocument::data(const QModelIndex &index, int role) const
     case MarkdownRole: return o.markdown;
     case BoxHeightRole: return o.h;
     case ObjScaleRole: return o.scale;
+    case ObjRotRole: return o.rot;
     case CellsRole: {
         QVariantList rows;
         for (const QStringList &r : o.cells)
@@ -247,7 +251,7 @@ QHash<int, QByteArray> PageDocument::roleNames() const
             {BoxWidthRole, "boxWidth"}, {ZOrderRole, "zOrder"}, {MarkdownRole, "markdown"},
             {BoxHeightRole, "boxHeight"}, {ImageUrlRole, "imageUrl"}, {CellsRole, "cells"},
             {ColumnWidthsRole, "columnWidths"}, {PrintoutRole, "printout"},
-            {ObjScaleRole, "objScale"}};
+            {ObjScaleRole, "objScale"}, {ObjRotRole, "objRot"}};
 }
 
 int PageDocument::rowOf(const QString &id) const
@@ -319,6 +323,31 @@ void PageDocument::resizeObject(const QString &id, qreal width, qreal height)
     o.h = height;
     const QModelIndex idx = index(row);
     Q_EMIT dataChanged(idx, idx, {BoxWidthRole, BoxHeightRole});
+    updateExtent();
+    markDirty();
+}
+
+void PageDocument::resizeObjectAt(const QString &id, qreal width, qreal height, qreal x, qreal y)
+{
+    const int row = rowOf(id);
+    if (row < 0)
+        return;
+    const Object &was = m_objects.at(row);
+    width = std::max<qreal>(0, width);
+    if (height < 0)
+        height = was.h;
+    x = std::max<qreal>(0, std::round(x));
+    y = std::max<qreal>(0, std::round(y));
+    if (was.w == width && was.h == height && was.x == x && was.y == y)
+        return;
+    pushUndo();
+    Object &o = m_objects[row];
+    o.w = width;
+    o.h = height;
+    o.x = x;
+    o.y = y;
+    const QModelIndex idx = index(row);
+    Q_EMIT dataChanged(idx, idx, {BoxWidthRole, BoxHeightRole, PosXRole, PosYRole});
     updateExtent();
     markDirty();
 }
@@ -483,6 +512,7 @@ PageDocument::Object PageDocument::objectFromJson(const QJsonObject &o)
     obj.w = o.value(u"w"_s).toDouble();
     obj.h = o.value(u"h"_s).toDouble();
     obj.scale = std::clamp(o.value(u"scale"_s).toDouble(1), 0.1, 20.0);
+    obj.rot = normalAngle(o.value(u"rot"_s).toDouble());
     obj.src = o.value(u"src"_s).toString();
     if (obj.kind == u"table"_s) {
         for (const QJsonValue &r : o.value(u"rows"_s).toArray()) {
@@ -528,6 +558,10 @@ QJsonObject PageDocument::objectToJson(const Object &o)
         j.insert(u"scale"_s, std::round(o.scale * 1000) / 1000.0);
     else
         j.remove(u"scale"_s);
+    if (o.rot != 0)
+        j.insert(u"rot"_s, std::round(o.rot * 10) / 10.0);
+    else
+        j.remove(u"rot"_s);
     if (!o.src.isEmpty())
         j.insert(u"src"_s, o.src);
     if (o.kind == u"table"_s) {
@@ -876,6 +910,30 @@ QRectF PageDocument::transformedRect(const QRectF &rect, const QTransform &t, qr
     return QRectF(c - QPointF(size.width(), size.height()) / 2, size);
 }
 
+qreal PageDocument::transformAngle(const QTransform &t)
+{
+    return qRadiansToDegrees(std::atan2(t.m12(), t.m11()));
+}
+
+qreal PageDocument::normalAngle(qreal d)
+{
+    d = std::fmod(d, 360.0);
+    if (d <= -180)
+        d += 360;
+    else if (d > 180)
+        d -= 360;
+    return std::abs(d) < 0.05 ? 0 : d;
+}
+
+QPolygonF PageDocument::turnedRect(const QRectF &rect, qreal degrees)
+{
+    const QPolygonF poly(rect);
+    if (degrees == 0)
+        return poly;
+    const QPointF c = rect.center();
+    return QTransform().translate(c.x(), c.y()).rotate(degrees).translate(-c.x(), -c.y()).map(poly);
+}
+
 void PageDocument::transformSelection(const QStringList &strokeIds, const QStringList &objectIds, const QTransform &t, qreal scale,
                                       const QHash<QString, QRectF> &rects, const QString &mergeKey)
 {
@@ -918,9 +976,16 @@ void PageDocument::transformSelection(const QStringList &strokeIds, const QStrin
         if (r.isEmpty()) // estimate: text boxes have no stored height
             r = QRectF(o.x, o.y, (o.w > 0 ? o.w : 200) * o.scale, (o.h > 0 ? o.h : 40) * o.scale);
         const QRectF nr = transformedRect(QRectF(QPointF(o.x, o.y), r.size()), t, scale);
-        o.x = std::max<qreal>(0, std::round(nr.x()));
-        o.y = std::max<qreal>(0, std::round(nr.y()));
         QList<int> roles{PosXRole, PosYRole};
+        const qreal turn = transformAngle(t);
+        if (std::abs(turn) > 0.01) {
+            o.rot = normalAngle(o.rot + turn);
+            roles << ObjRotRole;
+        }
+        // keep the whole (turned) box on the page
+        const QRectF hull = turnedRect(nr, o.rot).boundingRect();
+        o.x = std::round(nr.x() + std::max<qreal>(0, -hull.left()));
+        o.y = std::round(nr.y() + std::max<qreal>(0, -hull.top()));
         if (!qFuzzyCompare(scale, 1.0)) {
             if (o.kind == u"image"_s) {
                 o.w = std::max<qreal>(8, std::round(o.w * scale));
@@ -1084,14 +1149,16 @@ void PageDocument::setStrokeStyle(const QStringList &ids, const QColor &color, q
     markDirty();
 }
 
-bool PageDocument::rectInPolygon(const QRectF &r, const QPolygonF &polygon)
+bool PageDocument::rectInPolygon(const QRectF &r, const QPolygonF &polygon, qreal degrees)
 {
-    if (polygon.size() < 3 || !polygon.boundingRect().intersects(r))
+    const QPointF c = r.center();
+    const QTransform turn = QTransform().translate(c.x(), c.y()).rotate(degrees).translate(-c.x(), -c.y());
+    if (polygon.size() < 3 || !polygon.boundingRect().intersects(turn.mapRect(r)))
         return false;
     int inside = 0;
     for (int i = 0; i < 3; ++i)
         for (int k = 0; k < 3; ++k)
-            inside += polygon.containsPoint(QPointF(r.left() + r.width() * (0.1 + 0.4 * i), r.top() + r.height() * (0.1 + 0.4 * k)),
+            inside += polygon.containsPoint(turn.map(QPointF(r.left() + r.width() * (0.1 + 0.4 * i), r.top() + r.height() * (0.1 + 0.4 * k))),
                                             Qt::WindingFill) ? 1 : 0;
     return inside >= 6;
 }

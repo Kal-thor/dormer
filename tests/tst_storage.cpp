@@ -617,7 +617,40 @@ private Q_SLOTS:
         QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosXRole).toReal(), 80.0);
         QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosYRole).toReal(), 180.0);
         QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::ObjScaleRole).toReal(), 1.0);
+        // …and the box itself is turned too, saved as "rot"
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::ObjRotRole).toReal(), 90.0);
+        QCOMPARE(doc.pageJson().value(u"objects"_s).toArray().at(doc.rowOf(text)).toObject().value(u"rot"_s).toDouble(), 90.0);
+        // turns add up and wrap; a full circle back drops the key
+        doc.transformSelection({}, {text, pic}, QTransform().rotate(120), 1, rects);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::ObjRotRole).toReal(), -150.0);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(pic)), PageDocument::ObjRotRole).toReal(), 120.0);
+        doc.transformSelection({}, {text, pic}, QTransform().rotate(-120), 1, rects);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(pic)), PageDocument::ObjRotRole).toReal(), 0.0);
+        QVERIFY(!doc.pageJson().value(u"objects"_s).toArray().at(doc.rowOf(pic)).toObject().contains(u"rot"_s));
         doc.undo();
+        doc.undo();
+        doc.undo();
+        QCOMPARE(doc.data(doc.index(doc.rowOf(text)), PageDocument::ObjRotRole).toReal(), 0.0);
+        // a turned box is never pushed off the top/left: its turned corners stay on the page
+        const QTransform turn45 = QTransform().translate(100, 120).rotate(45).translate(-100, -120);
+        doc.transformSelection({}, {text}, turn45, 1, rects);
+        const QRectF hull = PageDocument::turnedRect(QRectF(doc.data(doc.index(doc.rowOf(text)), PageDocument::PosXRole).toReal(),
+                                                            doc.data(doc.index(doc.rowOf(text)), PageDocument::PosYRole).toReal(), 200, 40), 45)
+                                .boundingRect();
+        QVERIFY(hull.left() >= -0.5);
+        doc.undo();
+        // resize + move in one step
+        const QPointF was(doc.data(doc.index(doc.rowOf(pic)), PageDocument::PosXRole).toReal(), doc.data(doc.index(doc.rowOf(pic)), PageDocument::PosYRole).toReal());
+        doc.resizeObjectAt(pic, 80, 40, 310, 95);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(pic)), PageDocument::BoxWidthRole).toReal(), 80.0);
+        QCOMPARE(doc.data(doc.index(doc.rowOf(pic)), PageDocument::PosXRole).toReal(), 310.0);
+        doc.undo();
+        QCOMPARE(doc.data(doc.index(doc.rowOf(pic)), PageDocument::PosXRole).toReal(), was.x());
+        QVERIFY(doc.data(doc.index(doc.rowOf(pic)), PageDocument::BoxWidthRole).toReal() != 80.0);
+        // the lasso test follows the turn: a tall thin box turned 90° lies flat
+        const QPolygonF flat({QPointF(0, 90), QPointF(300, 90), QPointF(300, 130), QPointF(0, 130)});
+        QVERIFY(!PageDocument::rectInPolygon(QRectF(140, 0, 20, 220), flat));
+        QVERIFY(PageDocument::rectInPolygon(QRectF(140, 0, 20, 220), flat, 90));
 
         // arrow nudges with the same key share one undo step; another action in between starts a new one
         doc.transformSelection({pen}, {text}, QTransform::fromTranslate(1, 0), 1, {}, u"nudge:x"_s);

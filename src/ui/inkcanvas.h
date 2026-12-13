@@ -70,6 +70,8 @@ public:
     Q_INVOKABLE QPointF previewOffset(const QString &objectId) const;
     // how much larger it's drawn while the selection is resized (1 otherwise)
     Q_INVOKABLE qreal previewScaleFor(const QString &objectId) const;
+    // how much further it's turned while the selection is rotated (degrees, 0 otherwise)
+    Q_INVOKABLE qreal previewRotationFor(const QString &objectId) const;
     // turns the selection about its centre (ink turns; boxes keep upright and move round); one undo step
     Q_INVOKABLE void rotateSelection(qreal degrees);
     // QML answers objectRectsNeeded with this: [{id, x, y, w, h}] in page coordinates
@@ -154,7 +156,9 @@ private:
     QColor m_selColor = QColor(0x3d, 0xae, 0xe9);
     QStringList m_selected;
     QStringList m_selObjects;
-    QHash<QString, QRectF> m_objRects; // page coordinates, refreshed from QML
+    QHash<QString, QRectF> m_objRects; // page coordinates, unturned, refreshed from QML
+    QHash<QString, qreal> m_objRot;    // each box's turn (degrees) about its centre
+    QPolygonF objectOutline(const QString &id, bool withPreview) const;
     int m_previewRevision = 0;
     QPointF m_lastViewPos;       // last pointer position of a drag (auto-scroll re-applies it)
     QTimer m_scrollTimer;

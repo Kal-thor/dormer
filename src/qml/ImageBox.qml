@@ -31,14 +31,28 @@ Item {
     readonly property real minSize: Kirigami.Units.gridUnit * 2
 
     objectName: "imageBox:" + objId
-    x: posX
-    y: posY
+    x: posX + resizeShift.x
+    y: posY + resizeShift.y
+    // resizing a turned picture: keep its turned top-left corner where it was
+    property real resizeStartW: 0
+    property real resizeStartH: 0
+    readonly property point resizeShift: resizing && objRot !== 0
+        ? page.turnShift(objRot, resizeStartW, resizeStartH, width, height) : Qt.point(0, 0)
     // lasso drag/resize preview (the move itself is saved on release)
-    transform: Translate {
-        readonly property point d: img.page.lassoOffset ? img.page.lassoOffset(img.objId, img.posX, img.posY) : Qt.point(0, 0)
-        x: d.x
-        y: d.y
-    }
+    // turned about its centre ("rot" in the page file) plus the lasso's live turn; then the lasso drag offset
+    required property real objRot
+    transform: [
+        Rotation {
+            origin.x: img.width * img.scale / 2
+            origin.y: img.height * img.scale / 2
+            angle: img.objRot + (img.page.lassoRotation ? img.page.lassoRotation(img.objId) : 0)
+        },
+        Translate {
+            readonly property point d: img.page.lassoOffset ? img.page.lassoOffset(img.objId, img.posX, img.posY) : Qt.point(0, 0)
+            x: d.x
+            y: d.y
+        }
+    ]
     z: zOrder + (img.activeFocus ? 100000 : 0)
     readonly property real lassoK: page.lassoScale ? page.lassoScale(objId) : 1
     width: (resizing ? resizeW : boxWidth) * lassoK
@@ -108,8 +122,8 @@ Item {
                 return
             }
             img.page.document.moveObject(img.objId, img.x, img.y)
-            img.x = Qt.binding(() => img.posX)
-            img.y = Qt.binding(() => img.posY)
+            img.x = Qt.binding(() => img.posX + img.resizeShift.x)
+            img.y = Qt.binding(() => img.posY + img.resizeShift.y)
         }
     }
     TapHandler {
@@ -208,6 +222,8 @@ Item {
                 start = mapToItem(img.parent, mouse.x, mouse.y)
                 startW = img.width
                 startH = img.height
+                img.resizeStartW = startW
+                img.resizeStartH = startH
                 img.resizeW = startW
                 img.resizeH = startH
                 img.resizing = true
@@ -217,17 +233,22 @@ Item {
                 if (!pressed)
                     return
                 const p = mapToItem(img.parent, mouse.x, mouse.y)
-                const w = Math.max(img.minSize, startW + p.x - start.x)
+                const d = img.page.alongTurn(img.objRot, p.x - start.x, p.y - start.y) // along the picture's own sides
+                const w = Math.max(img.minSize, startW + d.x)
                 if (mouse.modifiers & Qt.ShiftModifier) {
                     img.resizeW = w
-                    img.resizeH = Math.max(img.minSize, startH + p.y - start.y)
+                    img.resizeH = Math.max(img.minSize, startH + d.y)
                 } else {
                     img.resizeW = w
                     img.resizeH = Math.max(img.minSize, w * startH / startW)
                 }
             }
+            onCanceled: img.resizing = false
             onReleased: {
-                img.page.document.resizeObject(img.objId, Math.round(img.resizeW), Math.round(img.resizeH))
+                if (img.objRot !== 0)
+                    img.page.document.resizeObjectAt(img.objId, Math.round(img.resizeW), Math.round(img.resizeH), img.x, img.y)
+                else
+                    img.page.document.resizeObject(img.objId, Math.round(img.resizeW), Math.round(img.resizeH))
                 img.resizing = false
             }
         }

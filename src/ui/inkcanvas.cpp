@@ -171,12 +171,12 @@ void InkCanvas::paint(QPainter *p)
         QColor fill = m_selColor;
         fill.setAlphaF(0.10);
         for (const QString &id : std::as_const(m_selObjects)) {
-            const QRectF r = PageDocument::transformedRect(m_objRects.value(id), m_preview, m_previewScale);
+            const QPolygonF r = objectOutline(id, true);
             if (r.isEmpty())
                 continue;
             p->setPen(QPen(m_selColor, 1.5 / m_zoom));
             p->setBrush(fill);
-            p->drawRect(r);
+            p->drawPolygon(r);
         }
     }
     const auto draw = [&](const PageDocument::Stroke &s) {
@@ -279,7 +279,7 @@ void InkCanvas::updateSelectionBounds()
 {
     QRectF r = m_doc ? m_doc->strokesBounds(m_selected) : QRectF();
     for (const QString &id : std::as_const(m_selObjects)) {
-        const QRectF o = m_objRects.value(id);
+        const QRectF o = objectOutline(id, false).boundingRect();
         if (!o.isEmpty())
             r = r.isNull() ? o : r.united(o);
     }
@@ -289,8 +289,10 @@ void InkCanvas::updateSelectionBounds()
 void InkCanvas::setObjectRects(const QVariantList &rects)
 {
     m_objRects.clear();
+    m_objRot.clear();
     for (const QVariant &v : rects) {
         const QVariantMap m = v.toMap();
+        m_objRot.insert(m.value(QStringLiteral("id")).toString(), m.value(QStringLiteral("rot")).toReal());
         m_objRects.insert(m.value(QStringLiteral("id")).toString(),
                           QRectF(m.value(QStringLiteral("x")).toReal(), m.value(QStringLiteral("y")).toReal(),
                                  m.value(QStringLiteral("w")).toReal(), m.value(QStringLiteral("h")).toReal()));
@@ -344,6 +346,22 @@ QPointF InkCanvas::previewOffset(const QString &id) const
         return {};
     const QRectF r = m_objRects.value(id);
     return PageDocument::transformedRect(r, m_preview, m_previewScale).topLeft() - r.topLeft();
+}
+
+QPolygonF InkCanvas::objectOutline(const QString &id, bool withPreview) const
+{
+    const QRectF r = m_objRects.value(id);
+    if (r.isEmpty())
+        return {};
+    if (!withPreview || !m_selObjects.contains(id))
+        return PageDocument::turnedRect(r, m_objRot.value(id));
+    return PageDocument::turnedRect(PageDocument::transformedRect(r, m_preview, m_previewScale),
+                                    m_objRot.value(id) + PageDocument::transformAngle(m_preview));
+}
+
+qreal InkCanvas::previewRotationFor(const QString &id) const
+{
+    return m_selObjects.contains(id) && !m_preview.isIdentity() ? PageDocument::transformAngle(m_preview) : 0;
 }
 
 qreal InkCanvas::previewScaleFor(const QString &id) const
@@ -717,7 +735,7 @@ void InkCanvas::finish()
             if (std::max(area.width(), area.height()) * m_zoom > 6) {
                 QStringList objs;
                 for (auto it = m_objRects.cbegin(); it != m_objRects.cend(); ++it)
-                    if (PageDocument::rectInPolygon(it.value(), m_lasso))
+                    if (PageDocument::rectInPolygon(it.value(), m_lasso, m_objRot.value(it.key())))
                         objs << it.key();
                 setSelection(m_doc->strokesInPolygon(m_lasso), objs);
             }
@@ -728,7 +746,7 @@ void InkCanvas::finish()
                 QString obj;
                 if (id.isEmpty())
                     for (auto it = m_objRects.cbegin(); it != m_objRects.cend(); ++it)
-                        if (it.value().contains(at))
+                        if (PageDocument::turnedRect(it.value(), m_objRot.value(it.key())).containsPoint(at, Qt::OddEvenFill))
                             obj = it.key();
                 setSelection(id.isEmpty() ? QStringList() : QStringList{id}, obj.isEmpty() ? QStringList() : QStringList{obj});
             }
@@ -816,7 +834,7 @@ void InkCanvas::mousePressEvent(QMouseEvent *e)
             if (id.isEmpty()) {
                 refreshObjectRects();
                 for (auto it = m_objRects.cbegin(); it != m_objRects.cend(); ++it)
-                    if (it.value().contains(at))
+                    if (PageDocument::turnedRect(it.value(), m_objRot.value(it.key())).containsPoint(at, Qt::OddEvenFill))
                         obj = it.key();
             }
             setSelection(id.isEmpty() ? QStringList() : QStringList{id}, obj.isEmpty() ? QStringList() : QStringList{obj});

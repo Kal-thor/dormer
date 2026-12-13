@@ -51,13 +51,14 @@ class PageDocument : public QAbstractListModel
     Q_PROPERTY(bool missing READ isMissing NOTIFY missingChanged)
 public:
     enum Roles { ObjIdRole = Qt::UserRole + 1, KindRole, PosXRole, PosYRole, BoxWidthRole, ZOrderRole, MarkdownRole,
-                 BoxHeightRole, ImageUrlRole, CellsRole, ColumnWidthsRole, PrintoutRole, ObjScaleRole };
+                 BoxHeightRole, ImageUrlRole, CellsRole, ColumnWidthsRole, PrintoutRole, ObjScaleRole, ObjRotRole };
 
     struct Object {
         QString id;
         QString kind;
         qreal x = 0, y = 0, w = 0, h = 0; // h: images only (text boxes grow with their text)
         qreal scale = 1; // text boxes and tables: drawn this much larger (lasso resize); pictures change w/h instead
+        qreal rot = 0;   // degrees clockwise about the box's centre (-180, 180]
         int z = 0;
         QString markdown;
         QString src; // images: "_assets/<hash>.<ext>", relative to the notebook folder
@@ -106,6 +107,8 @@ public:
     Q_INVOKABLE QString addTextBox(qreal x, qreal y, qreal width = 0);
     Q_INVOKABLE void moveObject(const QString &id, qreal x, qreal y);
     Q_INVOKABLE void resizeObject(const QString &id, qreal width, qreal height = -1);
+    // resize and move in one undo step (a turned box grows from its turned top-left corner)
+    Q_INVOKABLE void resizeObjectAt(const QString &id, qreal width, qreal height, qreal x, qreal y);
 
     // ---- images ----
     // Copies the file into the notebook's _assets folder and places it with its top-left at (x, y).
@@ -190,6 +193,10 @@ public:
                             const QHash<QString, QRectF> &rects = {}, const QString &mergeKey = QString());
     // where an object drawn at `rect` ends up under the transform (shared with the ink layer's live preview)
     static QRectF transformedRect(const QRectF &rect, const QTransform &transform, qreal scale);
+    // the turn a transform adds (degrees clockwise), and a rect turned about its centre
+    static qreal transformAngle(const QTransform &transform);
+    static QPolygonF turnedRect(const QRectF &rect, qreal degrees);
+    static qreal normalAngle(qreal degrees); // into (-180, 180], tiny turns snap to 0
     void removeSelection(const QStringList &strokeIds, const QStringList &objectIds);
     // {"strokes": [...], "objects": [...], "root": notebook folder (so pictures can follow to another notebook)}
     QJsonObject selectionJson(const QStringList &strokeIds, const QStringList &objectIds) const;
@@ -199,7 +206,7 @@ public:
     // Recolour (valid colour) and/or re-width (width > 0, only strokes made with `widthTool`) strokes; one undo step.
     void setStrokeStyle(const QStringList &ids, const QColor &color, qreal width = 0, const QString &widthTool = QString());
     // lasso rule for objects: at least 60 % of a 3×3 grid of points over the rectangle inside the polygon
-    static bool rectInPolygon(const QRectF &rect, const QPolygonF &polygon);
+    static bool rectInPolygon(const QRectF &rect, const QPolygonF &polygon, qreal degrees = 0); // rect turned about its centre
     Q_INVOKABLE int strokeCount() const { return int(m_strokes.size()); }
     Q_INVOKABLE QString markdownOf(const QString &id) const;
     // Writes now (normally the autosave timer does this). Renames the file when the title changed.

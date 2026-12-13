@@ -99,13 +99,29 @@ Item {
         for (let i = 0; i < boxes.count; ++i) {
             const it = boxes.itemAt(i)
             if (it && it.visible && it.width > 0)
-                out.push({ id: it.objId, x: it.x, y: it.y, w: it.width * it.scale, h: it.height * it.scale })
+                out.push({ id: it.objId, x: it.x, y: it.y, w: it.width * it.scale, h: it.height * it.scale, rot: it.objRot })
         }
         return out
     }
     function lassoOffset(id, x, y) {
         ink.previewRevision // re-evaluate as the preview changes
         return ink.selectedObjects.indexOf(id) < 0 ? Qt.point(0, 0) : ink.previewOffset(id)
+    }
+    // a turned box that grows from w0×h0 to w1×h1 (drawn sizes) must move by this to keep its turned top-left corner still
+    function turnShift(deg, w0, h0, w1, h1) {
+        const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a)
+        const g = (w, h) => Qt.point(w / 2 - (w / 2 * c - h / 2 * s), h / 2 - (w / 2 * s + h / 2 * c))
+        const p = g(w0, h0), q = g(w1, h1)
+        return Qt.point(p.x - q.x, p.y - q.y)
+    }
+    // a pointer move (page coordinates) along a box turned by deg: how far along its own width and height axes
+    function alongTurn(deg, dx, dy) {
+        const a = deg * Math.PI / 180, c = Math.cos(a), s = Math.sin(a)
+        return Qt.point(dx * c + dy * s, -dx * s + dy * c)
+    }
+    function lassoRotation(id) {
+        ink.previewRevision
+        return ink.selectedObjects.indexOf(id) < 0 ? 0 : ink.previewRotationFor(id)
     }
     function lassoScale(id) {
         ink.previewRevision
@@ -220,8 +236,11 @@ Item {
             const it = boxes.itemAt(i)
             if (!it)
                 continue
-            r = Math.max(r, it.x + it.width * it.scale)
-            b = Math.max(b, it.y + it.height * it.scale)
+            const w = it.width * it.scale, h = it.height * it.scale
+            const a = it.objRot * Math.PI / 180, c = Math.abs(Math.cos(a)), sn = Math.abs(Math.sin(a))
+            const bw = w * c + h * sn, bh = w * sn + h * c // turned about the centre
+            r = Math.max(r, it.x + (w + bw) / 2)
+            b = Math.max(b, it.y + (h + bh) / 2)
         }
         // the title area always counts
         r = Math.max(r, Kirigami.Units.gridUnit * 20)
@@ -1160,6 +1179,7 @@ Item {
                     item.widthChanged.connect(f)
                     item.heightChanged.connect(f)
                     item.scaleChanged.connect(f)
+                    item.objRotChanged.connect(f)
                     canvas.measureSoon()
                 }
                 onItemRemoved: canvas.measureSoon()

@@ -38,19 +38,33 @@ Item {
     // written on a file printout: dark text, like on paper
     readonly property bool onPrintout: page.printoutAt ? page.printoutAt(x + 4, y + 12, page.printoutRevision) : false
     visible: kind === "text"
-    x: posX
-    y: posY
+    x: posX + resizeShift.x
+    y: posY + resizeShift.y
+    // resizing a turned box: keep its turned top-left corner where it was
+    property real resizeStartW: 0
+    property real resizeStartH: 0
+    readonly property point resizeShift: resizing && objRot !== 0
+        ? page.turnShift(objRot, resizeStartW * scale, resizeStartH * scale, width * scale, height * scale) : Qt.point(0, 0)
     // lasso resize makes boxes larger as a whole ("scale" in the page file); the preview multiplies in
     required property real objScale
     readonly property real lassoK: page.lassoScale ? page.lassoScale(objId) : 1
     scale: objScale * lassoK
     transformOrigin: Item.TopLeft
     // lasso drag/resize preview (the move itself is saved on release)
-    transform: Translate {
-        readonly property point d: box.page.lassoOffset ? box.page.lassoOffset(box.objId, box.posX, box.posY) : Qt.point(0, 0)
-        x: d.x
-        y: d.y
-    }
+    // turned about its centre ("rot" in the page file) plus the lasso's live turn; then the lasso drag offset
+    required property real objRot
+    transform: [
+        Rotation {
+            origin.x: box.width * box.scale / 2
+            origin.y: box.height * box.scale / 2
+            angle: box.objRot + (box.page.lassoRotation ? box.page.lassoRotation(box.objId) : 0)
+        },
+        Translate {
+            readonly property point d: box.page.lassoOffset ? box.page.lassoOffset(box.objId, box.posX, box.posY) : Qt.point(0, 0)
+            x: d.x
+            y: d.y
+        }
+    ]
     z: zOrder + (edit.activeFocus ? 100000 : 0)
     width: resizing ? resizeWidth
          : boxWidth > 0 ? boxWidth
@@ -424,8 +438,8 @@ Item {
                     return
                 box.page.document.moveObject(box.objId, box.x, box.y)
                 // the handler wrote x/y directly; re-attach them to the model
-                box.x = Qt.binding(() => box.posX)
-                box.y = Qt.binding(() => box.posY)
+                box.x = Qt.binding(() => box.posX + box.resizeShift.x)
+                box.y = Qt.binding(() => box.posY + box.resizeShift.y)
             }
         }
         TapHandler {
@@ -480,20 +494,31 @@ Item {
         width: Kirigami.Units.smallSpacing * 2
         visible: box.chrome
         cursorShape: Qt.SizeHorCursor
-        property real startX: 0
+        property point start
         property real startWidth: 0
         onPressed: (mouse) => {
-            startX = mapToItem(box.parent, mouse.x, 0).x
+            start = mapToItem(box.parent, mouse.x, mouse.y)
             startWidth = box.width
+            box.resizeStartW = box.width
+            box.resizeStartH = box.height
             box.resizeWidth = box.width
             box.resizing = true
         }
         onPositionChanged: (mouse) => {
-            if (pressed)
-                box.resizeWidth = Math.max(box.minWidth, startWidth + mapToItem(box.parent, mouse.x, 0).x - startX)
+            if (!pressed)
+                return
+            // along the box's own width, whichever way it's turned or however large it's drawn
+            const p = mapToItem(box.parent, mouse.x, mouse.y)
+            const d = box.page.alongTurn(box.objRot, p.x - start.x, p.y - start.y)
+            box.resizeWidth = Math.max(box.minWidth, startWidth + d.x / box.scale)
         }
+        // a grab taken over mid-drag (another handler, a touch) never sends released: drop the resize
+        onCanceled: box.resizing = false
         onReleased: {
-            box.page.document.resizeObject(box.objId, box.resizeWidth)
+            if (box.objRot !== 0)
+                box.page.document.resizeObjectAt(box.objId, box.resizeWidth, -1, box.x, box.y)
+            else
+                box.page.document.resizeObject(box.objId, box.resizeWidth)
             box.resizing = false
         }
     }

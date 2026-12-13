@@ -37,11 +37,20 @@ Item {
     scale: objScale * lassoK
     transformOrigin: Item.TopLeft
     // lasso drag/resize preview (the move itself is saved on release)
-    transform: Translate {
-        readonly property point d: table.page.lassoOffset ? table.page.lassoOffset(table.objId, table.posX, table.posY) : Qt.point(0, 0)
-        x: d.x
-        y: d.y
-    }
+    // turned about its centre ("rot" in the page file) plus the lasso's live turn; then the lasso drag offset
+    required property real objRot
+    transform: [
+        Rotation {
+            origin.x: table.width * table.scale / 2
+            origin.y: table.height * table.scale / 2
+            angle: table.objRot + (table.page.lassoRotation ? table.page.lassoRotation(table.objId) : 0)
+        },
+        Translate {
+            readonly property point d: table.page.lassoOffset ? table.page.lassoOffset(table.objId, table.posX, table.posY) : Qt.point(0, 0)
+            x: d.x
+            y: d.y
+        }
+    ]
     z: zOrder + (focusedCell >= 0 || table.activeFocus ? 100000 : 0)
     width: grid.width
     height: grid.height
