@@ -1,6 +1,8 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Viewport-sized ink layer: draws the page's strokes (scrolled by offsetX/offsetY) and, while a drawing tool
 // is active, turns pen/mouse/touch input into strokes. With tool "none" it ignores input so clicks reach the page.
+// The "lasso" tool selects strokes (draw around them, or click one); the selection can then be dragged, resized
+// from its corner handle, deleted, copied, cut and duplicated.
 #pragma once
 #include "pagedocument.h"
 #include <QElapsedTimer>
@@ -13,7 +15,10 @@ class InkCanvas : public QQuickPaintedItem
     Q_OBJECT
     QML_ELEMENT
     Q_PROPERTY(PageDocument *document READ document WRITE setDocument NOTIFY documentChanged)
-    Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY toolChanged) // none | pen | highlighter | eraser
+    Q_PROPERTY(QString tool READ tool WRITE setTool NOTIFY toolChanged) // none | pen | highlighter | eraser | lasso
+    Q_PROPERTY(QColor selectionColor MEMBER m_selColor NOTIFY styleChanged)
+    Q_PROPERTY(bool hasSelection READ hasSelection NOTIFY selectionChanged)
+    Q_PROPERTY(QStringList selection READ selection NOTIFY selectionChanged)
     Q_PROPERTY(QColor color MEMBER m_color NOTIFY styleChanged)
     Q_PROPERTY(qreal penWidth MEMBER m_width NOTIFY styleChanged)
     Q_PROPERTY(qreal eraserRadius MEMBER m_eraserRadius NOTIFY styleChanged)
@@ -44,6 +49,23 @@ public:
     Q_INVOKABLE void penMove(const QPointF &pos, qreal pressure);
     Q_INVOKABLE void penEnd();
 
+    // ---- lasso selection ----
+    bool hasSelection() const { return !m_selected.isEmpty(); }
+    QStringList selection() const { return m_selected; }
+    Q_INVOKABLE void select(const QStringList &ids);
+    Q_INVOKABLE void selectAll();
+    Q_INVOKABLE void clearSelection();
+    Q_INVOKABLE void deleteSelection();
+    Q_INVOKABLE void copySelection();
+    Q_INVOKABLE void cutSelection();
+    Q_INVOKABLE void duplicateSelection();
+    // moves the selection by (dx, dy) page pixels (arrow keys); one undo step
+    Q_INVOKABLE void nudge(qreal dx, qreal dy);
+    // ink copied from Dormer is on the clipboard
+    Q_INVOKABLE bool canPaste() const;
+    // pastes it (selected), next to where it was copied from if that's in view; returns false if none
+    Q_INVOKABLE bool pasteInk();
+
     void paint(QPainter *painter) override;
     static void paintStroke(QPainter *p, const PageDocument::Stroke &s);
 
@@ -53,6 +75,9 @@ Q_SIGNALS:
     void styleChanged();
     void offsetChanged();
     void drawingChanged();
+    void selectionChanged();
+    // right-click on the selection (or on a stroke, which selects it first); pos in item coordinates
+    void contextMenuRequested(const QPointF &pos);
 
 protected:
     bool event(QEvent *e) override;
@@ -60,6 +85,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
     void touchEvent(QTouchEvent *e) override;
+    void hoverMoveEvent(QHoverEvent *e) override;
 
 private:
     void begin(const QPointF &viewPos, qreal pressure, qint64 time, const QString &device);
@@ -82,4 +108,23 @@ private:
     QString m_lastDevice;
     QString m_toolBeforeEraser;
     QElapsedTimer m_penTimer;
+
+    // lasso
+    enum class Drag { None, Lasso, Move, Resize };
+    enum class Hit { Outside, Inside, Handle };
+    Hit hitSelection(const QPointF &viewPos) const;
+    QRectF selectionViewRect() const; // the (previewed) selection box in item coordinates
+    void updateSelectionBounds();
+    void setSelection(QStringList ids);
+    void updateCursor(const QPointF &viewPos);
+    QColor m_selColor = QColor(0x3d, 0xae, 0xe9);
+    QStringList m_selected;
+    QRectF m_selBounds;          // page coordinates
+    Drag m_drag = Drag::None;
+    QPolygonF m_lasso;           // page coordinates
+    QPointF m_dragStart;         // page coordinates
+    QTransform m_preview;        // applied to the selection while it's dragged or resized
+    qreal m_previewScale = 1;
+    QByteArray m_lastPaste;      // clipboard payload pasted last, and how often in a row
+    int m_pasteRepeat = 0;
 };

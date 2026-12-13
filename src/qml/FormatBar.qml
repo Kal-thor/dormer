@@ -27,7 +27,7 @@ QQC2.ToolBar {
     signal pageMenuRequested(Item button)
 
     // ---- ink ----
-    property string tool: "none"         // none (type) | pen | highlighter | eraser
+    property string tool: "none"         // none (type) | pen | highlighter | eraser | lasso
     property var penColors: []           // [{key, color, label}]; key "auto" = follows the page's text colour
     property var highlighterColors: []
     property var penWidths: []           // [{key, label}] key = width in px
@@ -44,6 +44,7 @@ QQC2.ToolBar {
     signal insertFileRequested()
     signal insertPrintoutRequested()
     readonly property bool inkTool: tool === "pen" || tool === "highlighter"
+    readonly property bool inkSel: canvas && canvas.inkLayer ? canvas.inkLayer.hasSelection : false
 
     // ---- text styling (core/styledtext.h): presets; the colour buttons remember the last pick ----
     readonly property var fontColors: [
@@ -639,6 +640,37 @@ QQC2.ToolBar {
                 ToolChoice { key: "pen"; icon.name: "draw-freehand"; text: i18n("Pen"); tip: i18n("Pen (Ctrl+Alt+D)") }
                 ToolChoice { key: "highlighter"; icon.name: "draw-highlight"; text: i18n("Highlighter"); tip: i18n("Highlighter (Ctrl+Alt+H)") }
                 ToolChoice { key: "eraser"; icon.name: "draw-eraser"; text: i18n("Eraser"); tip: i18n("Stroke eraser (Ctrl+Alt+E); flipping a pen also erases") }
+                ToolChoice { key: "lasso"; icon.name: "edit-select-lasso"; text: i18n("Lasso"); tip: i18n("Lasso select (Ctrl+Alt+S): draw around ink or click a stroke, then drag it, or resize it from the corner") }
+                Sep { visible: bar.tool === "lasso" }
+                Btn {
+                    visible: bar.tool === "lasso"
+                    enabled: bar.inkSel
+                    icon.name: "edit-cut"; text: i18n("Cut Ink"); tip: i18n("Cut the selected ink (Ctrl+X)")
+                    onClicked: bar.canvas.inkLayer.cutSelection()
+                }
+                Btn {
+                    visible: bar.tool === "lasso"
+                    enabled: bar.inkSel
+                    icon.name: "edit-copy"; text: i18n("Copy Ink"); tip: i18n("Copy the selected ink (Ctrl+C)")
+                    onClicked: bar.canvas.inkLayer.copySelection()
+                }
+                Btn {
+                    visible: bar.tool === "lasso"
+                    enabled: bar.inkSel
+                    icon.name: "edit-duplicate"; text: i18n("Duplicate Ink"); tip: i18n("Duplicate the selected ink (Ctrl+D)")
+                    onClicked: bar.canvas.inkLayer.duplicateSelection()
+                }
+                Btn {
+                    visible: bar.tool === "lasso"
+                    enabled: bar.inkSel
+                    icon.name: "edit-delete"; text: i18n("Delete Ink"); tip: i18n("Delete the selected ink (Delete)")
+                    onClicked: bar.canvas.inkLayer.deleteSelection()
+                }
+                Btn {
+                    visible: bar.tool === "lasso"
+                    icon.name: "edit-select-all"; text: i18n("Select All Ink"); tip: i18n("Select all the ink on the page (Ctrl+A)")
+                    onClicked: bar.canvas.inkLayer.selectAll()
+                }
                 Sep { visible: bar.inkTool }
                 Repeater {
                     model: bar.inkTool ? (bar.tool === "pen" ? bar.penColors : bar.highlighterColors) : []
@@ -677,10 +709,12 @@ QQC2.ToolBar {
                     }
                 }
                 QQC2.Label {
-                    visible: bar.tool === "eraser" || bar.tool === "none"
+                    visible: bar.tool === "eraser" || bar.tool === "none" || bar.tool === "lasso"
                     leftPadding: Kirigami.Units.largeSpacing
                     text: bar.tool === "eraser" ? i18n("Drag over strokes to remove them")
-                                                : i18n("Pick a pen to draw")
+                        : bar.tool === "lasso" ? (bar.inkSel ? i18n("Drag to move · corner to resize · arrows nudge")
+                                                             : i18n("Draw around ink to select it"))
+                        : i18n("Pick a pen to draw")
                     opacity: 0.7
                 }
             }

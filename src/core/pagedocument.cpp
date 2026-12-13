@@ -408,12 +408,18 @@ void PageDocument::pushUndo()
     Q_EMIT undoStateChanged();
 }
 
+// Same strokes, including where they are (a lasso move or resize keeps the ids).
+static bool sameInk(const QVector<PageDocument::Stroke> &a, const QVector<PageDocument::Stroke> &b)
+{
+    return std::equal(a.cbegin(), a.cend(), b.cbegin(), b.cend(), [](const PageDocument::Stroke &x, const PageDocument::Stroke &y) {
+        return x.id == y.id && x.width == y.width && x.color == y.color && x.tool == y.tool && x.pts == y.pts;
+    });
+}
+
 void PageDocument::restore(Snapshot snap)
 {
     QVector<Object> &snapshot = snap.objects;
-    const bool inkChanged = snap.strokes.size() != m_strokes.size()
-        || !std::equal(snap.strokes.cbegin(), snap.strokes.cend(), m_strokes.cbegin(),
-                       [](const Stroke &a, const Stroke &b) { return a.id == b.id; });
+    const bool inkChanged = !sameInk(snap.strokes, m_strokes);
     m_strokes = snap.strokes;
     if (inkChanged) {
         m_inkDirty = true;
@@ -799,6 +805,142 @@ void PageDocument::endErase()
     if (m_eraseChanged)
         updateExtent();
     m_eraseChanged = false;
+}
+
+// ---------------- ink selection ----------------
+QStringList PageDocument::strokesInPolygon(const QPolygonF &polygon) const
+{
+    QStringList ids;
+    if (polygon.size() < 3)
+        return ids;
+    const QRectF area = polygon.boundingRect();
+    for (const Stroke &s : std::as_const(m_strokes)) {
+        if (!area.intersects(s.bounds))
+            continue;
+        const int n = s.pointCount();
+        int inside = 0;
+        for (int k = 0; k < n; ++k)
+            inside += polygon.containsPoint(QPointF(s.pts[k * 4], s.pts[k * 4 + 1]), Qt::WindingFill) ? 1 : 0;
+        if (n > 0 && inside * 10 >= n * 6)
+            ids << s.id;
+    }
+    return ids;
+}
+
+QString PageDocument::strokeAt(const QPointF &pos, qreal radius) const
+{
+    for (int i = int(m_strokes.size()) - 1; i >= 0; --i) {
+        const Stroke &s = m_strokes.at(i);
+        if (!s.bounds.adjusted(-radius, -radius, radius, radius).contains(pos))
+            continue;
+        const qreal hit = radius + s.width / 2;
+        const int n = s.pointCount();
+        for (int k = 0; k < n; ++k) {
+            const QPointF a(s.pts[k * 4], s.pts[k * 4 + 1]);
+            const QPointF b = k + 1 < n ? QPointF(s.pts[(k + 1) * 4], s.pts[(k + 1) * 4 + 1]) : a;
+            if (distToSegment(pos, a, b) <= hit)
+                return s.id;
+        }
+    }
+    return {};
+}
+
+QRectF PageDocument::strokesBounds(const QStringList &ids) const
+{
+    QRectF r;
+    for (const Stroke &s : std::as_const(m_strokes))
+        if (ids.contains(s.id))
+            r = r.isNull() ? s.bounds : r.united(s.bounds);
+    return r;
+}
+
+void PageDocument::transformStrokes(const QStringList &ids, const QTransform &t, qreal widthScale)
+{
+    if (!m_loaded || ids.isEmpty() || (t.isIdentity() && qFuzzyCompare(widthScale, 1.0)))
+        return;
+    bool any = false;
+    for (const Stroke &s : std::as_const(m_strokes))
+        any = any || ids.contains(s.id);
+    if (!any)
+        return;
+    pushUndo(); // before touching m_strokes: the snapshot shares (and then detaches) the vector
+    for (Stroke &s : m_strokes) {
+        if (!ids.contains(s.id))
+            continue;
+        for (int i = 0; i + 3 < s.pts.size(); i += 4) {
+            const QPointF p = t.map(QPointF(s.pts[i], s.pts[i + 1]));
+            s.pts[i] = float(p.x());
+            s.pts[i + 1] = float(p.y());
+        }
+        s.width = std::max(0.3, s.width * widthScale);
+        s.updateBounds();
+    }
+    m_inkDirty = true;
+    Q_EMIT strokesChanged();
+    updateExtent();
+    markDirty();
+}
+
+void PageDocument::moveStrokes(const QStringList &ids, qreal dx, qreal dy)
+{
+    transformStrokes(ids, QTransform::fromTranslate(dx, dy));
+}
+
+void PageDocument::removeStrokes(const QStringList &ids)
+{
+    if (!m_loaded)
+        return;
+    bool any = false;
+    for (const Stroke &s : std::as_const(m_strokes))
+        any = any || ids.contains(s.id);
+    if (!any)
+        return;
+    pushUndo();
+    m_strokes.removeIf([&](const Stroke &s) { return ids.contains(s.id); });
+    m_inkDirty = true;
+    Q_EMIT strokesChanged();
+    updateExtent();
+    markDirty();
+}
+
+QJsonArray PageDocument::strokesJson(const QStringList &ids) const
+{
+    QJsonArray out;
+    for (const Stroke &s : std::as_const(m_strokes))
+        if (ids.contains(s.id))
+            out.append(strokeToJson(s));
+    return out;
+}
+
+QStringList PageDocument::insertStrokes(const QJsonArray &strokes, const QPointF &offset)
+{
+    QStringList ids;
+    if (!m_loaded || strokes.isEmpty())
+        return ids;
+    QVector<Stroke> add;
+    for (const QJsonValue &v : strokes) {
+        QJsonObject o = v.toObject();
+        o.remove(u"id"_s);
+        Stroke s = strokeFromJson(o); // gets a fresh id
+        if (s.pointCount() == 0)
+            continue;
+        for (int i = 0; i + 3 < s.pts.size(); i += 4) {
+            s.pts[i] = float(s.pts[i] + offset.x());
+            s.pts[i + 1] = float(s.pts[i + 1] + offset.y());
+        }
+        s.updateBounds();
+        add << s;
+        ids << s.id;
+    }
+    if (add.isEmpty())
+        return ids;
+    pushUndo();
+    m_strokes += add;
+    m_inkDirty = true;
+    Q_EMIT strokesChanged();
+    updateExtent();
+    markDirty();
+    return ids;
 }
 
 // ---------------- images ----------------
@@ -1517,8 +1659,7 @@ void PageDocument::applyJson(const QJsonObject &page, const QJsonArray &ink)
         if (st.pointCount() > 0)
             strokes << st;
     }
-    const bool inkChanged = strokes.size() != m_strokes.size()
-        || !std::equal(strokes.cbegin(), strokes.cend(), m_strokes.cbegin(), [](const Stroke &a, const Stroke &b) { return a.id == b.id; });
+    const bool inkChanged = !sameInk(strokes, m_strokes);
     m_strokes = strokes;
     if (inkChanged)
         Q_EMIT strokesChanged();

@@ -453,6 +453,91 @@ private Q_SLOTS:
         QVERIFY(!QFile::exists(Storage::inkPathFor(back)));
     }
 
+    void inkSelection()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex sec = lib.createSection(lib.createNotebook(u"NB"_s), u"S"_s);
+        const QString path = lib.pathAt(lib.createPage(sec, u"Lasso"_s));
+        PageDocument doc;
+        doc.setPath(path);
+        const auto stroke = [&](QVector<float> pts, const QString &tool = u"pen"_s, qreal width = 2) {
+            PageDocument::Stroke s;
+            s.tool = tool;
+            s.color = QColor(u"#2e6fd8"_s);
+            s.width = width;
+            s.pts = pts;
+            doc.addStroke(s);
+            return doc.strokes().last().id;
+        };
+        const QString a = stroke({100, 100, .5f, 0, 150, 110, .5f, 10, 200, 100, .5f, 20});
+        const QString b = stroke({120, 300, .5f, 0, 180, 300, .5f, 10});
+        // mostly outside: 2 of 5 points inside the lasso
+        const QString c = stroke({180, 150, .5f, 0, 190, 150, .5f, 1, 400, 150, .5f, 2, 420, 150, .5f, 3, 440, 150, .5f, 4});
+        const QPolygonF loop({QPointF(80, 80), QPointF(220, 80), QPointF(220, 200), QPointF(80, 200)});
+        QCOMPARE(doc.strokesInPolygon(loop), QStringList{a});
+        QVERIFY(doc.strokesInPolygon(QPolygonF({QPointF(0, 0), QPointF(5, 5)})).isEmpty()); // not a loop
+        // click picks the topmost stroke under the point
+        QCOMPARE(doc.strokeAt(QPointF(150, 111), 3), a);
+        QCOMPARE(doc.strokeAt(QPointF(150, 200), 3), QString());
+
+        // move: one undo step, ids kept, bounds follow, saved points move
+        const QRectF before = doc.strokesBounds({a, b});
+        doc.moveStrokes({a, b}, 30, -20);
+        QCOMPARE(doc.strokesBounds({a, b}), before.translated(30, -20));
+        QCOMPARE(doc.strokesJson({a}).first().toObject().value(u"pts"_s).toArray().first().toDouble(), 130.0);
+        QCOMPARE(doc.strokesJson({a}).first().toObject().value(u"id"_s).toString(), a);
+        QSignalSpy inkSpy(&doc, &PageDocument::strokesChanged);
+        doc.undo(); // same ids, new places: still an ink change (repaint + save)
+        QCOMPARE(inkSpy.count(), 1);
+        QCOMPARE(doc.strokesBounds({a, b}), before);
+        doc.redo();
+        QCOMPARE(doc.strokesBounds({a, b}), before.translated(30, -20));
+        doc.undo();
+
+        // resize about a corner: points and width scale
+        const QTransform t = QTransform().translate(100, 100).scale(2, 2).translate(-100, -100);
+        doc.transformStrokes({a}, t, 2);
+        const QJsonObject sa = doc.strokesJson({a}).first().toObject();
+        QCOMPARE(sa.value(u"width"_s).toDouble(), 4.0);
+        QCOMPARE(sa.value(u"pts"_s).toArray().at(8).toDouble(), 300.0); // x of the last point: 100 + 2 * 100
+        QCOMPARE(sa.value(u"pts"_s).toArray().at(2).toDouble(), 0.5);  // pressure untouched
+        doc.undo();
+        QCOMPARE(doc.strokesJson({a}).first().toObject().value(u"width"_s).toDouble(), 2.0);
+
+        // nothing to do: no undo step
+        doc.moveStrokes({u"nope"_s}, 10, 10);
+        doc.removeStrokes({u"nope"_s});
+        const int undoCount = doc.strokeCount();
+        QCOMPARE(undoCount, 3);
+
+        // copy/paste: new ids, offset, one undo step
+        const QStringList pasted = doc.insertStrokes(doc.strokesJson({a, b}), QPointF(16, 16));
+        QCOMPARE(pasted.size(), 2);
+        QVERIFY(!pasted.contains(a) && !pasted.contains(b));
+        QCOMPARE(doc.strokeCount(), 5);
+        QCOMPARE(doc.strokesBounds(pasted), before.translated(16, 16));
+        doc.undo();
+        QCOMPARE(doc.strokeCount(), 3);
+        doc.redo();
+
+        // delete the selection: one step
+        doc.removeStrokes(pasted + QStringList{c});
+        QCOMPARE(doc.strokeCount(), 2);
+        doc.undo();
+        QCOMPARE(doc.strokeCount(), 5);
+        doc.redo();
+
+        // the moved ink is what gets saved, and comes back on reload
+        doc.moveStrokes({b}, 0, 50);
+        QVERIFY(doc.save());
+        PageDocument again;
+        again.setPath(doc.path());
+        QCOMPARE(again.strokeCount(), 2);
+        QCOMPARE(again.strokesBounds({b}), doc.strokesBounds({b}));
+    }
+
     void images()
     {
         QTemporaryDir dir;

@@ -137,6 +137,14 @@ Result threeWay(const QJsonObject &basePage, const QJsonArray &baseInk,
         const QString id = v.toObject().value(u"id"_s).toString();
         if (bi.contains(id) && !ri.contains(id))
             continue; // erased on the other device
+        // moved or resized (lasso) on the other device only: take theirs
+        if (bi.contains(id) && ri.contains(id)) {
+            const QJsonObject base = bi.value(id), theirs = ri.value(id);
+            if (v.toObject() == base && theirs != base) {
+                r.ink.append(theirs);
+                continue;
+            }
+        }
         r.ink.append(v);
     }
     for (const QJsonValue &v : remoteInk) {

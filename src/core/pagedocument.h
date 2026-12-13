@@ -6,7 +6,9 @@
 #include <QDateTime>
 #include <QFileSystemWatcher>
 #include <QJsonArray>
+#include <QPolygonF>
 #include <QRectF>
+#include <QTransform>
 #include <QJsonObject>
 #include <QSize>
 #include <QTimer>
@@ -165,6 +167,19 @@ public:
     void beginErase();
     bool eraseAt(const QPointF &pagePos, qreal radius);
     void endErase();
+    // ---- ink selection (lasso) ----
+    // Strokes mostly inside the closed polygon (page coordinates): at least 60 % of their points.
+    QStringList strokesInPolygon(const QPolygonF &polygon) const;
+    // The topmost stroke within `radius` of pos ("" if none).
+    QString strokeAt(const QPointF &pos, qreal radius) const;
+    QRectF strokesBounds(const QStringList &ids) const;
+    // Each of these is one undo step. widthScale multiplies the stroke widths (resizing).
+    void transformStrokes(const QStringList &ids, const QTransform &transform, qreal widthScale = 1);
+    Q_INVOKABLE void moveStrokes(const QStringList &ids, qreal dx, qreal dy);
+    Q_INVOKABLE void removeStrokes(const QStringList &ids);
+    QJsonArray strokesJson(const QStringList &ids) const;
+    // Adds copies of `strokes` (new ids) shifted by `offset`; returns the new ids.
+    QStringList insertStrokes(const QJsonArray &strokes, const QPointF &offset);
     Q_INVOKABLE int strokeCount() const { return int(m_strokes.size()); }
     Q_INVOKABLE QString markdownOf(const QString &id) const;
     // Writes now (normally the autosave timer does this). Renames the file when the title changed.

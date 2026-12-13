@@ -85,7 +85,56 @@ Item {
     Shortcut { sequence: "Ctrl+Alt+D"; enabled: !canvas.readOnly; onActivated: canvas.pickTool(canvas.tool === "pen" ? "none" : "pen") }
     Shortcut { sequence: "Ctrl+Alt+H"; enabled: !canvas.readOnly; onActivated: canvas.pickTool(canvas.tool === "highlighter" ? "none" : "highlighter") }
     Shortcut { sequence: "Ctrl+Alt+E"; enabled: !canvas.readOnly; onActivated: canvas.pickTool(canvas.tool === "eraser" ? "none" : "eraser") }
-    Shortcut { sequence: "Escape"; enabled: canvas.tool !== "none"; onActivated: canvas.pickTool("none") }
+    Shortcut { sequence: "Ctrl+Alt+S"; enabled: !canvas.readOnly; onActivated: canvas.pickTool(canvas.tool === "lasso" ? "none" : "lasso") }
+    // Esc drops an ink selection first, then goes back to typing
+    Shortcut {
+        sequence: "Escape"
+        enabled: canvas.tool !== "none"
+        onActivated: ink.hasSelection ? ink.clearSelection() : canvas.pickTool("none")
+    }
+    readonly property alias inkLayer: ink
+    // Ink pasted from Dormer arrives selected, with the lasso tool, so it can be moved straight away.
+    function pasteInk() {
+        if (!ink.canPaste())
+            return false
+        if (tool !== "lasso")
+            pickTool("lasso")
+        return ink.pasteInk()
+    }
+    // Keys for the lasso selection (only while the page itself has focus, so lists and text keep their keys)
+    // (Keys handlers accept by default: everything not handled here must be passed on, or Ctrl+Z etc. die)
+    Keys.onPressed: (event) => {
+        event.accepted = false
+        if (canvas.readOnly || !ink.hasSelection) {
+            if (canvas.tool === "lasso" && event.matches(StandardKey.SelectAll)) {
+                ink.selectAll()
+                event.accepted = true
+            }
+            return
+        }
+        const step = (event.modifiers & Qt.ShiftModifier) ? 10 : 1
+        if (event.key === Qt.Key_Delete || event.key === Qt.Key_Backspace)
+            ink.deleteSelection()
+        else if (event.matches(StandardKey.Copy))
+            ink.copySelection()
+        else if (event.matches(StandardKey.Cut))
+            ink.cutSelection()
+        else if (event.matches(StandardKey.SelectAll))
+            ink.selectAll()
+        else if (event.key === Qt.Key_D && (event.modifiers & Qt.ControlModifier))
+            ink.duplicateSelection()
+        else if (event.key === Qt.Key_Left)
+            ink.nudge(-step, 0)
+        else if (event.key === Qt.Key_Right)
+            ink.nudge(step, 0)
+        else if (event.key === Qt.Key_Up)
+            ink.nudge(0, -step)
+        else if (event.key === Qt.Key_Down)
+            ink.nudge(0, step)
+        else
+            return
+        event.accepted = true
+    }
 
     // ---- page look ----
     property var patterns: []
@@ -377,6 +426,8 @@ Item {
             Qt.callLater(() => focusObject(last))
     }
     function pasteImage() {
+        if (pasteInk())
+            return true
         const p = insertPoint()
         const id = document.pasteImage(p.x, p.y, fitWidth(p.x))
         if (id.length > 0)
@@ -1135,6 +1186,20 @@ Item {
         offsetX: flick.contentX
         offsetY: flick.contentY
         zoom: canvas.zoom
+        selectionColor: Kirigami.Theme.highlightColor
+        // the page takes the keys (Delete, arrows, Ctrl+C…) for a selection made with the mouse or pen
+        onDrawingChanged: if (drawing && tool === "lasso") canvas.forceActiveFocus()
+        onContextMenuRequested: (pos) => inkMenu.popup(ink, pos.x, pos.y)
+
+        QQC2.Menu {
+            id: inkMenu
+            QQC2.MenuItem { text: i18n("Cut"); icon.name: "edit-cut"; onTriggered: ink.cutSelection() }
+            QQC2.MenuItem { text: i18n("Copy"); icon.name: "edit-copy"; onTriggered: ink.copySelection() }
+            QQC2.MenuItem { text: i18n("Duplicate"); icon.name: "edit-duplicate"; onTriggered: ink.duplicateSelection() }
+            QQC2.MenuItem { text: i18n("Delete"); icon.name: "edit-delete"; onTriggered: ink.deleteSelection() }
+            QQC2.MenuSeparator {}
+            QQC2.MenuItem { text: i18n("Select All Ink"); icon.name: "edit-select-all"; onTriggered: ink.selectAll() }
+        }
 
         // where the pen hovers decides the "auto" ink colour (dark over printouts)
         HoverHandler {

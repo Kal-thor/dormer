@@ -99,6 +99,17 @@ private Q_SLOTS:
         for (const QJsonValue &v : r.ink)
             ink << v.toObject().value(u"id"_s).toString();
         QCOMPARE(ink, (QStringList{u"s1"_s, u"s3"_s, u"s4"_s}));
+
+        // a stroke moved (lasso) on one side only keeps that move; moved on both sides, ours wins
+        const auto st = [](const QString &id, double x) { return QJsonObject{{u"id"_s, id}, {u"pts"_s, QJsonArray{x, 10, 0.5, 0}}}; };
+        const QJsonArray b2{st(u"m"_s, 10), st(u"n"_s, 10), st(u"o"_s, 10)};
+        const QJsonArray l2{st(u"m"_s, 10), st(u"n"_s, 50), st(u"o"_s, 70)};
+        const QJsonArray r2{st(u"m"_s, 30), st(u"n"_s, 10), st(u"o"_s, 90)};
+        const SyncMerge::Result moved = SyncMerge::threeWay(base, b2, base, l2, base, r2);
+        QStringList xs;
+        for (const QJsonValue &v : moved.ink)
+            xs << v.toObject().value(u"id"_s).toString() + QString::number(v.toObject().value(u"pts"_s).toArray().first().toDouble());
+        QCOMPARE(xs, (QStringList{u"m30"_s, u"n50"_s, u"o70"_s}));
     }
 
     // Another device saved the page while it was open here with no unsaved edits: just show theirs.

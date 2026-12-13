@@ -83,6 +83,34 @@ def assets_demo(nbdir):
     store(png(90, 160, (90, 170, 90)), "png")       # unused
     store(b"old attachment nobody links to\n", "txt")  # unused
 
+def ink_demo(nbdir):
+    """A pen sketch and a highlighter mark on 'Garden planner', so lasso select/move has something to work on."""
+    import glob, math
+    path = glob.glob(os.path.join(nbdir, "Projects", "Garden planner~*.page.json"))[0]
+    strokes = []
+    def add(points, tool="pen", color="#2e6fd8", width=2.5):
+        pts = []
+        for i, (x, y) in enumerate(points):
+            pts += [round(x, 1), round(y, 1), 0.6, i * 8]
+        strokes.append({"id": ulid(), "tool": tool, "color": color, "width": width, "pts": pts})
+    # sun: a circle plus rays
+    add([(160 + 34 * math.cos(a / 20 * 2 * math.pi), 300 + 34 * math.sin(a / 20 * 2 * math.pi)) for a in range(21)], color="#e1a23b")
+    for k in range(8):
+        a = k / 8 * 2 * math.pi
+        add([(160 + 44 * math.cos(a), 300 + 44 * math.sin(a)), (160 + 62 * math.cos(a), 300 + 62 * math.sin(a))], color="#e1a23b")
+    # a raised bed and three seedlings
+    add([(260, 420), (520, 420), (520, 470), (260, 470), (260, 420)], color="#6d4c41", width=4)
+    for x in (300, 390, 480):
+        add([(x, 420), (x, 395)], color="#2e9e5b")
+        add([(x, 400), (x - 10, 390), (x, 396)], color="#2e9e5b")
+        add([(x, 402), (x + 11, 391), (x, 398)], color="#2e9e5b")
+    # a wavy underline in red, and a highlighter swipe
+    add([(560 + i * 6, 330 + 5 * math.sin(i / 2)) for i in range(40)], color="#d93b3b", width=1.5)
+    add([(560, 300), (790, 300)], tool="highlighter", color="#ffe14d", width=18)
+    with open(path.replace(".page.json", ".ink.jsonl"), "w") as f:
+        for s in strokes:
+            f.write(json.dumps(s, separators=(",", ":")) + "\n")
+
 def group_demo(nbdir):
     """A section group 'Clients' with two sections, so groups and drag and drop have something to show."""
     gdir = os.path.join(nbdir, "Clients"); os.makedirs(gdir); ids = []
@@ -117,6 +145,7 @@ def main(root):
             assets_demo(nbdir)
         if nb == "Work":
             sec_ids.append(group_demo(nbdir))
+            ink_demo(nbdir)
         dump(os.path.join(nbdir, "notebook.json"), {"format": "dormer-notebook/1", "id": ulid(), "name": nb, "color": "", "created": now(), "sections": sec_ids})
     print("demo library written to", root)
 

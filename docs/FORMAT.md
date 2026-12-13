@@ -99,6 +99,8 @@ the sorted order into `pages`, so readers that ignore `sort` see the same order.
   recognition of the picture; indexed by search), `alt`, `background: true`; `imported: {from: "onenote", author}` on pages and
   `imported: {from, source, at}` in notebook.json.
 - Links to `_assets/…` in Markdown (attachments) resolve inside the notebook folder.
+- Ink copied in Dormer goes on the clipboard as `application/x-dormer-ink` (`{"strokes": [stroke, …]}`, same keys as
+  the `.ink.jsonl` lines; pasted strokes get new ids) plus a PNG picture for other apps. Moving or resizing strokes keeps their ids.
 - Planned object type: `ink-group` (a reference into the `.ink.jsonl` file).
 
 ## Ink (M4): `<page>.ink.jsonl`
