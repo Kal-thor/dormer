@@ -50,7 +50,7 @@ after that because `~/Android/gradle-home` is cached).
 |---|---|
 | `package/AndroidManifest.xml` | Qt 6.11 template; package `io.github.kal_thor.dormer`, label, icon, adjustResize |
 | `package/build.gradle` | Qt 6.11 template plus ECM versioning (`versionName` = CMake `PROJECT_VERSION`) |
-| `package/res/mipmap-*/ic_launcher.png` | Launcher icon rendered from `data/icons/io.github.kal_thor.dormer.svg` (rsvg-convert) |
+| `package/res/mipmap-*/ic_launcher*` | Adaptive launcher icon: the stone (`data/icons/io.github.kal_thor.dormer.svg`) on `icon-background.svg`. Regenerate with `tools/android-icons.sh` after changing either |
 | `craft-blueprints/dormer/dormer.py` | Local Craft blueprint (deps: kirigami, ki18n, kcoreaddons, kirigami-addons, qqc2-breeze-style) |
 | `breeze-icons.cmake` | Generated icon list (do not edit; regenerated on each build) |
 

@@ -1066,9 +1066,14 @@ Item {
     }
 
     readonly property alias ribbon: formatBar
+    readonly property bool ribbonAtBottom: app ? app.compact : false
+    readonly property Item ribbonTop: formatBar.visible && !ribbonAtBottom ? formatBar : null
     FormatBar {
         id: formatBar
-        anchors { left: parent.left; right: parent.right; top: parent.top }
+        // phone layout: at the bottom, so it sits right above the on-screen keyboard
+        anchors { left: parent.left; right: parent.right
+                  top: canvas.ribbonAtBottom ? undefined : parent.top
+                  bottom: canvas.ribbonAtBottom ? parent.bottom : undefined }
         box: canvas.activeBox
         document: canvas.document
         tool: canvas.tool
@@ -1091,7 +1096,7 @@ Item {
 
     Loader {
         id: topExtra
-        anchors { left: parent.left; right: sideExtra.left; top: formatBar.visible ? formatBar.bottom : parent.top }
+        anchors { left: parent.left; right: sideExtra.left; top: canvas.ribbonTop ? formatBar.bottom : parent.top }
         sourceComponent: canvas.topComponent
         height: item ? item.implicitHeight : 0
     }
@@ -1143,7 +1148,8 @@ Item {
     readonly property Item bannersBottom: syncBanner.visible ? syncBanner : readOnlyBanner.visible ? readOnlyBanner : topExtra
     Loader {
         id: sideExtra
-        anchors { right: parent.right; top: formatBar.visible ? formatBar.bottom : parent.top; bottom: parent.bottom }
+        anchors { right: parent.right; top: canvas.ribbonTop ? formatBar.bottom : parent.top
+                  bottom: formatBar.visible && canvas.ribbonAtBottom ? formatBar.top : parent.bottom }
         sourceComponent: canvas.sideComponent
         width: item ? item.implicitWidth : 0
     }
@@ -1178,7 +1184,8 @@ Item {
 
     Flickable {
         id: flick
-        anchors { left: parent.left; right: sideExtra.left; bottom: parent.bottom
+        anchors { left: parent.left; right: sideExtra.left
+                  bottom: formatBar.visible && canvas.ribbonAtBottom ? formatBar.top : parent.bottom
                   top: findBar.visible ? findBar.bottom : canvas.bannersBottom.bottom }
         clip: true
         // Mouse: wheel + scroll bars, middle-drag to pan, Ctrl+wheel to zoom.

@@ -23,7 +23,14 @@ QQC2.ToolBar {
     property var canvas: null
     property var app: null
 
-    position: QQC2.ToolBar.Header
+    // phone layout (app.compact): the ribbon is one row at the bottom of the page, above the keyboard,
+    // with a tab picker instead of the tab row and finger-sized buttons
+    readonly property bool compact: app ? app.compact : false
+    readonly property real touchSize: Math.round(Kirigami.Units.gridUnit * 2.5)
+    // (0 = the desktop style's own size; Breeze, the mobile style, sizes icons to the label font)
+    readonly property int btnIcon: compact ? Kirigami.Units.iconSizes.smallMedium
+                                           : Kirigami.Settings.isMobile ? Kirigami.Units.iconSizes.sizeForLabels : 0
+    position: compact ? QQC2.ToolBar.Footer : QQC2.ToolBar.Header
     signal pageMenuRequested(Item button)
 
     // ---- ink ----
@@ -172,7 +179,12 @@ QQC2.ToolBar {
         property string key
         property string tip
         focusPolicy: Qt.NoFocus
-        display: QQC2.AbstractButton.TextBesideIcon
+        // phones: icon only (the names are in the tab picker's room otherwise)
+        display: bar.compact ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
+        Layout.preferredWidth: bar.compact ? bar.touchSize : -1
+        Layout.preferredHeight: bar.compact ? bar.touchSize : -1
+        icon.width: bar.btnIcon
+        icon.height: bar.btnIcon
         checkable: true
         checked: bar.tool === key
         onClicked: bar.toolPicked(key)
@@ -263,6 +275,11 @@ QQC2.ToolBar {
         property string tip: text
         focusPolicy: Qt.NoFocus
         display: QQC2.AbstractButton.IconOnly
+        // finger-sized on phones
+        Layout.preferredWidth: bar.compact ? bar.touchSize : -1
+        Layout.preferredHeight: bar.compact ? bar.touchSize : -1
+        icon.width: bar.btnIcon
+        icon.height: bar.btnIcon
         QQC2.ToolTip.text: tip
         QQC2.ToolTip.visible: hovered && tip.length > 0
         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
@@ -286,6 +303,29 @@ QQC2.ToolBar {
             height: parent.height
             spacing: 0
         }
+        // more tools past the edge: fade it out, so it reads as "swipe for more"
+        Rectangle {
+            parent: ribbonFlick
+            visible: ribbonFlick.contentX + ribbonFlick.width < ribbonFlick.contentWidth - 1
+            anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+            width: Kirigami.Units.gridUnit * 1.5
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Qt.alpha(Kirigami.Theme.backgroundColor, 0) }
+                GradientStop { position: 1; color: Kirigami.Theme.backgroundColor }
+            }
+        }
+        Rectangle {
+            parent: ribbonFlick
+            visible: ribbonFlick.contentX > 1
+            anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
+            width: Kirigami.Units.gridUnit * 1.5
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Kirigami.Theme.backgroundColor }
+                GradientStop { position: 1; color: Qt.alpha(Kirigami.Theme.backgroundColor, 0) }
+            }
+        }
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: (event) => {
@@ -308,6 +348,7 @@ QQC2.ToolBar {
 
         // ---- tab row ----
         RowLayout {
+            visible: !bar.compact
             Layout.fillWidth: true
             spacing: 0
             Repeater {
@@ -372,14 +413,54 @@ QQC2.ToolBar {
                 onClicked: bar.editing ? bar.edit.redo() : bar.document.redo()
             }
         }
-        Kirigami.Separator { Layout.fillWidth: true; opacity: 0.5; visible: !bar.collapsed }
+        Kirigami.Separator { Layout.fillWidth: true; opacity: 0.5; visible: !bar.collapsed && !bar.compact }
 
         // ---- tool row ----
+        // phone layout: one row at the bottom, [tab ▾] [tools, scrolling sideways] [undo redo]
+        RowLayout {
+            Layout.fillWidth: true
+            spacing: 0
+            QQC2.ToolButton {
+                id: tabPicker
+                objectName: "ribbonTabPicker"
+                visible: bar.compact
+                focusPolicy: Qt.NoFocus
+                Layout.fillHeight: true
+                text: bar.tabs[bar.tabIndex].label
+                icon.source: Icons.get("arrow-up"); icon.color: "transparent"
+                icon.width: Kirigami.Units.iconSizes.small; icon.height: Kirigami.Units.iconSizes.small
+                display: QQC2.AbstractButton.TextBesideIcon
+                LayoutMirroring.enabled: true // arrow after the name
+                onClicked: tabMenu.open()
+                QQC2.Menu {
+                    id: tabMenu
+                    y: -implicitHeight // opens upwards, over the page
+                    Repeater {
+                        model: bar.tabs
+                        QQC2.MenuItem {
+                            required property var modelData
+                            text: modelData.label
+                            checkable: true
+                            autoExclusive: true // radio marks: one tab at a time
+                            checked: bar.currentTab === modelData.key && !bar.collapsed
+                            onTriggered: { bar.collapsed = false; bar.currentTab = modelData.key }
+                        }
+                    }
+                    QQC2.MenuSeparator {}
+                    QQC2.MenuItem {
+                        text: bar.collapsed ? i18n("Show the Tools") : i18n("Hide the Tools")
+                        onTriggered: bar.collapsed = !bar.collapsed
+                    }
+                }
+            }
+            Kirigami.Separator { visible: bar.compact; Layout.fillHeight: true; Layout.margins: Kirigami.Units.smallSpacing }
+            Item { visible: bar.compact && bar.collapsed; Layout.fillWidth: true }
         StackLayout {
             id: ribbonStack
             visible: !bar.collapsed
             Layout.fillWidth: true
-            Layout.preferredHeight: Kirigami.Units.iconSizes.medium + Kirigami.Units.smallSpacing * 3
+            Layout.preferredHeight: bar.compact ? bar.touchSize
+                                                : Kirigami.Units.iconSizes.medium + Kirigami.Units.smallSpacing * 3
             currentIndex: bar.tabIndex
 
             // Home: clipboard, character and paragraph formatting
@@ -944,6 +1025,22 @@ QQC2.ToolBar {
                     checked: bar.app ? bar.app.focusMode : false
                     onClicked: bar.app.focusMode = !bar.app.focusMode
                 }
+            }
+        }
+            Kirigami.Separator { visible: bar.compact; Layout.fillHeight: true; Layout.margins: Kirigami.Units.smallSpacing }
+            Btn {
+                visible: bar.compact
+                icon.source: Icons.get("edit-undo"); icon.color: "transparent"
+                text: i18n("Undo")
+                enabled: bar.editing ? bar.edit.canUndo : (bar.document && bar.document.canUndo)
+                onClicked: bar.editing ? bar.edit.undo() : bar.document.undo()
+            }
+            Btn {
+                visible: bar.compact
+                icon.source: Icons.get("edit-redo"); icon.color: "transparent"
+                text: i18n("Redo")
+                enabled: bar.editing ? bar.edit.canRedo : (bar.document && bar.document.canRedo)
+                onClicked: bar.editing ? bar.edit.redo() : bar.document.redo()
             }
         }
     }
