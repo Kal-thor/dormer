@@ -114,6 +114,7 @@ Item {
         property string lastHighlighter: "yellow" // Ctrl+Alt+H
         property string eraserMode: "stroke"      // stroke | area (small/medium/large from before read as area)
         property real eraserSize: 8               // the area eraser's radius in page pixels
+        property string eraserLook: "pencil"      // the ribbon picture: pencil (a pencil's eraser end) | block
     }
     // the eraser on the ribbon: whole strokes, or the ink under a circle whose size you set (EraserEditor)
     readonly property bool eraserArea: inkSettings.eraserMode !== "stroke"
@@ -137,6 +138,8 @@ Item {
         if (!eraserArea)
             inkSettings.eraserMode = "area"
     }
+    readonly property string eraserLook: inkSettings.eraserLook === "block" ? "block" : "pencil"
+    function setEraserLook(look) { inkSettings.eraserLook = look }
     function editEraser(button) {
         eraserEditor.openFor(button)
     }

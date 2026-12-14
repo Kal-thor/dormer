@@ -122,6 +122,38 @@ void PenIcon::paint(QPainter *p)
         poly({P(0.26, 0.64), P(0.74, 0.64), P(0.74, 0.8), P(0.26, 0.98)}, ink); // chisel
         return;
     }
+    if (m_kind == u"pencil-eraser") {
+        // the eraser end of a pencil, pointing down like the pens: yellow wood, a metal ferrule, the rubber in its colour
+        const QColor wood(0xf2, 0xc2, 0x2e), metal(0xc9, 0xcd, 0xd3);
+        poly({P(0.2, 0.0), P(0.8, 0.0), P(0.8, 0.4), P(0.2, 0.4)}, wood);
+        p->setPen(QPen(QColor(0, 0, 0, 60), 1));
+        p->drawLine(P(0.4, 0.02), P(0.4, 0.38)); // the pencil's facets
+        p->drawLine(P(0.6, 0.02), P(0.6, 0.38));
+        QPainterPath ferrule;
+        ferrule.addRoundedRect(QRectF(P(0.16, 0.4), P(0.84, 0.64)), W * 0.05, W * 0.05);
+        QLinearGradient shine(P(0.16, 0), P(0.84, 0));
+        shine.setColorAt(0, metal.darker(125));
+        shine.setColorAt(0.35, QColor(0xf4, 0xf5, 0xf7));
+        shine.setColorAt(1, metal.darker(140));
+        p->setPen(line);
+        p->setBrush(shine);
+        p->drawPath(ferrule);
+        p->setPen(QPen(QColor(0, 0, 0, 90), 1));
+        p->drawLine(P(0.18, 0.48), P(0.82, 0.48)); // crimp rings
+        p->drawLine(P(0.18, 0.56), P(0.82, 0.56));
+        QPainterPath rubber; // a little worn and rounded at the end
+        rubber.moveTo(P(0.2, 0.64));
+        rubber.lineTo(P(0.8, 0.64));
+        rubber.lineTo(P(0.8, 0.86));
+        rubber.cubicTo(P(0.8, 0.99), P(0.2, 0.99), P(0.2, 0.86));
+        rubber.closeSubpath();
+        p->setPen(line);
+        p->setBrush(ink);
+        p->drawPath(rubber);
+        p->setPen(QPen(QColor(255, 255, 255, 130), std::max<qreal>(1, W * 0.07), Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(P(0.32, 0.7), P(0.32, 0.86));
+        return;
+    }
     if (m_kind == u"eraser") {
         // a chunky block eraser lying at a slant, unlike the slim upright pens: rubber in its colour on the left, a blue
         // paper sleeve on the right, and a darker edge underneath for depth

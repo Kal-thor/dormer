@@ -133,6 +133,35 @@ QQC2.Popup {
                 border.width: 1.5
             }
         }
+        Heading { text: i18nc("@label eraser", "Ribbon Picture") }
+        RowLayout {
+            spacing: 0
+            Repeater {
+                model: [
+                    { key: "pencil", kind: "pencil-eraser", label: i18n("Pencil Eraser") },
+                    { key: "block", kind: "eraser", label: i18n("Block Eraser") }
+                ]
+                Choice {
+                    id: look
+                    required property var modelData
+                    objectName: "eraserLook-" + modelData.key
+                    current: editor.canvas !== null && editor.canvas.eraserLook === modelData.key
+                    tip: modelData.label
+                    contentItem: RowLayout {
+                        spacing: Kirigami.Units.smallSpacing
+                        PenIcon {
+                            Layout.preferredWidth: look.modelData.key === "block" ? Kirigami.Units.iconSizes.medium : Kirigami.Units.iconSizes.smallMedium
+                            Layout.preferredHeight: Kirigami.Units.iconSizes.medium
+                            kind: look.modelData.kind
+                            color: "#e8728c"
+                            outline: Qt.alpha(Kirigami.Theme.textColor, 0.45)
+                        }
+                        QQC2.Label { text: look.modelData.label }
+                    }
+                    onClicked: editor.canvas.setEraserLook(modelData.key)
+                }
+            }
+        }
         QQC2.Label {
             text: editor.area ? i18n("[ and ] change the size while erasing") : i18n("Touch a stroke to remove all of it")
             font: Kirigami.Theme.smallFont

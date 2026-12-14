@@ -276,6 +276,8 @@ QQC2.ToolBar {
         readonly property bool current: bar.tool === "eraser"
         readonly property bool area: bar.canvas !== null && bar.canvas.eraserArea
         readonly property real size: bar.canvas ? bar.canvas.eraserSize : 8
+        readonly property bool block: bar.canvas !== null && bar.canvas.eraserLook === "block"
+        readonly property real iconWidth: Math.round(Kirigami.Units.gridUnit * (block ? 1.75 : 1.3))
         objectName: "ribbonEraser"
         focusPolicy: Qt.NoFocus
         checkable: true
@@ -285,14 +287,14 @@ QQC2.ToolBar {
         Accessible.name: label
         readonly property string tip: label
         contentItem: Item {
-            implicitWidth: Math.round(Kirigami.Units.gridUnit * 1.75) + (eb.current ? Kirigami.Units.smallSpacing * 2 + 2 : 0)
+            implicitWidth: eb.iconWidth + (eb.current ? Kirigami.Units.smallSpacing * 2 + 2 : 0)
             implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.75)
             PenIcon {
                 id: eraserIcon
-                width: Math.round(Kirigami.Units.gridUnit * 1.75)
+                width: eb.iconWidth
                 height: parent.height
                 anchors.verticalCenter: parent.verticalCenter
-                kind: "eraser"
+                kind: eb.block ? "eraser" : "pencil-eraser"
                 color: "#e8728c"
                 outline: Qt.alpha(Kirigami.Theme.textColor, 0.45)
             }
@@ -302,8 +304,8 @@ QQC2.ToolBar {
                 // grows with the eraser: 3 px at the smallest, 11 px at the largest
                 readonly property real d: Math.round(3 + 8 * Math.sqrt((eb.size - 2) / 46))
                 width: d; height: d; radius: d / 2
-                x: Math.round(eraserIcon.width * 0.27 - d / 2)
-                y: Math.round(parent.height * 0.56 - d / 2)
+                x: Math.round(eraserIcon.width * (eb.block ? 0.27 : 0.5) - d / 2)
+                y: Math.round(parent.height * (eb.block ? 0.56 : 0.22) - d / 2)
                 color: "white"
                 border.color: Qt.rgba(0, 0, 0, 0.55)
             }
