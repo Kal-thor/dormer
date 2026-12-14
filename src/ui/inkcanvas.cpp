@@ -12,14 +12,42 @@
 #include <QMouseEvent>
 #include <QPainter>
 #include <QPainterPath>
+#include <QQuickPaintedItem>
+#include <QQuickWindow>
+#include <QSGSimpleTextureNode>
+#include <QSGTransformNode>
 #include <QTouchEvent>
 #include <cmath>
 
-InkCanvas::InkCanvas(QQuickItem *parent)
-    : QQuickPaintedItem(parent)
+// Paints what changes from frame to frame, above the tiles; InkCanvas::paintOverlay does the work.
+class InkOverlay : public QQuickPaintedItem
 {
-    setAntialiasing(true);
-    setOpaquePainting(false);
+public:
+    explicit InkOverlay(InkCanvas *canvas)
+        : QQuickPaintedItem(canvas)
+        , m_canvas(canvas)
+    {
+        setAntialiasing(true);
+        setOpaquePainting(false);
+        setVisible(false);
+    }
+    void paint(QPainter *p) override { m_canvas->paintOverlay(p); }
+
+private:
+    InkCanvas *m_canvas;
+};
+
+InkCanvas::InkCanvas(QQuickItem *parent)
+    : QQuickItem(parent)
+{
+    setFlag(ItemHasContents, true);
+    setClip(true); // tiles reach past the edges of the view
+    m_overlay = new InkOverlay(this);
+    m_stats = qEnvironmentVariableIntValue("DORMER_INK_STATS") > 0;
+    m_zoomSettle.setSingleShot(true);
+    m_zoomSettle.setInterval(160);
+    connect(&m_zoomSettle, &QTimer::timeout, this, [this] { polish(); update(); });
+    m_tiles.setBackground(this, [this] { update(); }); // a background tile landed
     m_scrollTimer.setInterval(16);
     connect(&m_scrollTimer, &QTimer::timeout, this, &InkCanvas::autoScrollTick);
     connect(this, &InkCanvas::styleChanged, this, [this] { updateInput(); });
@@ -36,6 +64,8 @@ void InkCanvas::setDocument(PageDocument *doc)
     if (m_doc)
         disconnect(m_doc, nullptr, this, nullptr);
     m_doc = doc;
+    m_tiles.clear();
+    ++m_tilesGeneration;
     if (m_doc)
         connect(m_doc, &PageDocument::strokesChanged, this, [this] {
             // undo, sync or erase can remove selected strokes: keep only the ones still there
@@ -44,7 +74,7 @@ void InkCanvas::setDocument(PageDocument *doc)
                 if (m_selected.contains(s.id))
                     keep << s.id;
             setSelection(keep, m_selObjects);
-            update();
+            refresh();
         });
     if (m_doc) {
         // boxes moved, resized, removed or rebuilt (undo): re-read their rects once QML has laid them out
@@ -60,7 +90,7 @@ void InkCanvas::setDocument(PageDocument *doc)
         connect(m_doc, &QAbstractItemModel::rowsInserted, this, later);
     }
     clearSelection();
-    update();
+    refresh();
     Q_EMIT documentChanged();
 }
 
@@ -87,7 +117,7 @@ void InkCanvas::updateInput()
     setAcceptHoverEvents(lasso || eraser);
     if (!eraser && m_eraserRing) {
         m_eraserRing.reset();
-        update();
+        refresh();
     }
     if (on)
         setCursor(QCursor(eraser ? (m_eraseWholeStrokes ? Qt::PointingHandCursor : Qt::CrossCursor) : Qt::CrossCursor));
@@ -100,7 +130,7 @@ void InkCanvas::setOffsetX(qreal x)
     if (x == m_offset.x())
         return;
     m_offset.setX(x);
-    update();
+    refresh();
     Q_EMIT offsetChanged();
 }
 
@@ -109,7 +139,7 @@ void InkCanvas::setOffsetY(qreal y)
     if (y == m_offset.y())
         return;
     m_offset.setY(y);
-    update();
+    refresh();
     Q_EMIT offsetChanged();
 }
 
@@ -119,7 +149,8 @@ void InkCanvas::setZoom(qreal z)
     if (qFuzzyCompare(z, m_zoom))
         return;
     m_zoom = z;
-    update();
+    m_zoomSettle.start();
+    refresh();
     Q_EMIT offsetChanged();
 }
 
@@ -141,17 +172,18 @@ void InkCanvas::laserTick()
     const bool drawingLaser = m_active && m_current.tool == QLatin1String("laser");
     if (m_laser.isEmpty() && !drawingLaser)
         m_laserTimer.stop();
-    update();
+    refresh();
 }
 
-void InkCanvas::paint(QPainter *p)
+void InkCanvas::paintOverlay(QPainter *p)
 {
+    // Only what isn't in the tiles: the lasso selection (drawn where it's being dragged to), the stroke being drawn,
+    // laser trails, the eraser ring and the selection's frame and handles.
     if (!m_doc)
         return;
     p->setRenderHint(QPainter::Antialiasing, true);
     p->translate(-m_offset);
     p->scale(m_zoom, m_zoom);
-    const QRectF visible(m_offset / m_zoom, QSizeF(width(), height()) / m_zoom);
     const bool sel = !m_selected.isEmpty();
     const QTransform base = p->transform();
     // selected boxes: a tinted frame (the boxes themselves are moved by QML through previewShift/Scale)
@@ -167,18 +199,10 @@ void InkCanvas::paint(QPainter *p)
             p->drawPolygon(r);
         }
     }
-    const auto draw = [&](const PageDocument::Stroke &s) {
-        if (sel && m_selected.contains(s.id)) {
-            p->setTransform(m_preview * base); // dragged/resized live; committed on release
-            paintStroke(p, s);
-            p->setTransform(base);
-        } else if (s.bounds.intersects(visible)) {
-            paintStroke(p, s);
-        }
-    };
-    // selected strokes get a soft glow underneath
     if (sel) {
+        // dragged/resized live; committed on release
         p->setTransform(m_preview * base);
+        // a soft glow underneath
         QColor glow = m_selColor;
         glow.setAlphaF(0.35);
         for (const auto &s : m_doc->strokes()) {
@@ -193,18 +217,17 @@ void InkCanvas::paint(QPainter *p)
             p->setBrush(Qt::NoBrush);
             p->drawPath(path);
         }
+        // highlighter under pen
+        for (int pass = 0; pass < 2; ++pass)
+            for (const auto &s : m_doc->strokes())
+                if (m_selected.contains(s.id) && (s.tool == QLatin1String("highlighter")) == (pass == 0)) {
+                    p->save();
+                    paintStroke(p, s);
+                    p->restore();
+                }
         p->setTransform(base);
     }
-    // highlighter under pen, like a real highlighter under ink
-    for (const auto &s : m_doc->strokes())
-        if (s.tool == QLatin1String("highlighter"))
-            draw(s);
-    if (m_active && m_current.tool == QLatin1String("highlighter"))
-        paintStroke(p, m_current);
-    for (const auto &s : m_doc->strokes())
-        if (s.tool != QLatin1String("highlighter"))
-            draw(s);
-    if (m_active && m_current.tool != QLatin1String("highlighter") && m_current.tool != QLatin1String("laser"))
+    if (m_active && m_drag == Drag::None && m_current.pointCount() > 0 && m_current.tool != QLatin1String("laser"))
         paintStroke(p, m_current);
     // laser trails on top of everything
     const qint64 now = m_clock.elapsed();
@@ -255,6 +278,170 @@ void InkCanvas::paint(QPainter *p)
         p->setPen(QPen(m_selColor, 1.5, Qt::DashLine, Qt::RoundCap, Qt::RoundJoin));
         p->drawPolygon(v);
     }
+}
+
+// ---- rendering: tiles in the scene graph, the overlay on top ----
+bool InkCanvas::overlayHasContent() const
+{
+    return m_active || hasSelection() || !m_laser.isEmpty() || m_drag != Drag::None
+        || (m_eraserRing && m_tool == QLatin1String("eraser") && !m_eraseWholeStrokes);
+}
+
+void InkCanvas::updateOverlay(const QRect &rect)
+{
+    const bool show = overlayHasContent();
+    if (show != m_overlay->isVisible()) {
+        m_overlay->setVisible(show);
+        if (show)
+            m_overlay->update(); // whatever it showed last time is stale
+        return;
+    }
+    if (!show)
+        return;
+    if (rect.isNull())
+        m_overlay->update();
+    else
+        m_overlay->update(rect);
+}
+
+void InkCanvas::refresh()
+{
+    polish();
+    update();
+    updateOverlay();
+}
+
+qreal InkCanvas::devicePixelRatio() const
+{
+    return window() ? window()->effectiveDevicePixelRatio() : qGuiApp->devicePixelRatio();
+}
+
+void InkCanvas::geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry)
+{
+    QQuickItem::geometryChange(newGeometry, oldGeometry);
+    m_overlay->setSize(newGeometry.size());
+    polish();
+    update();
+}
+
+void InkCanvas::itemChange(ItemChange change, const ItemChangeData &value)
+{
+    QQuickItem::itemChange(change, value);
+    if (change == ItemDevicePixelRatioHasChanged || change == ItemSceneChange) {
+        polish();
+        update();
+    }
+}
+
+void InkCanvas::updatePolish()
+{
+    // Tiles are painted at zoom × device pixel ratio. While a zoom is in progress the old tiles are stretched (no
+    // repainting on every wheel step or pinch frame); once it rests they are painted again, crisp, in one go.
+    const qreal target = m_zoom * devicePixelRatio();
+    if (m_tiles.scale() != target && (!m_zoomSettle.isActive() || m_tiles.scale() <= 0)) {
+        m_tiles.setScale(target);
+        ++m_tilesGeneration;
+    }
+    const int before = m_tiles.paintedCount(), addedBefore = m_tiles.addedCount();
+    QElapsedTimer clock;
+    clock.start();
+    static const QVector<PageDocument::Stroke> none;
+    m_tiles.sync(m_doc && m_doc->isLoaded() ? m_doc->strokes() : none, m_selected);
+    const qreal s = m_tiles.scale();
+    const QRectF view(m_offset / m_zoom * s, QSizeF(width(), height()) / m_zoom * s);
+    if (view.isEmpty())
+        return;
+    // what's on screen now, on every core (a very full page may take longer: the rest of the view then comes in from
+    // the background a moment later, rather than the whole window waiting for it)...
+    m_tiles.prepare(view.toAlignedRect(), 60);
+    // ...and half a screen around it in the background, so scrolling finds the tiles ready
+    const qreal mx = std::max<qreal>(view.width() / 2, InkTiles::Size), my = std::max<qreal>(view.height() / 2, InkTiles::Size);
+    m_tiles.prefetch(view.adjusted(-mx, -my, mx, my).toAlignedRect(), view.center());
+    m_tiles.evict(view.adjusted(-2 * mx, -2 * my, 2 * mx, 2 * my).toAlignedRect());
+    if (m_stats && (m_tiles.paintedCount() != before || m_tiles.addedCount() != addedBefore))
+        qInfo("ink tiles: %d painted, %d strokes added on top, in %lld ms (scale %.2f, %lld tiles)",
+              m_tiles.paintedCount() - before, m_tiles.addedCount() - addedBefore, clock.elapsed(), s,
+              qlonglong(m_tiles.tiles().size()));
+}
+
+namespace {
+// The tiles' textures, positioned in tile space; the node's matrix maps tile space to the item.
+class InkTilesNode : public QSGTransformNode
+{
+public:
+    quint64 generation = ~quint64(0);
+    bool exact = true;
+    struct Entry {
+        QSGSimpleTextureNode *node;
+        quint64 serial;
+    };
+    QHash<QPoint, Entry> entries;
+    void drop(QHash<QPoint, Entry>::iterator it)
+    {
+        removeChildNode(it->node);
+        delete it->node;
+    }
+};
+}
+
+QSGNode *InkCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
+{
+    auto *root = static_cast<InkTilesNode *>(old);
+    if (!root)
+        root = new InkTilesNode;
+    if (root->generation != m_tilesGeneration) {
+        for (auto it = root->entries.begin(); it != root->entries.end(); ++it)
+            root->drop(it);
+        root->entries.clear();
+        root->generation = m_tilesGeneration;
+    }
+    const qreal s = m_tiles.scale();
+    if (s <= 0 || !window())
+        return root;
+    // tile space → item: exact when the tiles were painted at this zoom, stretched while a zoom settles
+    const qreal dpr = devicePixelRatio();
+    const bool exact = qAbs(m_zoom * dpr / s - 1) < 1e-6;
+    QPointF off = m_offset;
+    if (exact) // whole device pixels, so the tiles map 1:1 and stay sharp
+        off = QPointF(std::round(off.x() * dpr) / dpr, std::round(off.y() * dpr) / dpr);
+    QMatrix4x4 m;
+    m.translate(float(-off.x()), float(-off.y()));
+    m.scale(float(m_zoom / s));
+    root->setMatrix(m);
+    const bool filterChanged = exact != root->exact;
+    root->exact = exact;
+    auto &tiles = m_tiles.tiles();
+    for (auto it = root->entries.begin(); it != root->entries.end();) {
+        const auto t = tiles.constFind(it.key());
+        if (t == tiles.cend() || (t->empty && !t->dirty)) {
+            root->drop(it);
+            it = root->entries.erase(it);
+        } else {
+            ++it;
+        }
+    }
+    for (auto t = tiles.cbegin(); t != tiles.cend(); ++t) {
+        if (t->empty || t->image.isNull())
+            continue;
+        auto e = root->entries.find(t.key());
+        if (e != root->entries.end() && e->serial == t->serial)
+            continue;
+        QSGTexture *tex = window()->createTextureFromImage(t->image, QQuickWindow::TextureHasAlphaChannel);
+        if (e == root->entries.end()) {
+            auto *node = new QSGSimpleTextureNode;
+            node->setOwnsTexture(true);
+            node->setRect(InkTiles::tileRect(t.key()));
+            node->setFiltering(exact ? QSGTexture::Nearest : QSGTexture::Linear);
+            root->appendChildNode(node);
+            e = root->entries.insert(t.key(), {node, 0});
+        }
+        e->node->setTexture(tex); // deletes the old one
+        e->serial = t->serial;
+    }
+    if (filterChanged)
+        for (const auto &e : std::as_const(root->entries))
+            e.node->setFiltering(exact ? QSGTexture::Nearest : QSGTexture::Linear);
+    return root;
 }
 
 // ---- lasso selection ----
@@ -315,7 +502,7 @@ void InkCanvas::refreshObjectRects()
             if (m_objRects.contains(id))
                 keep << id;
         setSelection(m_selected, keep);
-        update();
+        refresh();
     }
 }
 
@@ -326,7 +513,7 @@ void InkCanvas::setSelection(QStringList ids, QStringList objectIds)
     m_selObjects = std::move(objectIds);
     updateSelectionBounds();
     if (changed) {
-        update();
+        refresh();
         Q_EMIT selectionChanged();
     }
 }
@@ -336,7 +523,7 @@ void InkCanvas::setPreview(const QTransform &transform, qreal scale)
     m_preview = transform;
     m_previewScale = scale;
     ++m_previewRevision;
-    update();
+    refresh();
     Q_EMIT previewChanged();
 }
 
@@ -387,7 +574,7 @@ void InkCanvas::rotateSelection(qreal degrees)
     m_doc->transformSelection(m_selected, m_selObjects, t, 1, m_objRects);
     refreshObjectRects();
     updateSelectionBounds();
-    update();
+    refresh();
 }
 
 QString InkCanvas::selectionStrokeTool() const
@@ -524,7 +711,7 @@ void InkCanvas::nudge(qreal dx, qreal dy)
                               QStringLiteral("nudge:") + (m_selected + m_selObjects).join(u','));
     refreshObjectRects();
     updateSelectionBounds();
-    update();
+    refresh();
 }
 
 bool InkCanvas::canPaste() const
@@ -594,18 +781,18 @@ void InkCanvas::hoverMoveEvent(QHoverEvent *e)
         updateCursor(e->position());
     if (m_tool == QLatin1String("eraser") && !m_eraseWholeStrokes) {
         m_eraserRing = e->position();
-        update();
+        refresh();
     }
-    QQuickPaintedItem::hoverMoveEvent(e);
+    QQuickItem::hoverMoveEvent(e);
 }
 
 void InkCanvas::hoverLeaveEvent(QHoverEvent *e)
 {
     if (m_eraserRing && !m_active) {
         m_eraserRing.reset();
-        update();
+        refresh();
     }
-    QQuickPaintedItem::hoverLeaveEvent(e);
+    QQuickItem::hoverLeaveEvent(e);
 }
 
 void InkCanvas::eraseTo(const QPointF &pos, bool first)
@@ -622,7 +809,7 @@ void InkCanvas::eraseTo(const QPointF &pos, bool first)
         for (int i = first ? steps : 1; i <= steps; ++i)
             m_doc->eraseAreaAt(from + (pos - from) * (qreal(i) / steps), m_eraserRadius);
         m_eraserRing = pos * m_zoom - m_offset;
-        update();
+        refresh();
     }
     m_eraserPos = pos;
 }
@@ -650,7 +837,7 @@ void InkCanvas::begin(const QPointF &viewPos, qreal pressure, qint64 time, const
             setSelection({}, {});
             break;
         }
-        update();
+        refresh();
         Q_EMIT drawingChanged();
         return;
     }
@@ -668,7 +855,7 @@ void InkCanvas::begin(const QPointF &viewPos, qreal pressure, qint64 time, const
             m_laserStart = m_clock.elapsed();
             m_laserTimer.start();
         }
-        update();
+        refresh();
     }
     Q_EMIT drawingChanged();
 }
@@ -681,7 +868,7 @@ void InkCanvas::dragTo(const QPointF &viewPos)
     case Drag::Lasso:
         if (QLineF(m_lasso.last(), pos).length() * m_zoom >= 2) {
             m_lasso << pos;
-            update();
+            refresh();
         }
         break;
     case Drag::Move: {
@@ -767,7 +954,7 @@ void InkCanvas::extend(const QPointF &viewPos, qreal pressure, qint64 time)
     const QPointF before = n > 1 ? QPointF(m_current.pts[(n - 2) * 4], m_current.pts[(n - 2) * 4 + 1]) : last;
     QRectF dirty = QRectF(last, pos).normalized().united(QRectF(before, last).normalized());
     const qreal w = (m_width * 1.5 + 3) * m_zoom;
-    update(QRectF(dirty.topLeft() * m_zoom - m_offset, dirty.size() * m_zoom).adjusted(-w, -w, w, w).toAlignedRect());
+    updateOverlay(QRectF(dirty.topLeft() * m_zoom - m_offset, dirty.size() * m_zoom).adjusted(-w, -w, w, w).toAlignedRect());
 }
 
 void InkCanvas::finish()
@@ -815,7 +1002,7 @@ void InkCanvas::finish()
         }
         if (!m_preview.isIdentity())
             setPreview({}, 1);
-        update();
+        refresh();
         Q_EMIT drawingChanged();
         return;
     }
@@ -829,13 +1016,13 @@ void InkCanvas::finish()
         m_doc->addStroke(m_current);
     }
     m_current = {};
-    update();
+    refresh();
     Q_EMIT drawingChanged();
 }
 
 bool InkCanvas::event(QEvent *e)
 {
-    return QQuickPaintedItem::event(e);
+    return QQuickItem::event(e);
 }
 
 void InkCanvas::penBegin(const QPointF &pos, qreal pressure, bool eraserEnd)
@@ -939,7 +1126,7 @@ void InkCanvas::cancel()
         }
     }
     m_current = {};
-    update();
+    refresh();
     Q_EMIT drawingChanged();
 }
 

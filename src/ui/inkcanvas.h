@@ -3,16 +3,22 @@
 // is active, turns pen/mouse/touch input into strokes. With tool "none" it ignores input so clicks reach the page.
 // The "lasso" tool selects strokes (draw around them, or click one); the selection can then be dragged, resized
 // from its corner handle, deleted, copied, cut and duplicated.
+// Rendering: the page's strokes live in a tile cache (InkTiles) shown as scene-graph textures, so scrolling and
+// zooming only move them. What changes from frame to frame (the stroke being drawn, the selection, the lasso, laser
+// trails, the eraser ring) is painted on a small overlay item on top.
 #pragma once
+#include "inktiles.h"
 #include "pagedocument.h"
 #include <QElapsedTimer>
 #include <QPointer>
-#include <QQuickPaintedItem>
+#include <QQuickItem>
 #include <optional>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
-class InkCanvas : public QQuickPaintedItem
+class InkOverlay;
+
+class InkCanvas : public QQuickItem
 {
     Q_OBJECT
     QML_ELEMENT
@@ -102,7 +108,8 @@ public:
     // pastes it (selected), next to where it was copied from if that's in view; returns false if none
     Q_INVOKABLE bool pasteInk();
 
-    void paint(QPainter *painter) override;
+    // the overlay item calls this: everything that isn't in the tiles
+    void paintOverlay(QPainter *painter);
     static void paintStroke(QPainter *p, const PageDocument::Stroke &s);
 
 Q_SIGNALS:
@@ -130,6 +137,10 @@ protected:
     void touchUngrabEvent() override;
     void hoverMoveEvent(QHoverEvent *e) override;
     void hoverLeaveEvent(QHoverEvent *e) override;
+    void updatePolish() override;
+    QSGNode *updatePaintNode(QSGNode *old, UpdatePaintNodeData *) override;
+    void geometryChange(const QRectF &newGeometry, const QRectF &oldGeometry) override;
+    void itemChange(ItemChange change, const ItemChangeData &value) override;
 
 private:
     void begin(const QPointF &viewPos, qreal pressure, qint64 time, const QString &device);
@@ -141,6 +152,17 @@ private:
     QPointF m_gestureCentre;
     qreal m_gestureSpan = 0;
     void updateInput();
+
+    // rendering
+    void refresh();                 // the strokes or the overlay may have changed
+    void updateOverlay(const QRect &rect = {});
+    bool overlayHasContent() const;
+    qreal devicePixelRatio() const;
+    InkOverlay *m_overlay = nullptr;
+    InkTiles m_tiles;
+    quint64 m_tilesGeneration = 0;  // bumps when the tiles are thrown away (new scale, new page)
+    QTimer m_zoomSettle;            // while zooming, the old tiles are stretched; repainted once the zoom rests
+    bool m_stats = false;           // DORMER_INK_STATS=1: log tile repaints
 
     QPointer<PageDocument> m_doc;
     QString m_tool = QStringLiteral("none");

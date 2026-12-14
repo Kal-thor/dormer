@@ -15,6 +15,7 @@ set(DORMER_CORE_SOURCES
     core/styledtext.cpp core/styledtext.h
     core/printout.cpp core/printout.h
     core/inkstyle.cpp core/inkstyle.h
+    core/inktiles.cpp core/inktiles.h
     core/onenoteimport.cpp core/onenoteimport.h
     core/nodelistmodel.cpp core/nodelistmodel.h
 )

@@ -12,6 +12,7 @@
 #include "storage.h"
 #include "ulid.h"
 #include "inkstyle.h"
+#include "inktiles.h"
 #include <QPainter>
 
 #include <QBuffer>
@@ -26,6 +27,8 @@
 #include <QTemporaryDir>
 #include <QTemporaryFile>
 #include <QTest>
+#include <QThreadPool>
+#include <QElapsedTimer>
 #include <QTextBlock>
 #include <QTextCursor>
 #include <QTextDocument>
@@ -61,6 +64,50 @@ static QByteArray tinyPdf(int pages)
     pdf += "trailer\n<< /Size " + QByteArray::number(objs.size() + 1) + " /Root 1 0 R >>\nstartxref\n"
            + QByteArray::number(xref) + "\n%%EOF\n";
     return pdf;
+}
+
+// ink tile cache test helpers
+static QImage inkReference(const QVector<PageDocument::Stroke> &strokes, const QRect &rect, qreal scale,
+                           const QStringList &hidden = {})
+{
+    QImage img(rect.size(), QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    p.setRenderHint(QPainter::Antialiasing, true);
+    p.translate(-rect.topLeft());
+    p.scale(scale, scale);
+    for (int pass = 0; pass < 2; ++pass)
+        for (const auto &s : strokes)
+            if ((s.tool == u"highlighter"_s) == (pass == 0) && !hidden.contains(s.id)) {
+                p.save();
+                InkStyle::paintStroke(&p, s);
+                p.restore();
+            }
+    return img;
+}
+static QImage inkComposite(const InkTiles &tiles, const QRect &rect)
+{
+    QImage img(rect.size(), QImage::Format_ARGB32_Premultiplied);
+    img.fill(Qt::transparent);
+    QPainter p(&img);
+    p.setCompositionMode(QPainter::CompositionMode_Source);
+    for (auto it = tiles.tiles().cbegin(); it != tiles.tiles().cend(); ++it)
+        if (!it->empty)
+            p.drawImage(InkTiles::tileRect(it.key()).topLeft() - rect.topLeft(), it->image);
+    return img;
+}
+static int inkDiff(const QImage &a, const QImage &b)
+{
+    int bad = 0;
+    for (int y = 0; y < a.height(); ++y) {
+        const QRgb *ra = reinterpret_cast<const QRgb *>(a.constScanLine(y));
+        const QRgb *rb = reinterpret_cast<const QRgb *>(b.constScanLine(y));
+        for (int x = 0; x < a.width(); ++x)
+            if (std::abs(qRed(ra[x]) - qRed(rb[x])) > 2 || std::abs(qGreen(ra[x]) - qGreen(rb[x])) > 2
+                || std::abs(qBlue(ra[x]) - qBlue(rb[x])) > 2 || std::abs(qAlpha(ra[x]) - qAlpha(rb[x])) > 2)
+                ++bad;
+    }
+    return bad;
 }
 
 class TestStorage : public QObject
@@ -395,6 +442,188 @@ private Q_SLOTS:
         const QString trashed = lib.trashItems().first().toMap().value(u"path"_s).toString();
         QVERIFY(lib.deleteFromTrash(trashed));
         QVERIFY(!QFile::exists(trashed));
+    }
+
+    // the ink layer's tile cache: tiles look exactly like painting the page in one go, and a change repaints only
+    // the tiles under it
+    void inkTiles()
+    {
+        QVector<PageDocument::Stroke> strokes;
+        int ids = 0;
+        const auto add = [&](const QString &tool, const QString &color, const QString &effect, qreal width,
+                             QVector<float> pts) {
+            PageDocument::Stroke s;
+            s.id = u"s%1"_s.arg(ids++);
+            s.tool = tool;
+            s.color = QColor(color);
+            s.effect = effect;
+            s.width = width;
+            s.pts = pts;
+            s.updateBounds();
+            strokes << s;
+        };
+        // strokes crossing tile edges, every kind of pen
+        add(u"pen"_s, u"#202020"_s, {}, 2.5, {20, 30, 0.4f, 0, 140, 90, 0.9f, 16, 260, 60, 0.6f, 33, 330, 150, 0.8f, 50});
+        add(u"highlighter"_s, u"#ffe100"_s, {}, 18, {10, 80, 0.5f, 0, 300, 85, 0.5f, 30});
+        add(u"pencil"_s, u"#3a3a3a"_s, {}, 4, {150, 10, 0.5f, 0, 160, 200, 0.7f, 20, 170, 300, 0.9f, 40});
+        add(u"pen"_s, u"#5a2ab0"_s, u"galaxy"_s, 8, {200, 200, 0.8f, 0, 320, 230, 0.8f, 20, 420, 180, 0.6f, 40});
+        add(u"fountain"_s, u"#1040a0"_s, {}, 6, {50, 250, 0.5f, 0, 120, 330, 0.9f, 20, 220, 310, 0.7f, 40});
+        add(u"brush"_s, u"#c02020"_s, u"rainbow"_s, 7, {300, 20, 0.3f, 0, 380, 60, 0.9f, 25, 460, 40, 0.5f, 50});
+        add(u"pen"_s, u"#2e6fd8"_s, {}, 5, {420, 330, 0.6f, 0}); // a dot
+        add(u"highlighter"_s, u"#ff4fa0"_s, u"lava"_s, 14, {400, 300, 0.5f, 0, 470, 120, 0.5f, 30});
+
+        const qreal scale = 1.75; // zoom 1.75 on a 1× screen, or 0.875 on a 2× one
+        const QRect area(0, 0, 5 * InkTiles::Size, 4 * InkTiles::Size);
+        InkTiles tiles;
+        tiles.setScale(scale);
+        QVERIFY(!tiles.sync(strokes).isNull());
+        tiles.prepare(area);
+        QCOMPARE(tiles.paintedCount(), 20);
+        QCOMPARE(inkDiff(inkComposite(tiles, area), inkReference(strokes, area, scale)), 0);
+        // tiles without ink hold no picture
+        int empty = 0;
+        for (const auto &t : tiles.tiles())
+            if (t.empty) {
+                QVERIFY(t.image.isNull());
+                ++empty;
+            }
+        QVERIFY(empty > 0 && empty < 20);
+
+        // the same strokes again (an unrelated save, a sync reload): nothing to repaint
+        QVERIFY(tiles.sync(strokes).isNull());
+        const QVector<PageDocument::Stroke> copy = [&] { auto c = strokes; c.detach(); for (auto &s : c) s.pts.detach(); return c; }();
+        QVERIFY(tiles.sync(copy).isNull());
+        tiles.prepare(area);
+        QCOMPARE(tiles.paintedCount(), 20);
+
+        // recolour the dot: only the tile under it is repainted, and it looks right
+        strokes[6].color = QColor(u"#20a040"_s);
+        QVERIFY(!tiles.sync(strokes).isNull());
+        tiles.prepare(area);
+        QCOMPARE(tiles.paintedCount(), 21);
+        QCOMPARE(inkDiff(inkComposite(tiles, area), inkReference(strokes, area, scale)), 0);
+
+        // moving a point of the pen stroke repaints what it covered before and after
+        strokes[0].pts[5] = 120;
+        strokes[0].updateBounds();
+        tiles.sync(strokes);
+        tiles.prepare(area);
+        QVERIFY(tiles.paintedCount() > 21 && tiles.paintedCount() < 21 + 20);
+        QCOMPARE(inkDiff(inkComposite(tiles, area), inkReference(strokes, area, scale)), 0);
+
+        // a hidden (lasso-selected) stroke leaves the tiles, and comes back when shown again
+        const int before = tiles.paintedCount();
+        tiles.sync(strokes, {u"s3"_s});
+        tiles.prepare(area);
+        QVERIFY(tiles.paintedCount() > before);
+        QCOMPARE(inkDiff(inkComposite(tiles, area), inkReference(strokes, area, scale, {u"s3"_s})), 0);
+        tiles.sync(strokes);
+        tiles.prepare(area);
+        QCOMPARE(inkDiff(inkComposite(tiles, area), inkReference(strokes, area, scale)), 0);
+
+        // drawing: a new pen stroke on top is painted onto the tiles it crosses, no tile is painted from scratch
+        int painted = tiles.paintedCount();
+        add(u"pen"_s, u"#e03030"_s, {}, 3, {30, 20, 0.5f, 0, 200, 260, 0.9f, 20, 380, 120, 0.7f, 40});
+        add(u"pencil"_s, u"#303030"_s, {}, 5, {250, 250, 0.5f, 0, 260, 400, 0.9f, 20});
+        tiles.sync(strokes);
+        QVERIFY(tiles.addedCount() >= 3);
+        tiles.prepare(area);
+        QCOMPARE(tiles.paintedCount(), painted);
+        QCOMPARE(inkDiff(inkComposite(tiles, area), inkReference(strokes, area, scale)), 0);
+        // a highlighter goes under the pens, so its tiles are painted again
+        add(u"highlighter"_s, u"#80ff80"_s, {}, 16, {20, 40, 0.5f, 0, 300, 50, 0.5f, 20});
+        tiles.sync(strokes);
+        tiles.prepare(area);
+        QVERIFY(tiles.paintedCount() > painted);
+        QCOMPARE(inkDiff(inkComposite(tiles, area), inkReference(strokes, area, scale)), 0);
+
+        // removed and added strokes
+        strokes.removeAt(4);
+        add(u"pen"_s, u"#000000"_s, {}, 3, {1000, 900, 0.5f, 0, 1100, 950, 0.5f, 20}); // beyond the area: no tile there yet
+        tiles.sync(strokes);
+        tiles.prepare(area);
+        QCOMPARE(inkDiff(inkComposite(tiles, area), inkReference(strokes, area, scale)), 0);
+
+        // background: tiles land on the context's thread; one invalidated meanwhile is dropped and asked for again
+        QObject context;
+        int landed = 0;
+        InkTiles bg;
+        bg.setBackground(&context, [&] { ++landed; });
+        bg.setScale(scale);
+        bg.sync(strokes);
+        QVERIFY(!bg.prefetch(area, area.center()));
+        strokes[0].color = QColor(u"#0000ff"_s);
+        bg.sync(strokes); // tiles under stroke 0 are now newer than their jobs
+        QVERIFY(bg.waitForBackground());
+        QCoreApplication::processEvents();
+        QVERIFY(landed > 0 && landed < 20);
+        QVERIFY(!bg.prefetch(area, area.center())); // the outdated ones again
+        QVERIFY(bg.waitForBackground());
+        QCoreApplication::processEvents();
+        QVERIFY(bg.prefetch(area, area.center())); // all ready
+        QCOMPARE(inkDiff(inkComposite(bg, area), inkReference(strokes, area, scale)), 0);
+
+        // a new scale drops every tile; evicting keeps only what's near the view
+        tiles.setScale(1);
+        QCOMPARE(tiles.tiles().size(), 0);
+        tiles.prepare(area);
+        tiles.evict(QRect(0, 0, 10, 10));
+        QCOMPARE(tiles.tiles().size(), 1);
+        tiles.prepare(area);
+        tiles.evict(area, 2); // at most two pictures: the ones nearest the middle stay
+        int pictures = 0;
+        for (const auto &t : tiles.tiles())
+            pictures += t.image.isNull() ? 0 : 1;
+        QCOMPARE(pictures, 2);
+    }
+
+    // DORMER_INK_BENCH=<page.ink.jsonl>: how long painting a screenful takes, straight vs in tiles (prints, never fails)
+    void inkTilesBench()
+    {
+        const QString file = qEnvironmentVariable("DORMER_INK_BENCH");
+        if (file.isEmpty())
+            QSKIP("set DORMER_INK_BENCH to an .ink.jsonl file");
+        QFile f(file);
+        QVERIFY(f.open(QIODevice::ReadOnly));
+        QVector<PageDocument::Stroke> strokes;
+        for (const QByteArray &line : f.readAll().split('\n'))
+            if (!line.trimmed().isEmpty())
+                strokes << PageDocument::strokeFromJson(QJsonDocument::fromJson(line).object());
+        const QRect view(0, 300, 1000, 1000);
+        QElapsedTimer t;
+        t.start();
+        inkReference(strokes, view, 1);
+        const qint64 straight = t.restart();
+        for (int threads : {1, QThread::idealThreadCount()}) {
+            QThreadPool::globalInstance()->setMaxThreadCount(threads);
+            InkTiles tiles;
+            tiles.setScale(1);
+            t.restart();
+            tiles.sync(strokes);
+            const qint64 sync = t.restart();
+            tiles.prepare(view);
+            qInfo("%lld strokes: straight %lld ms; tiles on %d threads: sync %lld ms, %d tiles %lld ms", qlonglong(strokes.size()),
+                  straight, threads, sync, tiles.paintedCount(), t.elapsed());
+        }
+        // per kind of pen
+        QMap<QString, QVector<PageDocument::Stroke>> kinds;
+        for (const auto &s : strokes)
+            kinds[s.tool + u'/' + s.effect] << s;
+        for (auto it = kinds.cbegin(); it != kinds.cend(); ++it) {
+            t.restart();
+            const QImage img = inkReference(*it, view, 1);
+            qInfo("  %s: %lld strokes, %lld ms", qPrintable(it.key()), qlonglong(it->size()), t.elapsed());
+            // DORMER_INK_DUMP=<dir>: keep each kind's picture, or compare with the one kept there before
+            if (const QString dump = qEnvironmentVariable("DORMER_INK_DUMP"); !dump.isEmpty()) {
+                const QString name = dump + u'/' + QString(it.key()).replace(u'/', u'_') + u".png"_s;
+                if (QFile::exists(name)) {
+                    const QImage before = QImage(name).convertToFormat(QImage::Format_ARGB32_Premultiplied);
+                    qInfo("    differs from before in %d of %d pixels", inkDiff(before, img), int(img.width() * img.height()));
+                } else {
+                    img.save(name);
+                }
+            }
+        }
     }
 
     // pen gallery inks: pencil and effects in the format, restyling, and how they render

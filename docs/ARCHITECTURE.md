@@ -17,7 +17,7 @@
 |---|---|---|
 | UI | Qt 6 Quick + **Kirigami** (QML), kirigami-addons | org.kde.desktop style on desktop, org.kde.breeze on Android. |
 | Core | **C++20, Qt Core/Gui/Sql** | No KIO, D-Bus or Plasma APIs, so it stays portable. |
-| Ink | C++ `QQuickPaintedItem` (viewport-sized) | Pen input through QML pointer handlers (pressure, eraser end). |
+| Ink | C++ `QQuickItem`: tile cache (`InkTiles`, QPainter → scene-graph textures) plus a small painted overlay for the live stroke and selection | Pen input through QML pointer handlers (pressure, eraser end). |
 | Search | SQLite FTS5 via Qt SQL | Cache in the user cache dir, rebuilt from the files. |
 | Spelling | KF6 Sonnet (optional) | Hunspell/Aspell dictionaries. |
 | File printouts | Qt PDF (optional) | PDF pages become pictures plus searchable text. |
@@ -40,13 +40,15 @@ src/
     tags.*               OneNote-style paragraph tags (leading emoji)
     styledtext.*         colours, highlight, underline, font, size, alignment on top of Markdown
     printout.*           PDF pages as pictures
+    inkstyle.*           how ink looks (pens, pencils, effects, laser), QPainter only
+    inktiles.*           ink tile cache: strokes rasterised once per tile, repainted only where they change
     onenoteimport.*      runs dormer-import and moves the result into the library
   ui/                    QML helpers that need C++
     textbridge.*         Markdown <-> QTextDocument for TextEdit
     textformatter.*      headings, lists, checklists, character formats, tags, links
     findhighlighter.*    display-only find highlights and spelling underlines
     spelling.*           Sonnet speller singleton
-    inkcanvas.*          ink layer
+    inkcanvas.*          ink layer (tiles in the scene graph, overlay for what changes every frame)
     pagepattern.*        ruled / grid / dot page backgrounds
     linkhelper.*         links for QML and the clipboard
   qml/                   Main.qml (window, actions, layouts), PageCanvas, TextBox, ImageBox, TableBox,

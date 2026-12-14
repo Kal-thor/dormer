@@ -270,11 +270,33 @@ PageDocument::Stroke InkStyle::smoothed(const PageDocument::Stroke &s, qreal ste
 
 void InkStyle::paintStroke(QPainter *p, const PageDocument::Stroke &raw)
 {
-    const PageDocument::Stroke s = smoothed(raw);
+    paintSmoothed(p, smoothed(raw));
+}
+
+void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s)
+{
     const int n = s.pointCount();
     if (n == 0)
         return;
     const auto pt = [&](int i) { return QPointF(s.pts[i * 4], s.pts[i * 4 + 1]); };
+    // Pieces that can't touch the picture are skipped (a tile, or the dirty part of the view, is usually a small part
+    // of a long stroke): page coordinates that can show up, generously
+    QRectF view;
+    if (p->hasClipping()) {
+        view = p->clipBoundingRect();
+    } else if (p->device()) {
+        bool invertible = false;
+        const QTransform inv = p->transform().inverted(&invertible);
+        if (invertible)
+            view = inv.mapRect(QRectF(0, 0, p->device()->width(), p->device()->height()));
+    }
+    const auto shows = [&](const QPointF &a, const QPointF &b, qreal w) {
+        if (view.isNull())
+            return true;
+        const qreal m = w / 2 + 2;
+        return QRectF(std::min(a.x(), b.x()) - m, std::min(a.y(), b.y()) - m, std::abs(a.x() - b.x()) + 2 * m,
+                      std::abs(a.y() - b.y()) + 2 * m).intersects(view);
+    };
     const bool rainbow = s.effect == u"rainbow";
     const bool textured = isEffect(s.effect) || s.tool == u"pencil";
     if (textured)
@@ -342,6 +364,10 @@ void InkStyle::paintStroke(QPainter *p, const PageDocument::Stroke &raw)
                 area += quad[k].x() * quad[(k + 1) % 4].y() - quad[(k + 1) % 4].x() * quad[k].y();
             if (area < 0)
                 std::reverse(quad.begin(), quad.end());
+            if (!shows(pt(a), pt(c), s.width)) {
+                along += QLineF(pt(a), pt(c)).length();
+                continue;
+            }
             if (rainbow) {
                 along += QLineF(pt(a), pt(c)).length();
                 fill = QBrush(rainbowAt(along));
@@ -380,6 +406,8 @@ void InkStyle::paintStroke(QPainter *p, const PageDocument::Stroke &raw)
             const qreal dt = std::max<qreal>(1, s.pts[i * 4 + 3] - s.pts[(i - 1) * 4 + 3]);
             const qreal speed = (dist[i] - dist[i - 1]) / dt; // page px per ms
             const qreal pace = std::clamp(1.15 - speed * 0.12, 0.6, 1.1);
+            if (!shows(pt(i - 1), pt(i), s.width * 1.2))
+                continue;
             if (rainbow)
                 pen.setColor(rainbowAt(dist[i]));
             pen.setWidthF(std::max(0.4, pressureWidth(s.tool, s.width, (s.pts[(i - 1) * 4 + 2] + s.pts[i * 4 + 2]) / 2) * ends * pace));
@@ -399,10 +427,12 @@ void InkStyle::paintStroke(QPainter *p, const PageDocument::Stroke &raw)
     QPen pen(b, 1, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     qreal along = 0;
     for (int i = 1; i < n; ++i) {
-        if (rainbow) {
+        if (rainbow)
             along += QLineF(pt(i - 1), pt(i)).length();
+        if (!shows(pt(i - 1), pt(i), s.width))
+            continue;
+        if (rainbow)
             pen.setColor(rainbowAt(along));
-        }
         pen.setWidthF(pressureWidth(s.tool, s.width, (s.pts[(i - 1) * 4 + 2] + s.pts[i * 4 + 2]) / 2));
         p->setPen(pen);
         p->drawLine(pt(i - 1), pt(i));
