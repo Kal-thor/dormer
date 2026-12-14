@@ -274,13 +274,14 @@ QQC2.ToolBar {
     component EraserButton: QQC2.ToolButton {
         id: eb
         readonly property bool current: bar.tool === "eraser"
-        readonly property var mode: bar.canvas ? bar.canvas.eraserMode : null
+        readonly property bool area: bar.canvas !== null && bar.canvas.eraserArea
+        readonly property real size: bar.canvas ? bar.canvas.eraserSize : 8
         objectName: "ribbonEraser"
         focusPolicy: Qt.NoFocus
         checkable: true
         checked: current
         onToggled: checked = Qt.binding(() => eb.current)
-        readonly property string label: mode ? mode.label : i18n("Eraser")
+        readonly property string label: bar.canvas ? bar.canvas.eraserLabel : i18n("Eraser")
         Accessible.name: label
         readonly property string tip: label
         contentItem: Item {
@@ -296,8 +297,9 @@ QQC2.ToolBar {
             }
             // the area eraser's size, as a dot over the sleeve
             Rectangle {
-                visible: eb.mode !== null && eb.mode.key !== "stroke"
-                readonly property real d: eb.mode && eb.mode.key === "small" ? 4 : eb.mode && eb.mode.key === "medium" ? 7 : 10
+                visible: eb.area
+                // grows with the eraser: 3 px at the smallest, 11 px at the largest
+                readonly property real d: Math.round(3 + 8 * Math.sqrt((eb.size - 2) / 46))
                 width: d; height: d; radius: d / 2
                 x: Math.round(Kirigami.Units.gridUnit * 0.65 - d / 2)
                 y: Math.round(parent.height * 0.36 - d / 2)
@@ -315,35 +317,21 @@ QQC2.ToolBar {
         onClicked: {
             checked = Qt.binding(() => eb.current)
             if (eb.current)
-                eraserMenu.popup(eb, 0, eb.height)
+                bar.canvas.editEraser(eb)
             else
                 bar.toolPicked("eraser")
         }
         TapHandler {
             acceptedButtons: Qt.RightButton
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
-            onTapped: eraserMenu.popup(eb, 0, eb.height)
+            onTapped: bar.canvas.editEraser(eb)
         }
         TapHandler {
             acceptedDevices: PointerDevice.TouchScreen
-            onLongPressed: eraserMenu.popup(eb, 0, eb.height)
+            onLongPressed: bar.canvas.editEraser(eb)
         }
-        QQC2.Menu {
-            id: eraserMenu
-            Repeater {
-                model: bar.canvas ? bar.canvas.eraserModes : []
-                QQC2.MenuItem {
-                    required property var modelData
-                    objectName: "eraserMode-" + modelData.key
-                    text: modelData.label
-                    checkable: true
-                    checked: eb.mode !== null && eb.mode.key === modelData.key
-                    onTriggered: bar.canvas.setEraserMode(modelData.key)
-                }
-            }
-        }
-        QQC2.ToolTip.text: label + (eb.mode ? " · " + eb.mode.hint : "") + " (Ctrl+Alt+E)"
-                           + (eb.current ? "\n" + i18n("Click again for stroke or area erasing") : "")
+        QQC2.ToolTip.text: label + (bar.canvas ? " · " + bar.canvas.eraserHint : "") + " (Ctrl+Alt+E)"
+                           + (eb.current ? "\n" + i18n("Click again to change the eraser or its size") : "")
         QQC2.ToolTip.visible: hovered
         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
     }
@@ -924,8 +912,8 @@ QQC2.ToolBar {
                 }
                 QQC2.Label {
                     leftPadding: Kirigami.Units.largeSpacing
-                    text: bar.tool === "eraser" ? (bar.canvas && bar.canvas.eraserMode.key !== "stroke"
-                                                   ? i18n("Drag over ink to erase just that part")
+                    text: bar.tool === "eraser" ? (bar.canvas && bar.canvas.eraserArea
+                                                   ? i18n("Drag over ink to erase just that part · [ ] change the size")
                                                    : i18n("Drag over strokes to remove them"))
                         : bar.restyling ? i18n("Click a pen to give the selected ink its look · drag to move · knob rotates")
                         : bar.tool === "lasso" ? (bar.inkSel ? i18n("Drag to move · corner resizes · knob rotates · arrows nudge")

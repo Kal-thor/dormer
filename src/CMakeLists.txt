@@ -75,6 +75,7 @@ qt_add_qml_module(dormer
         qml/FormatBar.qml
         qml/SettingsPage.qml
         qml/PenEditor.qml
+        qml/EraserEditor.qml
     SOURCES
         ${DORMER_CORE_SOURCES}
         ui/textbridge.cpp ui/textbridge.h

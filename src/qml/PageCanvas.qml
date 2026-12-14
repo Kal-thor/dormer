@@ -112,19 +112,44 @@ Item {
         property string currentPen: "ink"
         property string lastPen: "ink"          // Ctrl+Alt+D
         property string lastHighlighter: "yellow" // Ctrl+Alt+H
-        property string eraserMode: "stroke"      // one of eraserModes
+        property string eraserMode: "stroke"      // stroke | area (small/medium/large from before read as area)
+        property real eraserSize: 8               // the area eraser's radius in page pixels
     }
-    // the eraser on the ribbon: whole strokes, or an area of ink in three sizes (radius in page pixels)
-    readonly property var eraserModes: [
-        { key: "stroke", label: i18n("Stroke Eraser"), hint: i18n("Removes whole strokes"), radius: 8 },
-        { key: "small", label: i18n("Small Eraser"), hint: i18n("Erases only the ink it passes over"), radius: 3 },
-        { key: "medium", label: i18n("Medium Eraser"), hint: i18n("Erases only the ink it passes over"), radius: 8 },
-        { key: "large", label: i18n("Large Eraser"), hint: i18n("Erases only the ink it passes over"), radius: 20 }
+    // the eraser on the ribbon: whole strokes, or the ink under a circle whose size you set (EraserEditor)
+    readonly property bool eraserArea: inkSettings.eraserMode !== "stroke"
+    readonly property real eraserMinSize: 2
+    readonly property real eraserMaxSize: 48
+    readonly property real eraserSize: Math.max(eraserMinSize, Math.min(eraserMaxSize, inkSettings.eraserSize))
+    readonly property var eraserPresets: [
+        { key: "small", label: i18n("Small"), size: 3 },
+        { key: "medium", label: i18n("Medium"), size: 8 },
+        { key: "large", label: i18n("Large"), size: 20 }
     ]
-    readonly property var eraserMode: eraserModes.find(m => m.key === inkSettings.eraserMode) || eraserModes[0]
-    function setEraserMode(key) {
-        inkSettings.eraserMode = key
+    readonly property string eraserLabel: eraserArea ? i18n("Area Eraser") : i18n("Stroke Eraser")
+    readonly property string eraserHint: eraserArea ? i18n("Erases only the ink it passes over, %1 px wide", Math.round(eraserSize * 2))
+                                                    : i18n("Removes whole strokes")
+    function setEraserArea(on) {
+        inkSettings.eraserMode = on ? "area" : "stroke"
         pickTool("eraser")
+    }
+    function setEraserSize(size) {
+        inkSettings.eraserSize = Math.max(eraserMinSize, Math.min(eraserMaxSize, Math.round(size)))
+        if (!eraserArea)
+            inkSettings.eraserMode = "area"
+    }
+    function editEraser(button) {
+        eraserEditor.openFor(button)
+    }
+    // [ and ] make the area eraser smaller or bigger while it's in hand
+    Shortcut {
+        sequence: "["
+        enabled: canvas.tool === "eraser" && canvas.eraserArea
+        onActivated: canvas.setEraserSize(canvas.eraserSize - Math.max(1, Math.round(canvas.eraserSize * 0.2)))
+    }
+    Shortcut {
+        sequence: "]"
+        enabled: canvas.tool === "eraser" && canvas.eraserArea
+        onActivated: canvas.setEraserSize(canvas.eraserSize + Math.max(1, Math.round(canvas.eraserSize * 0.2)))
     }
     readonly property var pens: {
         try {
@@ -1432,8 +1457,8 @@ Item {
         color: canvas.inkColor
         penWidth: canvas.currentPen.width
         effect: canvas.currentPen.effect || ""
-        eraserRadius: canvas.eraserMode.radius
-        eraseWholeStrokes: canvas.eraserMode.key === "stroke"
+        eraserRadius: canvas.eraserArea ? canvas.eraserSize : 8
+        eraseWholeStrokes: !canvas.eraserArea
         offsetX: flick.contentX
         offsetY: flick.contentY
         zoom: canvas.zoom
@@ -1492,6 +1517,10 @@ Item {
         onAccepted: canvas.updatePen(penId, { color: selectedColor.toString(), effect: "" })
     }
 
+    EraserEditor {
+        id: eraserEditor
+        canvas: canvas
+    }
     PenEditor {
         id: penEditor
         canvas: canvas
