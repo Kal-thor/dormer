@@ -946,6 +946,18 @@ void PageDocument::endErase()
     m_eraseChanged = false;
 }
 
+void PageDocument::cancelErase()
+{
+    if (!m_undo.isEmpty()) {
+        if (m_eraseChanged)
+            restore(m_undo.takeLast());
+        else
+            m_undo.removeLast();
+        Q_EMIT undoStateChanged();
+    }
+    m_eraseChanged = false;
+}
+
 // ---------------- ink selection ----------------
 QStringList PageDocument::strokesInPolygon(const QPolygonF &polygon) const
 {

@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "inkstyle.h"
+#include <algorithm>
 #include <QHash>
 #include <QImage>
 #include <QLinearGradient>
@@ -207,8 +208,9 @@ qreal InkStyle::pressureWidth(const QString &tool, qreal base, qreal p)
     return base * (0.3 + 0.7 * p);
 }
 
-void InkStyle::paintLaser(QPainter *p, const PageDocument::Stroke &s, qreal age0, qreal fadeAfter, qreal fadeFor)
+void InkStyle::paintLaser(QPainter *p, const PageDocument::Stroke &raw, qreal age0, qreal fadeAfter, qreal fadeFor)
 {
+    const PageDocument::Stroke s = smoothed(raw, 3);
     // a glowing trail whose tail fades: each point's age is age0 minus its own time
     const int n = s.pointCount();
     if (n == 0)
@@ -232,8 +234,43 @@ void InkStyle::paintLaser(QPainter *p, const PageDocument::Stroke &s, qreal age0
     p->restore();
 }
 
-void InkStyle::paintStroke(QPainter *p, const PageDocument::Stroke &s)
+PageDocument::Stroke InkStyle::smoothed(const PageDocument::Stroke &s, qreal step)
 {
+    // A curve through the recorded points (Catmull-Rom as cubic Béziers, with each tangent weighted by the lengths of
+    // the neighbouring segments so a short jitter next to a long run can't make the curve overshoot), sampled about
+    // every `step` page pixels. Pressure and time are interpolated along each segment. The saved points don't change.
+    const int n = s.pointCount();
+    if (n < 3)
+        return s;
+    const auto pt = [&](int i) { return QPointF(s.pts[std::clamp(i, 0, n - 1) * 4], s.pts[std::clamp(i, 0, n - 1) * 4 + 1]); };
+    PageDocument::Stroke out = s;
+    out.pts.clear();
+    out.pts.reserve(s.pts.size() * 3);
+    out.pts << s.pts[0] << s.pts[1] << s.pts[2] << s.pts[3];
+    for (int i = 0; i + 1 < n; ++i) {
+        const QPointF p0 = pt(i - 1), p1 = pt(i), p2 = pt(i + 1), p3 = pt(i + 2);
+        const qreal d01 = QLineF(p0, p1).length(), d12 = QLineF(p1, p2).length(), d23 = QLineF(p2, p3).length();
+        const int steps = std::clamp(int(std::ceil(d12 / step)), 1, 24);
+        if (steps == 1 || d12 < 1e-6) {
+            out.pts << s.pts[(i + 1) * 4] << s.pts[(i + 1) * 4 + 1] << s.pts[(i + 1) * 4 + 2] << s.pts[(i + 1) * 4 + 3];
+            continue;
+        }
+        const QPointF c1 = p1 + (p2 - p0) * (d01 + d12 > 0 ? d12 / (d01 + d12) : 0) / 3;
+        const QPointF c2 = p2 - (p3 - p1) * (d12 + d23 > 0 ? d12 / (d12 + d23) : 0) / 3;
+        for (int k = 1; k <= steps; ++k) {
+            const qreal t = qreal(k) / steps, u = 1 - t;
+            const QPointF q = u * u * u * p1 + 3 * u * u * t * c1 + 3 * u * t * t * c2 + t * t * t * p2;
+            const float pr = s.pts[i * 4 + 2] + (s.pts[(i + 1) * 4 + 2] - s.pts[i * 4 + 2]) * float(t);
+            const float tm = s.pts[i * 4 + 3] + (s.pts[(i + 1) * 4 + 3] - s.pts[i * 4 + 3]) * float(t);
+            out.pts << float(q.x()) << float(q.y()) << pr << tm;
+        }
+    }
+    return out;
+}
+
+void InkStyle::paintStroke(QPainter *p, const PageDocument::Stroke &raw)
+{
+    const PageDocument::Stroke s = smoothed(raw);
     const int n = s.pointCount();
     if (n == 0)
         return;
@@ -290,18 +327,36 @@ void InkStyle::paintStroke(QPainter *p, const PageDocument::Stroke &s)
             p->drawLine(pt(0) - half, pt(0) + half);
             return;
         }
+        // One filled outline for the whole stroke (each quad turned the same way round, so overlaps add up instead of
+        // cancelling): no antialiased seams between the many short segments of a smoothed stroke. Rainbow ink still
+        // goes quad by quad, since each has its own hue.
+        QPainterPath outline;
+        outline.setFillRule(Qt::WindingFill);
         for (int c = 1; c < n; ++c) {
             const int a = c - 1;
             const QPointF half0 = dir * (pressureWidth(s.tool, s.width, s.pts[a * 4 + 2]) / 2);
             const QPointF half1 = dir * (pressureWidth(s.tool, s.width, s.pts[c * 4 + 2]) / 2);
+            QPolygonF quad{pt(a) - half0, pt(a) + half0, pt(c) + half1, pt(c) - half1};
+            qreal area = 0;
+            for (int k = 0; k < 4; ++k)
+                area += quad[k].x() * quad[(k + 1) % 4].y() - quad[(k + 1) % 4].x() * quad[k].y();
+            if (area < 0)
+                std::reverse(quad.begin(), quad.end());
             if (rainbow) {
                 along += QLineF(pt(a), pt(c)).length();
                 fill = QBrush(rainbowAt(along));
+                p->setBrush(fill);
+                p->setPen(QPen(fill, 0.6));
+                p->drawPolygon(quad);
+                continue;
             }
-            const QPolygonF quad{pt(a) - half0, pt(a) + half0, pt(c) + half1, pt(c) - half1};
+            outline.addPolygon(quad);
+            outline.closeSubpath();
+        }
+        if (!rainbow) {
+            p->setPen(Qt::NoPen);
             p->setBrush(fill);
-            p->setPen(QPen(fill, 0.6));
-            p->drawPolygon(quad);
+            p->drawPath(outline);
         }
         return;
     }

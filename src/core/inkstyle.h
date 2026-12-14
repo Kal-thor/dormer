@@ -22,7 +22,9 @@ QBrush brush(const QString &tool, const QColor &color, const QString &effect, co
 QColor rainbowAt(qreal length);
 // width of a stroke segment drawn with this pressure (0–1)
 qreal pressureWidth(const QString &tool, qreal base, qreal pressure);
-void paintStroke(QPainter *p, const PageDocument::Stroke &s);
+void paintStroke(QPainter *p, const PageDocument::Stroke &s); // draws smoothed(s)
+// the stroke as drawn: a smooth curve through its points, sampled every `step` page pixels (rendering only)
+PageDocument::Stroke smoothed(const PageDocument::Stroke &s, qreal step = 1.5);
 // the laser pointer's trail (never saved): points older than fadeAfter ms fade out over fadeFor ms; `age0` is how long
 // ago (ms) the trail's first point was drawn
 void paintLaser(QPainter *p, const PageDocument::Stroke &s, qreal age0, qreal fadeAfter = 450, qreal fadeFor = 650);

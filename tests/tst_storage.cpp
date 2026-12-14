@@ -535,6 +535,29 @@ private Q_SLOTS:
         const int across = nibLine({40, 40}, {160, 160});
         const int along = nibLine({40, 160}, {160, 40});
         QVERIFY2(across > along * 3, qPrintable(u"%1 vs %2"_s.arg(across).arg(along)));
+        // strokes are drawn as a smooth curve: through every recorded point, denser, ends kept, no wild overshoot
+        {
+            PageDocument::Stroke zig;
+            zig.tool = u"pen"_s;
+            zig.width = 2;
+            for (int k = 0; k < 9; ++k)
+                zig.pts << float(k * 25) << float(k % 2 ? 40 : 0) << 0.5f << float(k * 10);
+            const PageDocument::Stroke sm = InkStyle::smoothed(zig);
+            QVERIFY(sm.pointCount() > zig.pointCount() * 5);
+            QCOMPARE(sm.pts.mid(0, 4), zig.pts.mid(0, 4));
+            QCOMPARE(sm.pts.mid(sm.pts.size() - 4), zig.pts.mid(zig.pts.size() - 4));
+            for (int k = 0; k < zig.pointCount(); ++k) {
+                bool hit = false;
+                for (int i = 0; i < sm.pointCount() && !hit; ++i)
+                    hit = qAbs(sm.pts[i * 4] - zig.pts[k * 4]) < 0.01 && qAbs(sm.pts[i * 4 + 1] - zig.pts[k * 4 + 1]) < 0.01;
+                QVERIFY2(hit, qPrintable(u"point %1 not on the curve"_s.arg(k)));
+            }
+            for (int i = 0; i < sm.pointCount(); ++i) {
+                QVERIFY(sm.pts[i * 4 + 1] > -8 && sm.pts[i * 4 + 1] < 48); // at most a little past the zigzag
+                QVERIFY(i == 0 || sm.pts[i * 4 + 3] >= sm.pts[(i - 1) * 4 + 3]); // time only goes forward
+            }
+            QCOMPARE(InkStyle::smoothed(PageDocument::Stroke()).pointCount(), 0);
+        }
         // highlighters stay see-through, effects included
         for (const QString &e : {QString(), u"galaxy"_s}) {
             const QImage hl = render(u"highlighter"_s, e, QColor(u"#ffe14d"_s));

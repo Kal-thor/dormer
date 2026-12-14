@@ -415,14 +415,14 @@ Item {
     // Zoom so the page point under (vx, vy) in the view stays put (default: top-left).
     function setZoom(z, vx, vy) {
         z = Math.max(zoomSteps[0], Math.min(zoomSteps[zoomSteps.length - 1], z))
-        if (Math.abs(z - zoom) < 0.001)
+        if (Math.abs(z - zoom) < 0.0001)
             return
         vx = vx === undefined ? 0 : vx
         vy = vy === undefined ? 0 : vy
         const px = (flick.contentX + vx) / zoom, py = (flick.contentY + vy) / zoom
-        zoom = z
-        flick.contentX = Math.max(0, px * z - vx)
-        flick.contentY = Math.max(0, py * z - vy)
+        zoom = z // contentWidth/Height follow at once (bindings)
+        flick.contentX = Math.max(0, Math.min(flick.contentWidth - flick.width, px * z - vx))
+        flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, py * z - vy))
     }
     function zoomStep(dir, vx, vy) {
         let i = 0
@@ -1470,6 +1470,13 @@ Item {
         onDrawingChanged: if (drawing && tool === "lasso") canvas.forceActiveFocus()
         onContextMenuRequested: (pos) => inkMenu.popup(ink, pos.x, pos.y)
         onObjectRectsNeeded: setObjectRects(canvas.objectRects())
+        // two fingers while drawing: pinch zooms around them, moving them pans
+        onViewGesture: (centre, pan, scale) => {
+            if (Math.abs(scale - 1) > 0.0005)
+                canvas.setZoom(canvas.zoom * scale, centre.x, centre.y)
+            flick.contentX = Math.max(0, Math.min(flick.contentWidth - flick.width, flick.contentX - pan.x))
+            flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, flick.contentY - pan.y))
+        }
         onAutoScrollRequested: (dx, dy) => {
             flick.contentX = Math.max(0, Math.min(flick.contentWidth - flick.width, flick.contentX + dx))
             flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, flick.contentY + dy))
@@ -1550,6 +1557,8 @@ Item {
         id: panner
         target: null
         acceptedButtons: Qt.MiddleButton
+        // a mouse thing only: on a touchscreen it would take over a finger drawing on the page
+        acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
         grabPermissions: PointerHandler.CanTakeOverFromAnything
         property point start
         onActiveChanged: if (active) start = Qt.point(flick.contentX, flick.contentY)
@@ -1572,6 +1581,8 @@ Item {
     }
     PinchHandler {
         target: null
+        // with a pen, eraser or lasso in hand the ink layer handles two fingers itself (pan + zoom, InkCanvas)
+        enabled: canvas.tool === "none" || canvas.readOnly
         property real startZoom: 1
         onActiveChanged: if (active) startZoom = canvas.zoom
         onActiveScaleChanged: if (active) canvas.setZoom(startZoom * activeScale, centroid.position.x - flick.x, centroid.position.y - flick.y)

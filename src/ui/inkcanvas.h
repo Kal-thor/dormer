@@ -116,6 +116,8 @@ Q_SIGNALS:
     void objectRectsNeeded();
     // while a selection (or the lasso line) is dragged near the edge: scroll the view by (dx, dy) view pixels
     void autoScrollRequested(qreal dx, qreal dy);
+    // two fingers on the page while drawing: move the view by `pan` (view pixels) and zoom by `scale` around `centre`
+    void viewGesture(QPointF centre, QPointF pan, qreal scale);
     // right-click on the selection (or on a stroke, which selects it first); pos in item coordinates
     void contextMenuRequested(const QPointF &pos);
 
@@ -125,6 +127,7 @@ protected:
     void mouseMoveEvent(QMouseEvent *e) override;
     void mouseReleaseEvent(QMouseEvent *e) override;
     void touchEvent(QTouchEvent *e) override;
+    void touchUngrabEvent() override;
     void hoverMoveEvent(QHoverEvent *e) override;
     void hoverLeaveEvent(QHoverEvent *e) override;
 
@@ -132,6 +135,11 @@ private:
     void begin(const QPointF &viewPos, qreal pressure, qint64 time, const QString &device);
     void extend(const QPointF &viewPos, qreal pressure, qint64 time);
     void finish();
+    void cancel(); // drops what the current gesture did (a second finger turned it into pan/zoom)
+    // two-finger pan/zoom: on until every finger is lifted, so lifting one doesn't start a stroke
+    bool m_gesture = false;
+    QPointF m_gestureCentre;
+    qreal m_gestureSpan = 0;
     void updateInput();
 
     QPointer<PageDocument> m_doc;

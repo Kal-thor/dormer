@@ -763,8 +763,11 @@ void InkCanvas::extend(const QPointF &viewPos, qreal pressure, qint64 time)
     if (QLineF(last, pos).length() < 0.75)
         return; // skip sub-pixel jitter
     m_current.pts << float(pos.x()) << float(pos.y()) << float(pressure) << float(time - m_t0);
-    const qreal w = (m_width + 2) * m_zoom;
-    update(QRectF(last * m_zoom - m_offset, pos * m_zoom - m_offset).normalized().adjusted(-w, -w, w, w).toAlignedRect());
+    // the new point also bends the curve of the segment before it (strokes are drawn smoothed)
+    const QPointF before = n > 1 ? QPointF(m_current.pts[(n - 2) * 4], m_current.pts[(n - 2) * 4 + 1]) : last;
+    QRectF dirty = QRectF(last, pos).normalized().united(QRectF(before, last).normalized());
+    const qreal w = (m_width * 1.5 + 3) * m_zoom;
+    update(QRectF(dirty.topLeft() * m_zoom - m_offset, dirty.size() * m_zoom).adjusted(-w, -w, w, w).toAlignedRect());
 }
 
 void InkCanvas::finish()
@@ -917,11 +920,79 @@ void InkCanvas::mouseReleaseEvent(QMouseEvent *e)
         updateCursor(e->position());
 }
 
+void InkCanvas::cancel()
+{
+    if (!m_active)
+        return;
+    m_active = false;
+    if (m_drag != Drag::None) {
+        m_drag = Drag::None;
+        m_scrollTimer.stop();
+        m_lasso.clear();
+        setPreview({}, 1);
+    } else if (m_tool == QLatin1String("eraser")) {
+        if (m_doc)
+            m_doc->cancelErase();
+        if (!m_toolBeforeEraser.isEmpty()) {
+            m_tool = m_toolBeforeEraser;
+            m_toolBeforeEraser.clear();
+        }
+    }
+    m_current = {};
+    update();
+    Q_EMIT drawingChanged();
+}
+
+void InkCanvas::touchUngrabEvent()
+{
+    // something else took the fingers (a menu, the window losing them): keep what was drawn so far
+    m_gesture = false;
+    m_gestureSpan = 0;
+    setKeepTouchGrab(false);
+    if (m_active && m_lastDevice == QLatin1String("touch"))
+        finish();
+}
+
 void InkCanvas::touchEvent(QTouchEvent *e)
 {
-    // One finger draws (two-finger pan/zoom comes with the mobile layout).
+    // One finger draws; two fingers pan and pinch-zoom the page (what was drawn since the first finger landed is
+    // dropped, so a slightly early finger leaves no dot). The gesture lasts until every finger is up.
     if (e->points().isEmpty() || m_tool == QLatin1String("none")) {
         e->ignore();
+        return;
+    }
+    // the fingers are ours until they lift: Kirigami's ColumnView would otherwise take a sideways move as a swipe
+    // between columns, and Flickables as a scroll
+    setKeepTouchGrab(e->type() != QEvent::TouchEnd && e->type() != QEvent::TouchCancel);
+    QList<QPointF> down;
+    for (const QEventPoint &p : e->points())
+        if (p.state() != QEventPoint::Released)
+            down << p.position();
+    if (down.size() >= 2 || (m_gesture && e->type() != QEvent::TouchEnd && e->type() != QEvent::TouchCancel)) {
+        if (down.size() < 2) { // one finger left after the pinch: wait for it to lift
+            m_gestureSpan = 0;
+            e->accept();
+            return;
+        }
+        const QPointF centre = (down[0] + down[1]) / 2;
+        const qreal span = QLineF(down[0], down[1]).length();
+        if (!m_gesture || m_gestureSpan <= 0) {
+            if (!m_gesture)
+                cancel();
+            m_gesture = true;
+        } else {
+            const qreal scale = m_gestureSpan > 1 && span > 1 ? span / m_gestureSpan : 1.0;
+            Q_EMIT viewGesture(centre, centre - m_gestureCentre, scale);
+        }
+        m_gestureCentre = centre;
+        m_gestureSpan = span;
+        e->accept();
+        return;
+    }
+    if (m_gesture) { // the last finger of a pan/zoom lifted
+        m_gesture = false;
+        m_gestureSpan = 0;
+        e->accept();
         return;
     }
     const QEventPoint &pt = e->points().first();

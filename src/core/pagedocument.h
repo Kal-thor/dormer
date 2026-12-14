@@ -176,6 +176,7 @@ public:
     bool eraseAt(const QPointF &pagePos, qreal radius);       // removes every stroke it touches
     bool eraseAreaAt(const QPointF &pagePos, qreal radius);   // cuts away only the ink under the circle
     void endErase();
+    void cancelErase(); // puts back what this erase gesture removed, leaving no undo step
     // ---- ink selection (lasso) ----
     // Strokes mostly inside the closed polygon (page coordinates): at least 60 % of their points.
     QStringList strokesInPolygon(const QPolygonF &polygon) const;
