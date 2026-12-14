@@ -123,14 +123,44 @@ void PenIcon::paint(QPainter *p)
         return;
     }
     if (m_kind == u"eraser") {
-        // a block eraser standing on its worn end: a sleeve in a lighter shade of its colour, a collar band, and the
-        // rubber in the colour itself, slanted where it has been used
-        band(0.16, 0.84, 0.16);
-        tint({P(0.16, 0.16), P(0.84, 0.16), P(0.84, 0.56), P(0.16, 0.56)});
-        poly({P(0.16, 0.56), P(0.84, 0.56), P(0.84, 0.82), P(0.16, 0.98)}, ink);
-        // a shine line down the sleeve
-        p->setPen(QPen(QColor(255, 255, 255, 150), std::max<qreal>(1, W * 0.06), Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(P(0.3, 0.24), P(0.3, 0.5));
+        // a chunky block eraser lying at a slant, unlike the slim upright pens: rubber in its colour on the left, a blue
+        // paper sleeve on the right, and a darker edge underneath for depth
+        const qreal S = std::min(w, h) - 2;
+        const QPointF centre(w / 2, h / 2);
+        const qreal bw = S * 0.92, bh = S * 0.5, depth = S * 0.1, r = S * 0.08;
+        p->save();
+        p->translate(centre);
+        p->rotate(-28);
+        const QRectF top(-bw / 2, -bh / 2 - depth / 2, bw, bh), side = top.translated(0, depth);
+        // the edge below
+        QPainterPath under;
+        under.addRoundedRect(side, r, r);
+        p->setPen(line);
+        p->setBrush(m_color.darker(150));
+        p->drawPath(under);
+        QPainterPath face;
+        face.addRoundedRect(top, r, r);
+        p->setBrush(inkBrush(top, 0.18));
+        p->drawPath(face);
+        // the sleeve over the right half, with its own darker edge
+        const qreal split = top.left() + bw * 0.48;
+        QPainterPath sleeveSide;
+        sleeveSide.addRect(QRectF(split, side.top(), side.right() - split - r * 0.3, side.height()));
+        p->setPen(Qt::NoPen);
+        p->setBrush(QColor(0x2f, 0x55, 0xa4));
+        p->drawPath(sleeveSide.intersected(under));
+        QPainterPath sleeve;
+        sleeve.addRect(QRectF(split, top.top(), top.right() - split, bh));
+        p->setBrush(QColor(0x4f, 0x7f, 0xd6));
+        p->drawPath(sleeve.intersected(face));
+        p->setPen(line);
+        p->setBrush(Qt::NoBrush);
+        p->drawPath(face);
+        p->drawLine(QPointF(split, top.top()), QPointF(split, side.bottom()));
+        // a shine along the top
+        p->setPen(QPen(QColor(255, 255, 255, 140), std::max<qreal>(1, S * 0.05), Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(QPointF(top.left() + r * 1.5, top.top() + bh * 0.25), QPointF(split - r, top.top() + bh * 0.25));
+        p->restore();
         return;
     }
     if (m_kind == u"laser") {

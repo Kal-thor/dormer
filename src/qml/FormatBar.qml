@@ -285,24 +285,25 @@ QQC2.ToolBar {
         Accessible.name: label
         readonly property string tip: label
         contentItem: Item {
-            implicitWidth: Math.round(Kirigami.Units.gridUnit * 1.3) + (eb.current ? Kirigami.Units.smallSpacing * 2 + 2 : 0)
+            implicitWidth: Math.round(Kirigami.Units.gridUnit * 1.75) + (eb.current ? Kirigami.Units.smallSpacing * 2 + 2 : 0)
             implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.75)
             PenIcon {
-                width: Math.round(Kirigami.Units.gridUnit * 1.3)
+                id: eraserIcon
+                width: Math.round(Kirigami.Units.gridUnit * 1.75)
                 height: parent.height
                 anchors.verticalCenter: parent.verticalCenter
                 kind: "eraser"
                 color: "#e8728c"
                 outline: Qt.alpha(Kirigami.Theme.textColor, 0.45)
             }
-            // the area eraser's size, as a dot over the sleeve
+            // the area eraser's size, as a dot on the rubber
             Rectangle {
                 visible: eb.area
                 // grows with the eraser: 3 px at the smallest, 11 px at the largest
                 readonly property real d: Math.round(3 + 8 * Math.sqrt((eb.size - 2) / 46))
                 width: d; height: d; radius: d / 2
-                x: Math.round(Kirigami.Units.gridUnit * 0.65 - d / 2)
-                y: Math.round(parent.height * 0.36 - d / 2)
+                x: Math.round(eraserIcon.width * 0.27 - d / 2)
+                y: Math.round(parent.height * 0.56 - d / 2)
                 color: "white"
                 border.color: Qt.rgba(0, 0, 0, 0.55)
             }
