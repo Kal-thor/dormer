@@ -14,6 +14,8 @@ PenIcon::PenIcon(QQuickItem *parent)
 {
     setAntialiasing(true);
     connect(this, &PenIcon::changed, this, [this] { update(); });
+    // the picture is a texture: at a fractional position it would be filtered (blurred) onto the screen
+    setSmooth(false);
 }
 
 QBrush PenIcon::inkBrush(const QRectF &area, qreal scale) const
@@ -78,13 +80,22 @@ void PenIcon::paint(QPainter *p)
 
     // icon: the tip end of the pen, upright and pointing down (like OneNote's pen gallery): a band in the ink at the
     // top, a body in a lighter shade of it, and the point in the ink
-    const qreal H = h - 2, W = std::min(w - 2, H * 0.78);
-    const qreal left = (w - W) / 2, top = 1;
-    const auto P = [&](qreal u, qreal v) { return QPointF(left + u * W, top + v * H); };
+    // Crisp at small sizes: whole-pixel geometry, and every point on a pixel centre so the 1 px outline covers one
+    // row/column of pixels instead of smearing half over two; the item itself sits on whole pixels (see the
+    // constructor). The outline is a darker shade of the ink, opaque, so it reads as an edge rather than a halo.
+    const qreal H = std::floor(h - 2), W = std::floor(std::min(w - 2, H * 0.78));
+    const qreal left = std::floor((w - W) / 2), top = 1;
+    const auto P = [&](qreal u, qreal v) {
+        return QPointF(std::floor(left + u * W) + 0.5, std::floor(top + v * H) + 0.5);
+    };
     const QRectF area(left, top, W, H);
     const QBrush ink = inkBrush(area, 0.18);
-    QPen line(m_outline.alpha() > 0 ? QColor(m_outline.red(), m_outline.green(), m_outline.blue(), std::min(255, m_outline.alpha() * 2)) : QColor(0, 0, 0, 160), 1);
-    line.setJoinStyle(Qt::RoundJoin);
+    const QColor base = InkStyle::isEffect(m_effect) ? InkStyle::baseColor(m_effect) : m_color;
+    QColor edgeColor = base.lightnessF() > 0.55 ? base.darker(185) : base.darker(140);
+    if (base.lightnessF() < 0.2)
+        edgeColor = m_outline.alpha() > 0 ? QColor(m_outline.red(), m_outline.green(), m_outline.blue()) : QColor(90, 90, 90);
+    QPen line(edgeColor, 1);
+    line.setJoinStyle(Qt::MiterJoin);
     const auto poly = [&](std::initializer_list<QPointF> pts, const QBrush &fill) {
         p->setPen(line);
         p->setBrush(fill);
