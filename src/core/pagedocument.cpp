@@ -845,6 +845,96 @@ bool PageDocument::eraseAt(const QPointF &pos, qreal radius)
     return removed;
 }
 
+bool PageDocument::eraseAreaAt(const QPointF &c, qreal radius)
+{
+    // Each touched stroke is cut where it enters and leaves the circle (widened by half the stroke's width, so no
+    // sliver of ink is left showing); the pieces outside replace it in the same place in the drawing order.
+    bool changed = false;
+    for (int i = int(m_strokes.size()) - 1; i >= 0; --i) {
+        const Stroke &s = m_strokes.at(i);
+        if (!s.bounds.adjusted(-radius, -radius, radius, radius).contains(c))
+            continue;
+        const qreal r = radius + s.width / 2;
+        const int n = s.pointCount();
+        const auto pt = [&](int k) { return QPointF(s.pts[k * 4], s.pts[k * 4 + 1]); };
+        const auto inside = [&](int k) { return QLineF(pt(k), c).length() < r; };
+        if (n == 1) {
+            if (inside(0)) {
+                m_strokes.removeAt(i);
+                changed = true;
+            }
+            continue;
+        }
+        QList<QVector<float>> pieces;
+        QVector<float> cur;
+        bool cut = false;
+        const auto add = [&](int k) { cur << s.pts[k * 4] << s.pts[k * 4 + 1] << s.pts[k * 4 + 2] << s.pts[k * 4 + 3]; };
+        const auto addAt = [&](int a, qreal t) {
+            for (int f = 0; f < 4; ++f)
+                cur << float(s.pts[a * 4 + f] + (s.pts[(a + 1) * 4 + f] - s.pts[a * 4 + f]) * t);
+        };
+        const auto endPiece = [&] {
+            qreal len = 0;
+            for (int k = 1; k < cur.size() / 4; ++k)
+                len += QLineF(cur[(k - 1) * 4], cur[(k - 1) * 4 + 1], cur[k * 4], cur[k * 4 + 1]).length();
+            if (cur.size() >= 8 && len >= 0.5)
+                pieces << cur;
+            cur.clear();
+        };
+        if (inside(0))
+            cut = true;
+        else
+            add(0);
+        for (int k = 0; k + 1 < n; ++k) {
+            const QPointF a = pt(k), d = pt(k + 1) - a, f = a - c;
+            const qreal A = QPointF::dotProduct(d, d), B = 2 * QPointF::dotProduct(f, d);
+            const qreal C = QPointF::dotProduct(f, f) - r * r;
+            const qreal disc = B * B - 4 * A * C;
+            if (A <= 1e-9 || disc <= 0) { // the segment misses the circle (or is a repeated point)
+                if (!inside(k + 1))
+                    add(k + 1);
+                continue;
+            }
+            const qreal root = std::sqrt(disc), t1 = (-B - root) / (2 * A), t2 = (-B + root) / (2 * A);
+            if (t2 <= 0 || t1 >= 1) {
+                add(k + 1);
+                continue;
+            }
+            cut = true;
+            if (t1 > 0) {
+                addAt(k, t1);
+                endPiece();
+            } else {
+                cur.clear(); // started inside
+            }
+            if (t2 < 1) {
+                addAt(k, t2);
+                add(k + 1);
+            }
+        }
+        if (!cut)
+            continue;
+        endPiece();
+        Stroke base = s;
+        m_strokes.removeAt(i);
+        for (int p = int(pieces.size()) - 1; p >= 0; --p) {
+            Stroke piece = base;
+            piece.id = Ulid::generate();
+            piece.pts = pieces[p];
+            piece.updateBounds();
+            m_strokes.insert(i, piece);
+        }
+        changed = true;
+    }
+    if (changed) {
+        m_eraseChanged = true;
+        m_inkDirty = true;
+        Q_EMIT strokesChanged();
+        markDirty();
+    }
+    return changed;
+}
+
 void PageDocument::endErase()
 {
     if (!m_eraseChanged && !m_undo.isEmpty()) {

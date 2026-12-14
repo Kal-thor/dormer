@@ -122,6 +122,17 @@ void PenIcon::paint(QPainter *p)
         poly({P(0.26, 0.64), P(0.74, 0.64), P(0.74, 0.8), P(0.26, 0.98)}, ink); // chisel
         return;
     }
+    if (m_kind == u"eraser") {
+        // a block eraser standing on its worn end: a sleeve in a lighter shade of its colour, a collar band, and the
+        // rubber in the colour itself, slanted where it has been used
+        band(0.16, 0.84, 0.16);
+        tint({P(0.16, 0.16), P(0.84, 0.16), P(0.84, 0.56), P(0.16, 0.56)});
+        poly({P(0.16, 0.56), P(0.84, 0.56), P(0.84, 0.82), P(0.16, 0.98)}, ink);
+        // a shine line down the sleeve
+        p->setPen(QPen(QColor(255, 255, 255, 150), std::max<qreal>(1, W * 0.06), Qt::SolidLine, Qt::RoundCap));
+        p->drawLine(P(0.3, 0.24), P(0.3, 0.5));
+        return;
+    }
     if (m_kind == u"laser") {
         QPainterPath dev;
         dev.addRoundedRect(QRectF(P(0.22, 0.02), P(0.78, 0.58)), W * 0.12, W * 0.12);

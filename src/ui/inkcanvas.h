@@ -8,6 +8,7 @@
 #include <QElapsedTimer>
 #include <QPointer>
 #include <QQuickPaintedItem>
+#include <optional>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 
@@ -34,6 +35,8 @@ class InkCanvas : public QQuickPaintedItem
     // "" or a pen effect (rainbow, galaxy, lava, …; see InkStyle)
     Q_PROPERTY(QString effect MEMBER m_effect NOTIFY styleChanged)
     Q_PROPERTY(qreal eraserRadius MEMBER m_eraserRadius NOTIFY styleChanged)
+    // true: the eraser removes whole strokes; false: it cuts away only the ink it passes over
+    Q_PROPERTY(bool eraseWholeStrokes MEMBER m_eraseWholeStrokes NOTIFY styleChanged)
     Q_PROPERTY(qreal offsetX READ offsetX WRITE setOffsetX NOTIFY offsetChanged)
     Q_PROPERTY(qreal offsetY READ offsetY WRITE setOffsetY NOTIFY offsetChanged)
     // page zoom (1 = 100 %); offsets are in zoomed (view) pixels, strokes in page pixels
@@ -123,6 +126,7 @@ protected:
     void mouseReleaseEvent(QMouseEvent *e) override;
     void touchEvent(QTouchEvent *e) override;
     void hoverMoveEvent(QHoverEvent *e) override;
+    void hoverLeaveEvent(QHoverEvent *e) override;
 
 private:
     void begin(const QPointF &viewPos, qreal pressure, qint64 time, const QString &device);
@@ -143,6 +147,10 @@ private:
     QTimer m_laserTimer;
     void laserTick();
     qreal m_eraserRadius = 8.0;
+    bool m_eraseWholeStrokes = true;
+    QPointF m_eraserPos;            // page coordinates of the last erase (for sweeping between events)
+    std::optional<QPointF> m_eraserRing; // view position of the area eraser's outline
+    void eraseTo(const QPointF &pagePos, bool first);
     QPointF m_offset;
     qreal m_zoom = 1.0;
     QPointF toPage(const QPointF &viewPos) const { return (viewPos + m_offset) / m_zoom; }

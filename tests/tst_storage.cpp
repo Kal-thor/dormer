@@ -581,6 +581,32 @@ private Q_SLOTS:
             QCOMPARE(doc.strokeCount(), 1);
             doc.undo(); // one undo step brings it back
             QCOMPARE(doc.strokeCount(), 2);
+            // the area eraser cuts the highlighter in two where it passes, keeping its look and order
+            const QString hlId = doc.strokes().at(1).id;
+            doc.beginErase();
+            QVERIFY(!doc.eraseAreaAt(QPointF(150, 260), 4)); // misses: 60 px below, wider than radius + width/2
+            QVERIFY(doc.eraseAreaAt(QPointF(150, 200), 4));
+            doc.endErase();
+            QCOMPARE(doc.strokeCount(), 3);
+            const PageDocument::Stroke &left = doc.strokes().at(1), &right = doc.strokes().at(2);
+            QCOMPARE(left.tool, u"highlighter"_s);
+            QCOMPARE(right.width, 18.0);
+            QVERIFY(left.id != hlId && right.id != left.id);
+            // cut 4 + 9 (half the width) either side of x = 150; times interpolated at the cut
+            QCOMPARE(left.pointCount(), 2);
+            QVERIFY(qAbs(left.pts[4] - 137) < 0.01 && qAbs(right.pts[0] - 163) < 0.01);
+            QVERIFY(qAbs(right.pts[3] - 40 * 153 / 290.0) < 0.01);
+            QVERIFY(left.bounds.right() < 160 && right.bounds.left() > 140); // bounds recomputed per piece
+            // the pen stroke (y 10..12) is untouched; erasing its whole length leaves nothing of it
+            doc.beginErase();
+            for (int x = 0; x <= 100; x += 2)
+                doc.eraseAreaAt(QPointF(x, 11), 3);
+            doc.endErase();
+            QCOMPARE(doc.strokeCount(), 2);
+            doc.undo();
+            doc.undo(); // one undo step per gesture
+            QCOMPARE(doc.strokeCount(), 2);
+            QCOMPARE(doc.strokes().at(1).id, hlId);
             // an erase gesture that hits nothing leaves no undo step
             const bool before = doc.canUndo();
             doc.beginErase();

@@ -173,7 +173,8 @@ public:
     void addStroke(Stroke stroke);
     // An erase gesture is one undo step: beginErase(), eraseAt() while moving, endErase().
     void beginErase();
-    bool eraseAt(const QPointF &pagePos, qreal radius);
+    bool eraseAt(const QPointF &pagePos, qreal radius);       // removes every stroke it touches
+    bool eraseAreaAt(const QPointF &pagePos, qreal radius);   // cuts away only the ink under the circle
     void endErase();
     // ---- ink selection (lasso) ----
     // Strokes mostly inside the closed polygon (page coordinates): at least 60 % of their points.

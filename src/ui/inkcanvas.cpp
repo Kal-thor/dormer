@@ -22,6 +22,7 @@ InkCanvas::InkCanvas(QQuickItem *parent)
     setOpaquePainting(false);
     m_scrollTimer.setInterval(16);
     connect(&m_scrollTimer, &QTimer::timeout, this, &InkCanvas::autoScrollTick);
+    connect(this, &InkCanvas::styleChanged, this, [this] { updateInput(); });
     m_clock.start();
     m_laserTimer.setInterval(16);
     connect(&m_laserTimer, &QTimer::timeout, this, &InkCanvas::laserTick);
@@ -82,9 +83,14 @@ void InkCanvas::updateInput()
     const bool lasso = m_tool == QLatin1String("lasso");
     setAcceptedMouseButtons(on ? (lasso ? Qt::LeftButton | Qt::RightButton : Qt::LeftButton) : Qt::NoButton);
     setAcceptTouchEvents(on);
-    setAcceptHoverEvents(lasso);
+    const bool eraser = m_tool == QLatin1String("eraser");
+    setAcceptHoverEvents(lasso || eraser);
+    if (!eraser && m_eraserRing) {
+        m_eraserRing.reset();
+        update();
+    }
     if (on)
-        setCursor(QCursor(m_tool == QLatin1String("eraser") ? Qt::PointingHandCursor : Qt::CrossCursor));
+        setCursor(QCursor(eraser ? (m_eraseWholeStrokes ? Qt::PointingHandCursor : Qt::CrossCursor) : Qt::CrossCursor));
     else
         unsetCursor();
 }
@@ -206,6 +212,19 @@ void InkCanvas::paint(QPainter *p)
         InkStyle::paintLaser(p, t.stroke, now - t.start, LaserFadeAfter, LaserFadeFor);
     if (m_active && m_current.tool == QLatin1String("laser"))
         InkStyle::paintLaser(p, m_current, now - m_laserStart, LaserFadeAfter, LaserFadeFor);
+    // the area eraser's outline, so you can see what it will cut
+    if (m_eraserRing && m_tool == QLatin1String("eraser") && !m_eraseWholeStrokes) {
+        p->save();
+        p->setTransform(base);
+        const QPointF centre = (*m_eraserRing + m_offset) / m_zoom;
+        p->setBrush(QColor(255, 255, 255, 60));
+        p->setPen(QPen(QColor(0, 0, 0, 150), 1.5 / m_zoom));
+        p->drawEllipse(centre, m_eraserRadius, m_eraserRadius);
+        p->setBrush(Qt::NoBrush);
+        p->setPen(QPen(QColor(255, 255, 255, 170), 0.8 / m_zoom));
+        p->drawEllipse(centre, m_eraserRadius - 1.2 / m_zoom, m_eraserRadius - 1.2 / m_zoom);
+        p->restore();
+    }
 
     // selection box, handle and the lasso line are drawn in view pixels
     p->resetTransform();
@@ -573,7 +592,39 @@ void InkCanvas::hoverMoveEvent(QHoverEvent *e)
 {
     if (m_tool == QLatin1String("lasso") && m_drag == Drag::None)
         updateCursor(e->position());
+    if (m_tool == QLatin1String("eraser") && !m_eraseWholeStrokes) {
+        m_eraserRing = e->position();
+        update();
+    }
     QQuickPaintedItem::hoverMoveEvent(e);
+}
+
+void InkCanvas::hoverLeaveEvent(QHoverEvent *e)
+{
+    if (m_eraserRing && !m_active) {
+        m_eraserRing.reset();
+        update();
+    }
+    QQuickPaintedItem::hoverLeaveEvent(e);
+}
+
+void InkCanvas::eraseTo(const QPointF &pos, bool first)
+{
+    if (!m_doc)
+        return;
+    if (m_eraseWholeStrokes) {
+        m_doc->eraseAt(pos, m_eraserRadius);
+    } else {
+        // sweep the circle from the last position, so a fast drag leaves no gaps
+        const QPointF from = first ? pos : m_eraserPos;
+        const qreal step = std::max<qreal>(0.5, m_eraserRadius * 0.5);
+        const int steps = std::max(1, int(std::ceil(QLineF(from, pos).length() / step)));
+        for (int i = first ? steps : 1; i <= steps; ++i)
+            m_doc->eraseAreaAt(from + (pos - from) * (qreal(i) / steps), m_eraserRadius);
+        m_eraserRing = pos * m_zoom - m_offset;
+        update();
+    }
+    m_eraserPos = pos;
 }
 
 // ---- input ----
@@ -605,7 +656,7 @@ void InkCanvas::begin(const QPointF &viewPos, qreal pressure, qint64 time, const
     }
     if (m_tool == QLatin1String("eraser")) {
         m_doc->beginErase();
-        m_doc->eraseAt(pos, m_eraserRadius);
+        eraseTo(pos, true);
     } else {
         m_current = {};
         m_current.tool = m_tool;
@@ -704,7 +755,7 @@ void InkCanvas::extend(const QPointF &viewPos, qreal pressure, qint64 time)
     }
     const QPointF pos = toPage(viewPos);
     if (m_tool == QLatin1String("eraser")) {
-        m_doc->eraseAt(pos, m_eraserRadius);
+        eraseTo(pos, false);
         return;
     }
     const int n = m_current.pointCount();

@@ -270,6 +270,83 @@ QQC2.ToolBar {
         QQC2.ToolTip.visible: hovered
         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
     }
+    // the eraser, drawn like the pens; clicking it again (or right-clicking) picks stroke or area erasing and the size
+    component EraserButton: QQC2.ToolButton {
+        id: eb
+        readonly property bool current: bar.tool === "eraser"
+        readonly property var mode: bar.canvas ? bar.canvas.eraserMode : null
+        objectName: "ribbonEraser"
+        focusPolicy: Qt.NoFocus
+        checkable: true
+        checked: current
+        onToggled: checked = Qt.binding(() => eb.current)
+        readonly property string label: mode ? mode.label : i18n("Eraser")
+        Accessible.name: label
+        readonly property string tip: label
+        contentItem: Item {
+            implicitWidth: Math.round(Kirigami.Units.gridUnit * 1.3) + (eb.current ? Kirigami.Units.smallSpacing * 2 + 2 : 0)
+            implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.75)
+            PenIcon {
+                width: Math.round(Kirigami.Units.gridUnit * 1.3)
+                height: parent.height
+                anchors.verticalCenter: parent.verticalCenter
+                kind: "eraser"
+                color: "#e8728c"
+                outline: Qt.alpha(Kirigami.Theme.textColor, 0.45)
+            }
+            // the area eraser's size, as a dot over the sleeve
+            Rectangle {
+                visible: eb.mode !== null && eb.mode.key !== "stroke"
+                readonly property real d: eb.mode && eb.mode.key === "small" ? 4 : eb.mode && eb.mode.key === "medium" ? 7 : 10
+                width: d; height: d; radius: d / 2
+                x: Math.round(Kirigami.Units.gridUnit * 0.65 - d / 2)
+                y: Math.round(parent.height * 0.36 - d / 2)
+                color: "white"
+                border.color: Qt.rgba(0, 0, 0, 0.55)
+            }
+            Kirigami.Icon {
+                visible: eb.current
+                source: Icons.get("arrow-down")
+                width: Kirigami.Units.iconSizes.small / 2 + 2
+                height: width
+                anchors { right: parent.right; bottom: parent.bottom }
+            }
+        }
+        onClicked: {
+            checked = Qt.binding(() => eb.current)
+            if (eb.current)
+                eraserMenu.popup(eb, 0, eb.height)
+            else
+                bar.toolPicked("eraser")
+        }
+        TapHandler {
+            acceptedButtons: Qt.RightButton
+            acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+            onTapped: eraserMenu.popup(eb, 0, eb.height)
+        }
+        TapHandler {
+            acceptedDevices: PointerDevice.TouchScreen
+            onLongPressed: eraserMenu.popup(eb, 0, eb.height)
+        }
+        QQC2.Menu {
+            id: eraserMenu
+            Repeater {
+                model: bar.canvas ? bar.canvas.eraserModes : []
+                QQC2.MenuItem {
+                    required property var modelData
+                    objectName: "eraserMode-" + modelData.key
+                    text: modelData.label
+                    checkable: true
+                    checked: eb.mode !== null && eb.mode.key === modelData.key
+                    onTriggered: bar.canvas.setEraserMode(modelData.key)
+                }
+            }
+        }
+        QQC2.ToolTip.text: label + (eb.mode ? " · " + eb.mode.hint : "") + " (Ctrl+Alt+E)"
+                           + (eb.current ? "\n" + i18n("Click again for stroke or area erasing") : "")
+        QQC2.ToolTip.visible: hovered
+        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+    }
     // a ribbon button: icon only by default, with a tooltip
     component Btn: QQC2.ToolButton {
         property string tip: text
@@ -776,12 +853,12 @@ QQC2.ToolBar {
                 }
             }
 
-            // Draw: Type, Lasso, Eraser, then the pen gallery (click the pen in hand to change it) and Add Pen
+            // Draw: Type, Lasso, then the pen gallery led by the eraser (click the pen in hand to change it) and Add Pen
             RibbonRow {
                 ToolChoice { key: "none"; icon.source: Icons.get("draw-text"); icon.color: "transparent"; text: i18n("Type"); tip: i18n("Type and select (Esc)") }
                 ToolChoice { key: "lasso"; icon.source: Icons.get("edit-select-lasso"); icon.color: "transparent"; text: i18n("Lasso"); tip: i18n("Lasso select (Ctrl+Alt+S): draw around ink, text or pictures (or click one), then drag, resize from the corner, or click a pen to restyle the ink") }
-                ToolChoice { key: "eraser"; icon.source: Icons.get("draw-eraser"); icon.color: "transparent"; text: i18n("Eraser"); tip: i18n("Stroke eraser (Ctrl+Alt+E); flipping a pen also erases") }
                 Sep {}
+                EraserButton {}
                 Repeater {
                     model: bar.pens
                     PenButton {}
@@ -847,7 +924,9 @@ QQC2.ToolBar {
                 }
                 QQC2.Label {
                     leftPadding: Kirigami.Units.largeSpacing
-                    text: bar.tool === "eraser" ? i18n("Drag over strokes to remove them")
+                    text: bar.tool === "eraser" ? (bar.canvas && bar.canvas.eraserMode.key !== "stroke"
+                                                   ? i18n("Drag over ink to erase just that part")
+                                                   : i18n("Drag over strokes to remove them"))
                         : bar.restyling ? i18n("Click a pen to give the selected ink its look · drag to move · knob rotates")
                         : bar.tool === "lasso" ? (bar.inkSel ? i18n("Drag to move · corner resizes · knob rotates · arrows nudge")
                                                              : i18n("Draw around ink, text or pictures to select them"))
