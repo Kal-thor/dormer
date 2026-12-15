@@ -1910,9 +1910,16 @@ Kirigami.ApplicationWindow {
             }
         ]
 
+        // The ribbon (owned by the canvas) sits here, across the whole window, under the notebook › section title.
+        Item {
+            id: ribbonHost
+            objectName: "ribbonHost"
+            anchors { left: parent.left; right: parent.right; top: parent.top }
+            height: canvas.ribbonOutside && canvas.ribbon.visible ? canvas.ribbon.height : 0
+        }
         Loader {
             id: layoutLoader
-            anchors.fill: parent
+            anchors { left: parent.left; right: parent.right; top: ribbonHost.bottom; bottom: parent.bottom }
             sourceComponent: root.focusMode ? focusLayout : root.compact ? phoneLayout : root.layoutComponent(settings.layout)
             onLoaded: if (item.select) item.select(root.currentIndex())
         }
@@ -1921,6 +1928,7 @@ Kirigami.ApplicationWindow {
         PageCanvas {
             id: canvas
             app: root
+            ribbonHost: ribbonHost
             document: history.open && history.file.length > 0 ? previewDoc : pageDoc
             topComponent: history.open && settings.historyStyle === "timeline" ? historyTimelineComp : null
             sideComponent: history.open && settings.historyStyle === "panel" ? historyPanelComp

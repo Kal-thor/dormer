@@ -1175,9 +1175,14 @@ Item {
 
     readonly property alias ribbon: formatBar
     readonly property bool ribbonAtBottom: app ? app.compact : false
-    readonly property Item ribbonTop: formatBar.visible && !ribbonAtBottom ? formatBar : null
+    // Desktop: the window gives the ribbon a slot of its own under the header, so it spans the window above the
+    // notebook and page panes (OneNote-like). The phone layout keeps it inside the canvas, at the bottom.
+    property Item ribbonHost: null
+    readonly property bool ribbonOutside: ribbonHost !== null && !ribbonAtBottom
+    readonly property Item ribbonTop: formatBar.visible && !ribbonAtBottom && !ribbonOutside ? formatBar : null
     FormatBar {
         id: formatBar
+        parent: canvas.ribbonOutside ? canvas.ribbonHost : canvas
         // phone layout: at the bottom, so it sits right above the on-screen keyboard
         anchors { left: parent.left; right: parent.right
                   top: canvas.ribbonAtBottom ? undefined : parent.top
