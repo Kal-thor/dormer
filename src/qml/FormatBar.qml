@@ -49,7 +49,9 @@ QQC2.ToolBar {
     readonly property bool inkTool: ["pen", "pencil", "fountain", "brush", "highlighter", "laser"].indexOf(tool) >= 0
     readonly property bool inkSel: canvas && canvas.inkLayer ? canvas.inkLayer.hasSelection : false
     // lasso holding strokes: a click on a pen gives them its look
-    readonly property bool restyling: tool === "lasso" && inkSel && canvas.inkLayer.selection.length > 0
+    readonly property bool restyling: (tool === "lasso" || tool === "none") && inkSel && canvas.inkLayer.selection.length > 0
+    // the selection's buttons (cut, copy, rotate…): with the lasso, or once Select or Type has picked something
+    readonly property bool selTools: tool === "lasso" || (tool === "none" && inkSel)
     // a click on a pen: take it up; on the pen in hand: edit it (OneNote-like); with a lasso of ink: restyle it
     function penClicked(id, button) {
         if (restyling)
@@ -846,7 +848,13 @@ QQC2.ToolBar {
 
             // Draw: Type, Lasso, then the pen gallery led by the eraser (click the pen in hand to change it) and Add Pen
             RibbonRow {
-                ToolChoice { key: "none"; icon.source: Icons.get("draw-text"); icon.color: "transparent"; text: i18n("Type"); tip: i18n("Type and select (Esc)") }
+                ToolChoice {
+                    key: "none"
+                    objectName: "ribbonSelectType"
+                    icon.source: Icons.get("edit-select-text"); icon.color: "transparent"
+                    text: i18n("Select or Type")
+                    tip: i18n("Select objects or type text (Esc): click to type, drag on the page to select ink and boxes, drag ink to move it")
+                }
                 ToolChoice { key: "lasso"; icon.source: Icons.get("edit-select-lasso"); icon.color: "transparent"; text: i18n("Lasso"); tip: i18n("Lasso select (Ctrl+Alt+S): draw around ink, text or pictures (or click one), then drag, resize from the corner, or click a pen to restyle the ink") }
                 Sep {}
                 EraserButton {}
@@ -871,45 +879,87 @@ QQC2.ToolBar {
                         }
                     }
                 }
-                Sep { visible: bar.tool === "lasso" }
                 Btn {
-                    visible: bar.tool === "lasso"
+                    id: shapesButton
+                    objectName: "ribbonShapes"
+                    readonly property var current: bar.canvas ? bar.canvas.shapes.find(s => s.key === bar.canvas.shape) || null : null
+                    icon.source: Icons.get(current ? current.icon : "draw-shapes"); icon.color: "transparent"
+                    text: current ? current.label : i18n("Shapes")
+                    tip: i18n("Shapes: lines, arrows, rectangles, ellipses… drawn with the pen in hand (Shift keeps them square, lines at 15° steps)")
+                    checkable: true
+                    checked: current !== null
+                    onClicked: {
+                        checked = Qt.binding(() => shapesButton.current !== null)
+                        shapesMenu.popup(shapesButton, 0, shapesButton.height)
+                    }
+                    QQC2.Menu {
+                        id: shapesMenu
+                        Repeater {
+                            model: bar.canvas ? bar.canvas.shapes : []
+                            QQC2.MenuItem {
+                                required property var modelData
+                                objectName: "shape-" + modelData.key
+                                text: modelData.label
+                                icon.source: Icons.get(modelData.icon); icon.color: "transparent"
+                                checkable: true
+                                checked: bar.canvas.shape === modelData.key
+                                onTriggered: bar.canvas.pickShape(modelData.key)
+                            }
+                        }
+                        QQC2.MenuSeparator {}
+                        QQC2.MenuItem {
+                            text: i18n("Keep Drawing Shapes")
+                            checkable: true
+                            checked: bar.canvas && bar.canvas.keepShape
+                            onTriggered: bar.canvas.setKeepShape(checked)
+                        }
+                        QQC2.MenuItem {
+                            text: i18n("Straighten Lines When Held")
+                            checkable: true
+                            checked: bar.canvas && bar.canvas.holdToStraighten
+                            onTriggered: bar.canvas.setHoldToStraighten(checked)
+                        }
+                    }
+                }
+                Sep { visible: bar.selTools }
+                Btn {
+                    visible: bar.selTools
                     enabled: bar.inkSel
                     icon.source: Icons.get("edit-cut"); icon.color: "transparent"; text: i18n("Cut Selection"); tip: i18n("Cut what the lasso selected (Ctrl+X)")
                     onClicked: bar.canvas.inkLayer.cutSelection()
                 }
                 Btn {
-                    visible: bar.tool === "lasso"
+                    visible: bar.selTools
                     enabled: bar.inkSel
                     icon.source: Icons.get("edit-copy"); icon.color: "transparent"; text: i18n("Copy Selection"); tip: i18n("Copy what the lasso selected (Ctrl+C)")
                     onClicked: bar.canvas.inkLayer.copySelection()
                 }
                 Btn {
-                    visible: bar.tool === "lasso"
+                    visible: bar.selTools
                     enabled: bar.inkSel
                     icon.source: Icons.get("edit-duplicate"); icon.color: "transparent"; text: i18n("Duplicate Selection"); tip: i18n("Duplicate what the lasso selected (Ctrl+D)")
                     onClicked: bar.canvas.inkLayer.duplicateSelection()
                 }
                 Btn {
-                    visible: bar.tool === "lasso"
+                    visible: bar.selTools
                     enabled: bar.inkSel
                     icon.source: Icons.get("object-rotate-left"); icon.color: "transparent"; text: i18n("Rotate Left"); tip: i18n("Turn the selection 90° to the left (drag the round handle to turn freely, Shift snaps to 15°)")
                     onClicked: bar.canvas.inkLayer.rotateSelection(-90)
                 }
                 Btn {
-                    visible: bar.tool === "lasso"
+                    visible: bar.selTools
                     enabled: bar.inkSel
                     icon.source: Icons.get("object-rotate-right"); icon.color: "transparent"; text: i18n("Rotate Right"); tip: i18n("Turn the selection 90° to the right")
                     onClicked: bar.canvas.inkLayer.rotateSelection(90)
                 }
                 Btn {
-                    visible: bar.tool === "lasso"
+                    visible: bar.selTools
                     enabled: bar.inkSel
                     icon.source: Icons.get("edit-delete"); icon.color: "transparent"; text: i18n("Delete Selection"); tip: i18n("Delete what the lasso selected (Delete)")
                     onClicked: bar.canvas.inkLayer.deleteSelection()
                 }
                 Btn {
-                    visible: bar.tool === "lasso"
+                    visible: bar.selTools
                     icon.source: Icons.get("edit-select-all"); icon.color: "transparent"; text: i18n("Select Everything"); tip: i18n("Select all ink, text, pictures and tables on the page (Ctrl+A)")
                     onClicked: bar.canvas.inkLayer.selectAll()
                 }
@@ -919,9 +969,11 @@ QQC2.ToolBar {
                                                    ? i18n("Drag over ink to erase just that part · [ ] change the size")
                                                    : i18n("Drag over strokes to remove them"))
                         : bar.restyling ? i18n("Click a pen to give the selected ink its look · drag to move · knob rotates")
+                        : shapesButton.current ? i18n("Drag to draw · Shift: square, round, or lines at 15°")
+                        : bar.tool === "none" ? i18n("Click to type · drag on the page to select · drag ink to move it")
                         : bar.tool === "lasso" ? (bar.inkSel ? i18n("Drag to move · corner resizes · knob rotates · arrows nudge")
                                                              : i18n("Draw around ink, text or pictures to select them"))
-                        : bar.inkTool ? i18n("Click the pen again to change its colour, thickness or effect")
+                        : bar.inkTool ? i18n("Click the pen again to change it · hold still at the end of a line to straighten it, or hold Shift")
                         : i18n("Pick a pen to draw")
                     opacity: 0.7
                 }

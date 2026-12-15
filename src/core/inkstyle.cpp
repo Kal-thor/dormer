@@ -234,13 +234,66 @@ void InkStyle::paintLaser(QPainter *p, const PageDocument::Stroke &raw, qreal ag
     p->restore();
 }
 
+QStringList InkStyle::shapes()
+{
+    return {u"line"_s, u"arrow"_s, u"double-arrow"_s, u"rectangle"_s, u"ellipse"_s, u"triangle"_s, u"diamond"_s};
+}
+
+QVector<QPointF> InkStyle::shapePoints(const QString &shape, QPointF a, QPointF b, bool constrain, qreal width)
+{
+    if (shape == u"line" || shape == u"arrow" || shape == u"double-arrow") {
+        if (constrain) { // 15° steps
+            const qreal len = QLineF(a, b).length();
+            const qreal ang = std::round(std::atan2(b.y() - a.y(), b.x() - a.x()) / (M_PI / 12)) * (M_PI / 12);
+            b = a + QPointF(std::cos(ang), std::sin(ang)) * len;
+        }
+        const qreal len = QLineF(a, b).length();
+        const qreal head = std::min(std::max<qreal>(10, width * 3.5), len * 0.45);
+        // the two barbs of a head at `tip`, pointing away from `from`
+        const auto barbs = [&](QPointF tip, QPointF from) {
+            const qreal ang = std::atan2(tip.y() - from.y(), tip.x() - from.x());
+            const qreal spread = qDegreesToRadians(28.0);
+            return std::pair{tip - QPointF(std::cos(ang - spread), std::sin(ang - spread)) * head,
+                             tip - QPointF(std::cos(ang + spread), std::sin(ang + spread)) * head};
+        };
+        if (shape == u"line" || len < 1)
+            return {a, b};
+        const auto [b1, b2] = barbs(b, a);
+        if (shape == u"arrow")
+            return {a, b, b1, b, b2};
+        const auto [a1, a2] = barbs(a, b);
+        return {a1, a, a2, a, b, b1, b, b2};
+    }
+    if (constrain) { // square / circle
+        const qreal side = std::max(std::abs(b.x() - a.x()), std::abs(b.y() - a.y()));
+        b = a + QPointF(b.x() >= a.x() ? side : -side, b.y() >= a.y() ? side : -side);
+    }
+    const QRectF r = QRectF(a, b).normalized();
+    const QPointF c = r.center();
+    if (shape == u"ellipse") {
+        QVector<QPointF> pts;
+        const int n = std::clamp(int((r.width() + r.height()) / 4), 24, 120);
+        for (int i = 0; i <= n; ++i) {
+            const qreal t = 2 * M_PI * i / n - M_PI / 2; // starts at the top
+            pts << QPointF(c.x() + r.width() / 2 * std::cos(t), c.y() + r.height() / 2 * std::sin(t));
+        }
+        return pts;
+    }
+    if (shape == u"triangle")
+        return {QPointF(c.x(), r.top()), r.bottomRight(), r.bottomLeft(), QPointF(c.x(), r.top())};
+    if (shape == u"diamond")
+        return {QPointF(c.x(), r.top()), QPointF(r.right(), c.y()), QPointF(c.x(), r.bottom()), QPointF(r.left(), c.y()),
+                QPointF(c.x(), r.top())};
+    return {r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft(), r.topLeft()}; // rectangle
+}
+
 PageDocument::Stroke InkStyle::smoothed(const PageDocument::Stroke &s, qreal step)
 {
     // A curve through the recorded points (Catmull-Rom as cubic Béziers, with each tangent weighted by the lengths of
     // the neighbouring segments so a short jitter next to a long run can't make the curve overshoot), sampled about
     // every `step` page pixels. Pressure and time are interpolated along each segment. The saved points don't change.
     const int n = s.pointCount();
-    if (n < 3)
+    if (n < 3 || !s.shape.isEmpty()) // shapes keep their corners
         return s;
     const auto pt = [&](int i) { return QPointF(s.pts[std::clamp(i, 0, n - 1) * 4], s.pts[std::clamp(i, 0, n - 1) * 4 + 1]); };
     PageDocument::Stroke out = s;

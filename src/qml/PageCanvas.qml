@@ -115,6 +115,8 @@ Item {
         property string eraserMode: "stroke"      // stroke | area (small/medium/large from before read as area)
         property real eraserSize: 8               // the area eraser's radius in page pixels
         property string eraserLook: "pencil"      // the ribbon picture: pencil (a pencil's eraser end) | block
+        property bool keepShape: false            // after drawing a shape, keep drawing that shape (else back to freehand)
+        property bool holdToStraighten: true      // rest the pen at the end of a straight-ish stroke: a straight line
     }
     // the eraser on the ribbon: whole strokes, or the ink under a circle whose size you set (EraserEditor)
     readonly property bool eraserArea: inkSettings.eraserMode !== "stroke"
@@ -179,10 +181,36 @@ Item {
         if (drawTool)
             tool = defaultPens[0].type
     }
+    // ---- shapes, drawn with the pen in hand (InkStyle::shapes) ----
+    readonly property var shapes: [
+        { key: "line", label: i18n("Line"), icon: "draw-line" },
+        { key: "arrow", label: i18n("Arrow"), icon: "draw-arrow" },
+        { key: "double-arrow", label: i18n("Double Arrow"), icon: "draw-arrow-double" },
+        { key: "rectangle", label: i18n("Rectangle"), icon: "draw-rectangle" },
+        { key: "ellipse", label: i18n("Ellipse"), icon: "draw-ellipse" },
+        { key: "triangle", label: i18n("Triangle"), icon: "draw-triangle" },
+        { key: "diamond", label: i18n("Diamond"), icon: "draw-diamond" }
+    ]
+    property string shape: "" // "" = freehand
+    readonly property bool keepShape: inkSettings.keepShape
+    readonly property bool holdToStraighten: inkSettings.holdToStraighten
+    function setKeepShape(on) { inkSettings.keepShape = on }
+    function setHoldToStraighten(on) { inkSettings.holdToStraighten = on }
+    function pickShape(key) {
+        // shapes use the pen in hand; from Type, the eraser, the lasso or the laser, take up the last pen
+        if (!drawTool || tool === "laser") {
+            const p = penById(inkSettings.lastPen) || pens.find(q => q.type !== "highlighter" && q.type !== "laser")
+            if (p)
+                usePen(p.id)
+        }
+        shape = shape === key ? "" : key
+    }
+    onToolChanged: if (!drawTool || tool === "laser") shape = ""
     function usePen(id) {
         const p = penById(id)
         if (!p)
             return
+        shape = "" // a pen from the gallery draws freehand
         inkSettings.currentPen = id
         if (p.type === "highlighter")
             inkSettings.lastHighlighter = id
@@ -1267,11 +1295,35 @@ Item {
                 objectName: "pageBlank"
                 anchors.fill: parent
                 cursorShape: Qt.IBeamCursor
+                // Type tool (OneNote's "select objects or type text"): a click types, a drag selects ink and boxes
+                property point pressAt
+                property bool banding: false
                 onPressed: (mouse) => {
                     pageArea.forceActiveFocus()
                     canvas.lastClick = Qt.point(mouse.x, mouse.y)
+                    pressAt = Qt.point(mouse.x, mouse.y)
+                    banding = false
                 }
-                onClicked: (mouse) => canvas.startTextAt(mouse.x, mouse.y)
+                onPositionChanged: (mouse) => {
+                    if (!pressed || canvas.tool !== "none" || canvas.readOnly)
+                        return
+                    if (!banding && Math.hypot(mouse.x - pressAt.x, mouse.y - pressAt.y) * canvas.zoom < Qt.styleHints.startDragDistance)
+                        return
+                    banding = true
+                    ink.boxSelect(Qt.rect(Math.min(pressAt.x, mouse.x), Math.min(pressAt.y, mouse.y),
+                                          Math.abs(mouse.x - pressAt.x), Math.abs(mouse.y - pressAt.y)), false)
+                }
+                onReleased: (mouse) => {
+                    if (!banding)
+                        return
+                    ink.boxSelect(Qt.rect(Math.min(pressAt.x, mouse.x), Math.min(pressAt.y, mouse.y),
+                                          Math.abs(mouse.x - pressAt.x), Math.abs(mouse.y - pressAt.y)), true)
+                    canvas.forceActiveFocus() // Delete, arrows, Ctrl+C act on the selection
+                }
+                onClicked: (mouse) => {
+                    if (!banding)
+                        canvas.startTextAt(mouse.x, mouse.y)
+                }
             }
 
             ColumnLayout {
@@ -1462,6 +1514,9 @@ Item {
         effect: canvas.currentPen.effect || ""
         eraserRadius: canvas.eraserArea ? canvas.eraserSize : 8
         eraseWholeStrokes: !canvas.eraserArea
+        shape: canvas.drawTool ? canvas.shape : ""
+        holdToStraighten: canvas.holdToStraighten
+        onShapeDrawn: if (!canvas.keepShape) canvas.shape = ""
         offsetX: flick.contentX
         offsetY: flick.contentY
         zoom: canvas.zoom

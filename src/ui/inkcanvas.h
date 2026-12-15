@@ -43,6 +43,10 @@ class InkCanvas : public QQuickItem
     Q_PROPERTY(qreal eraserRadius MEMBER m_eraserRadius NOTIFY styleChanged)
     // true: the eraser removes whole strokes; false: it cuts away only the ink it passes over
     Q_PROPERTY(bool eraseWholeStrokes MEMBER m_eraseWholeStrokes NOTIFY styleChanged)
+    // a pen draws this shape (InkStyle::shapes()) instead of freehand; "" = freehand
+    Q_PROPERTY(QString shape MEMBER m_shape NOTIFY styleChanged)
+    // holding the pen still at the end of a roughly straight stroke turns it into a straight line
+    Q_PROPERTY(bool holdToStraighten MEMBER m_holdToStraighten NOTIFY styleChanged)
     Q_PROPERTY(qreal offsetX READ offsetX WRITE setOffsetX NOTIFY offsetChanged)
     Q_PROPERTY(qreal offsetY READ offsetY WRITE setOffsetY NOTIFY offsetChanged)
     // page zoom (1 = 100 %); offsets are in zoomed (view) pixels, strokes in page pixels
@@ -88,6 +92,9 @@ public:
     // QML answers objectRectsNeeded with this: [{id, x, y, w, h}] in page coordinates
     Q_INVOKABLE void setObjectRects(const QVariantList &rects);
     Q_INVOKABLE void select(const QStringList &ids, const QStringList &objectIds = {});
+    // Type tool: a rectangle dragged on the empty page (page coordinates) selects the ink and boxes in it;
+    // `done` = the mouse was released
+    Q_INVOKABLE void boxSelect(const QRectF &pageRect, bool done);
     // recolour the selected strokes / give the selected strokes made with `tool` a new width (one undo step each)
     Q_INVOKABLE void recolorSelection(const QColor &color);
     Q_INVOKABLE void rewidthSelection(qreal width, const QString &tool);
@@ -116,6 +123,7 @@ Q_SIGNALS:
     void documentChanged();
     void toolChanged();
     void styleChanged();
+    void shapeDrawn(); // a shape (not a straightened line) was added to the page
     void offsetChanged();
     void drawingChanged();
     void selectionChanged();
@@ -175,6 +183,18 @@ private:
     qint64 m_laserStart = 0;
     QElapsedTimer m_clock;
     QTimer m_laserTimer;
+    // shapes and straight lines
+    QString m_shape;
+    bool m_holdToStraighten = true;
+    QString m_drawShape;  // what the current stroke is being drawn as: "" freehand, a shape, or "line" (straightened)
+    QPointF m_shapeStart; // page coordinates
+    QPointF m_holdAnchor;
+    QTimer m_holdTimer;
+    void holdTimeout();
+    void setShapeEnd(const QPointF &pagePos);
+    bool startSelectDrag(const QPointF &viewPos); // Type tool: drag the selection / the stroke under the pointer
+    void selectInLasso(bool clickPicks);
+    bool m_clickClears = false; // Type tool: a click (no drag) on an existing selection lets go of it
     void laserTick();
     qreal m_eraserRadius = 8.0;
     bool m_eraseWholeStrokes = true;

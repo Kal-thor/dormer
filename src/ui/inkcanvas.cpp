@@ -54,6 +54,9 @@ InkCanvas::InkCanvas(QQuickItem *parent)
     m_clock.start();
     m_laserTimer.setInterval(16);
     connect(&m_laserTimer, &QTimer::timeout, this, &InkCanvas::laserTick);
+    m_holdTimer.setSingleShot(true);
+    m_holdTimer.setInterval(550);
+    connect(&m_holdTimer, &QTimer::timeout, this, &InkCanvas::holdTimeout);
     updateInput();
 }
 
@@ -100,7 +103,7 @@ void InkCanvas::setTool(const QString &tool)
         return;
     if (m_active)
         finish();
-    if (tool != QLatin1String("lasso"))
+    if (tool != QLatin1String("lasso") && tool != QLatin1String("none"))
         clearSelection();
     m_tool = tool;
     updateInput();
@@ -111,10 +114,11 @@ void InkCanvas::updateInput()
 {
     const bool on = m_tool != QLatin1String("none");
     const bool lasso = m_tool == QLatin1String("lasso");
-    setAcceptedMouseButtons(on ? (lasso ? Qt::LeftButton | Qt::RightButton : Qt::LeftButton) : Qt::NoButton);
+    // Type tool: the ink layer takes clicks on ink and on the selection only (the rest is passed on to the page)
+    setAcceptedMouseButtons(on && !lasso ? Qt::LeftButton : Qt::LeftButton | Qt::RightButton);
     setAcceptTouchEvents(on);
     const bool eraser = m_tool == QLatin1String("eraser");
-    setAcceptHoverEvents(lasso || eraser);
+    setAcceptHoverEvents(lasso || eraser || (!on && hasSelection()));
     if (!eraser && m_eraserRing) {
         m_eraserRing.reset();
         refresh();
@@ -516,6 +520,11 @@ void InkCanvas::setSelection(QStringList ids, QStringList objectIds)
         refresh();
         Q_EMIT selectionChanged();
     }
+    if (m_tool == QLatin1String("none")) {
+        setAcceptHoverEvents(hasSelection());
+        if (!hasSelection())
+            unsetCursor();
+    }
 }
 
 void InkCanvas::setPreview(const QTransform &transform, qreal scale)
@@ -771,13 +780,18 @@ void InkCanvas::updateCursor(const QPointF &viewPos)
     case Hit::Handle: setCursor(QCursor(Qt::SizeFDiagCursor)); break;
     case Hit::Rotate: setCursor(QCursor(Qt::OpenHandCursor)); break;
     case Hit::Inside: setCursor(QCursor(Qt::SizeAllCursor)); break;
-    default: setCursor(QCursor(Qt::CrossCursor)); break;
+    default:
+        if (m_tool == QLatin1String("none"))
+            unsetCursor(); // the page's own cursor (text, links) shows through
+        else
+            setCursor(QCursor(Qt::CrossCursor));
+        break;
     }
 }
 
 void InkCanvas::hoverMoveEvent(QHoverEvent *e)
 {
-    if (m_tool == QLatin1String("lasso") && m_drag == Drag::None)
+    if ((m_tool == QLatin1String("lasso") || m_tool == QLatin1String("none")) && m_drag == Drag::None)
         updateCursor(e->position());
     if (m_tool == QLatin1String("eraser") && !m_eraseWholeStrokes) {
         m_eraserRing = e->position();
@@ -851,6 +865,11 @@ void InkCanvas::begin(const QPointF &viewPos, qreal pressure, qint64 time, const
         m_current.width = m_width;
         m_current.effect = InkStyle::isEffect(m_effect) ? m_effect : QString();
         m_current.pts = {float(pos.x()), float(pos.y()), float(pressure), 0.f};
+        m_drawShape = m_shape;
+        m_shapeStart = pos;
+        m_holdAnchor = pos;
+        if (m_drawShape.isEmpty() && m_holdToStraighten)
+            m_holdTimer.start();
         if (m_tool == QLatin1String("laser")) {
             m_laserStart = m_clock.elapsed();
             m_laserTimer.start();
@@ -901,6 +920,138 @@ void InkCanvas::dragTo(const QPointF &viewPos)
     }
 }
 
+// a closed loop selects what's mostly inside it; with `clickPicks`, a click (or tiny loop) picks the stroke under it
+void InkCanvas::selectInLasso(bool clickPicks)
+{
+    if (!m_doc || m_lasso.isEmpty())
+        return;
+    refreshObjectRects();
+    const QRectF area = m_lasso.boundingRect();
+    if (std::max(area.width(), area.height()) * m_zoom > 6) {
+        QStringList objs;
+        for (auto it = m_objRects.cbegin(); it != m_objRects.cend(); ++it)
+            if (PageDocument::rectInPolygon(it.value(), m_lasso, m_objRot.value(it.key())))
+                objs << it.key();
+        setSelection(m_doc->strokesInPolygon(m_lasso), objs);
+    }
+    if (!hasSelection() && clickPicks) {
+        // a click: the stroke under it, else the box under it
+        const QPointF at = m_lasso.first();
+        const QString id = m_doc->strokeAt(at, 4 / m_zoom);
+        QString obj;
+        if (id.isEmpty())
+            for (auto it = m_objRects.cbegin(); it != m_objRects.cend(); ++it)
+                if (PageDocument::turnedRect(it.value(), m_objRot.value(it.key())).containsPoint(at, Qt::OddEvenFill))
+                    obj = it.key();
+        setSelection(id.isEmpty() ? QStringList() : QStringList{id}, obj.isEmpty() ? QStringList() : QStringList{obj});
+    }
+}
+
+void InkCanvas::boxSelect(const QRectF &pageRect, bool done)
+{
+    if (!m_doc || m_active)
+        return;
+    if (m_drag != Drag::Lasso) {
+        setSelection({}, {});
+        m_drag = Drag::Lasso;
+    }
+    m_lasso = QPolygonF(pageRect.normalized());
+    if (done) {
+        m_drag = Drag::None;
+        selectInLasso(false);
+        m_lasso.clear();
+        Q_EMIT drawingChanged();
+    }
+    refresh();
+}
+
+// Type tool: a press on the selection moves/resizes/rotates it; a press on ink (not over a box) selects that stroke
+// and moves it. Anything else isn't ours.
+bool InkCanvas::startSelectDrag(const QPointF &viewPos)
+{
+    if (!m_doc || !m_doc->isLoaded())
+        return false;
+    const QPointF pos = toPage(viewPos);
+    Hit hit = hitSelection(viewPos);
+    if (hit == Hit::Outside) {
+        const QString id = m_doc->strokeAt(pos, 4 / m_zoom);
+        refreshObjectRects();
+        bool overBox = false;
+        for (auto it = m_objRects.cbegin(); it != m_objRects.cend() && !overBox; ++it)
+            overBox = PageDocument::turnedRect(it.value(), m_objRot.value(it.key())).containsPoint(pos, Qt::OddEvenFill);
+        if (id.isEmpty() || overBox) {
+            if (hasSelection())
+                setSelection({}, {});
+            return false;
+        }
+        setSelection({id}, {});
+        hit = Hit::Inside;
+        m_clickClears = false;
+    } else {
+        m_clickClears = true;
+    }
+    m_active = true;
+    m_lastDevice = QStringLiteral("mouse");
+    m_dragStart = pos;
+    m_lastViewPos = viewPos;
+    setPreview({}, 1);
+    m_drag = hit == Hit::Rotate ? Drag::Rotate : hit == Hit::Handle ? Drag::Resize : Drag::Move;
+    if (m_drag == Drag::Rotate)
+        setCursor(QCursor(Qt::ClosedHandCursor));
+    refresh();
+    Q_EMIT drawingChanged();
+    return true;
+}
+
+void InkCanvas::setShapeEnd(const QPointF &pos)
+{
+    const qreal pressure = m_current.pts.size() >= 3 ? m_current.pts[2] : 0.6;
+    const bool constrain = QGuiApplication::keyboardModifiers() & Qt::ShiftModifier;
+    const QVector<QPointF> pts = InkStyle::shapePoints(m_drawShape, m_shapeStart, pos, constrain, m_width);
+    QRectF dirty = m_current.bounds;
+    m_current.shape = m_drawShape; // drawn with its corners while dragging too
+    m_current.pts.clear();
+    qreal t = 0;
+    for (int i = 0; i < pts.size(); ++i) {
+        if (i > 0)
+            t += QLineF(pts[i - 1], pts[i]).length() * 2; // as if drawn at 0.5 px/ms (the brush pen thins when fast)
+        m_current.pts << float(pts[i].x()) << float(pts[i].y()) << float(pressure) << float(t);
+    }
+    m_current.updateBounds();
+    dirty = dirty.united(m_current.bounds);
+    const qreal w = (m_width * 2 + 4) * m_zoom;
+    updateOverlay(QRectF(dirty.topLeft() * m_zoom - m_offset, dirty.size() * m_zoom).adjusted(-w, -w, w, w).toAlignedRect());
+}
+
+// The pen rested at the end of a stroke: if what was drawn is close to a straight line, it becomes one, and the end
+// follows the pointer from now on (like a ruler).
+void InkCanvas::holdTimeout()
+{
+    if (!m_active || m_drag != Drag::None || !m_drawShape.isEmpty() || m_tool == QLatin1String("eraser")
+        || m_tool == QLatin1String("lasso") || m_tool == QLatin1String("none"))
+        return;
+    const int n = m_current.pointCount();
+    if (n < 2)
+        return;
+    const QPointF a(m_current.pts[0], m_current.pts[1]), b(m_current.pts[(n - 1) * 4], m_current.pts[(n - 1) * 4 + 1]);
+    const QLineF chord(a, b);
+    if (chord.length() * m_zoom < 30)
+        return;
+    qreal worst = 0, path = 0;
+    const QPointF dir = (b - a) / chord.length();
+    for (int i = 0; i < n; ++i) {
+        const QPointF p(m_current.pts[i * 4], m_current.pts[i * 4 + 1]);
+        worst = std::max(worst, std::abs((p - a).x() * dir.y() - (p - a).y() * dir.x()));
+        if (i > 0)
+            path += QLineF(QPointF(m_current.pts[(i - 1) * 4], m_current.pts[(i - 1) * 4 + 1]), p).length();
+    }
+    // roughly straight: never far off the line, and no doubling back
+    if (worst > std::max<qreal>(6 / m_zoom, chord.length() * 0.1) || path > chord.length() * 1.25)
+        return;
+    m_drawShape = QStringLiteral("line");
+    setShapeEnd(b);
+}
+
 void InkCanvas::autoScrollTick()
 {
     if (m_drag == Drag::None || !m_active) {
@@ -945,10 +1096,22 @@ void InkCanvas::extend(const QPointF &viewPos, qreal pressure, qint64 time)
         eraseTo(pos, false);
         return;
     }
+    // a shape, a straightened line, or Shift held: the stroke runs from where it started to the pointer
+    if (!m_drawShape.isEmpty() || (QGuiApplication::keyboardModifiers() & Qt::ShiftModifier)) {
+        if (m_drawShape.isEmpty())
+            m_drawShape = QStringLiteral("line");
+        m_holdTimer.stop();
+        setShapeEnd(pos);
+        return;
+    }
     const int n = m_current.pointCount();
     const QPointF last(m_current.pts[(n - 1) * 4], m_current.pts[(n - 1) * 4 + 1]);
     if (QLineF(last, pos).length() < 0.75)
         return; // skip sub-pixel jitter
+    if (m_holdToStraighten && QLineF(m_holdAnchor, pos).length() * m_zoom > 3) {
+        m_holdAnchor = pos; // still moving: the hold starts again
+        m_holdTimer.start();
+    }
     m_current.pts << float(pos.x()) << float(pos.y()) << float(pressure) << float(time - m_t0);
     // the new point also bends the curve of the segment before it (strokes are drawn smoothed)
     const QPointF before = n > 1 ? QPointF(m_current.pts[(n - 2) * 4], m_current.pts[(n - 2) * 4 + 1]) : last;
@@ -969,28 +1132,10 @@ void InkCanvas::finish()
         if (drag == Drag::Rotate)
             updateCursor(m_lastViewPos);
         if (m_doc && drag == Drag::Lasso) {
-            // a closed loop selects what's mostly inside it; a click (or tiny loop) picks the stroke under it
-            refreshObjectRects();
-            const QRectF area = m_lasso.boundingRect();
-            if (std::max(area.width(), area.height()) * m_zoom > 6) {
-                QStringList objs;
-                for (auto it = m_objRects.cbegin(); it != m_objRects.cend(); ++it)
-                    if (PageDocument::rectInPolygon(it.value(), m_lasso, m_objRot.value(it.key())))
-                        objs << it.key();
-                setSelection(m_doc->strokesInPolygon(m_lasso), objs);
-            }
-            if (!hasSelection()) {
-                // a click: the stroke under it, else the box under it
-                const QPointF at = m_lasso.first();
-                const QString id = m_doc->strokeAt(at, 4 / m_zoom);
-                QString obj;
-                if (id.isEmpty())
-                    for (auto it = m_objRects.cbegin(); it != m_objRects.cend(); ++it)
-                        if (PageDocument::turnedRect(it.value(), m_objRot.value(it.key())).containsPoint(at, Qt::OddEvenFill))
-                            obj = it.key();
-                setSelection(id.isEmpty() ? QStringList() : QStringList{id}, obj.isEmpty() ? QStringList() : QStringList{obj});
-            }
+            selectInLasso(true);
             m_lasso.clear();
+        } else if (m_tool == QLatin1String("none") && m_preview.isIdentity() && m_clickClears) {
+            setSelection({}, {}); // clicked the selection without moving it: back to typing
         } else if (m_doc && !m_preview.isIdentity()) {
             const QTransform t = m_preview;
             const qreal scale = drag == Drag::Resize ? m_previewScale : 1;
@@ -1013,8 +1158,21 @@ void InkCanvas::finish()
         if (m_current.pointCount() > 0)
             m_laser.append({m_current, m_laserStart}); // fades away; never part of the page
     } else if (m_doc && m_current.pointCount() > 0) {
-        m_doc->addStroke(m_current);
+        const bool shape = !m_drawShape.isEmpty() && m_drawShape == m_shape;
+        m_current.shape = m_drawShape;
+        // a shape needs some size: a click with a shape tool draws nothing
+        QPolygonF outline;
+        for (int i = 0; i < m_current.pointCount(); ++i)
+            outline << QPointF(m_current.pts[i * 4], m_current.pts[i * 4 + 1]);
+        const QRectF b = outline.boundingRect();
+        if (m_drawShape.isEmpty() || std::max(b.width(), b.height()) * m_zoom >= 3) {
+            m_doc->addStroke(m_current);
+            if (shape)
+                Q_EMIT shapeDrawn();
+        }
     }
+    m_drawShape.clear();
+    m_holdTimer.stop();
     m_current = {};
     refresh();
     Q_EMIT drawingChanged();
@@ -1065,7 +1223,25 @@ void InkCanvas::mousePressEvent(QMouseEvent *e)
         return;
     }
     if (m_tool == QLatin1String("none")) {
-        e->ignore();
+        // Type tool: ink and the selection can be picked up and moved; everything else is the page's
+        if (e->button() == Qt::RightButton) {
+            const QPointF at = toPage(e->position());
+            if (hitSelection(e->position()) == Hit::Outside && m_doc) {
+                const QString id = m_doc->strokeAt(at, 4 / m_zoom);
+                if (id.isEmpty()) {
+                    e->ignore();
+                    return;
+                }
+                setSelection({id}, {});
+            }
+            Q_EMIT contextMenuRequested(e->position());
+            e->accept();
+            return;
+        }
+        if (!m_active && startSelectDrag(e->position()))
+            e->accept();
+        else
+            e->ignore();
         return;
     }
     if (e->button() == Qt::RightButton) {
@@ -1103,7 +1279,7 @@ void InkCanvas::mouseReleaseEvent(QMouseEvent *e)
 {
     if (!m_tabletActive && e->button() == Qt::LeftButton)
         finish();
-    if (m_tool == QLatin1String("lasso"))
+    if (m_tool == QLatin1String("lasso") || (m_tool == QLatin1String("none") && hasSelection()))
         updateCursor(e->position());
 }
 
@@ -1112,6 +1288,8 @@ void InkCanvas::cancel()
     if (!m_active)
         return;
     m_active = false;
+    m_drawShape.clear();
+    m_holdTimer.stop();
     if (m_drag != Drag::None) {
         m_drag = Drag::None;
         m_scrollTimer.stop();

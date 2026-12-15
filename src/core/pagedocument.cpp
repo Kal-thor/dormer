@@ -726,6 +726,7 @@ PageDocument::Stroke PageDocument::strokeFromJson(const QJsonObject &o)
     s.color = QColor(o.value(u"color"_s).toString(u"#202020"_s));
     s.width = o.value(u"width"_s).toDouble(2);
     s.effect = o.value(u"effect"_s).toString();
+    s.shape = o.value(u"shape"_s).toString();
     const QJsonArray pts = o.value(u"pts"_s).toArray();
     s.pts.reserve(pts.size());
     for (const QJsonValue &v : pts)
@@ -746,6 +747,10 @@ QJsonObject PageDocument::strokeToJson(const Stroke &s)
         o.remove(u"effect"_s);
     else
         o.insert(u"effect"_s, s.effect);
+    if (s.shape.isEmpty())
+        o.remove(u"shape"_s);
+    else
+        o.insert(u"shape"_s, s.shape);
     QJsonArray pts;
     for (int i = 0; i + 3 < s.pts.size(); i += 4) {
         pts.append(std::round(s.pts[i] * 10) / 10.0);

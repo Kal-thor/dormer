@@ -121,6 +121,10 @@ One stroke per line, so adding a stroke is a one-line diff:
 - `effect` (optional): a special ink drawn instead of the flat colour: `rainbow`, `galaxy`, `lava`, `ocean`, `gold`,
   `silver`, `rosegold` or `bronze`. `color` then holds a plain stand-in colour, so readers without effects still show
   something close. Strokes without an effect have no `effect` key.
+- `shape` (optional): the stroke was drawn as a shape or straightened line: `line`, `arrow`, `double-arrow`,
+  `rectangle`, `ellipse`, `triangle` or `diamond`. Its `pts` are the outline (corners, arrowhead barbs, or points
+  around an ellipse) and are drawn as straight segments, not smoothed. Readers that don't know the key can draw the
+  points as any other stroke. Freehand strokes have no `shape` key.
 - `t` is milliseconds from the first point of the stroke.
 
 ## History (M7): `<notebook>/.history/<page id>/<UTC time>.json`

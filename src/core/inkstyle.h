@@ -25,6 +25,11 @@ qreal pressureWidth(const QString &tool, qreal base, qreal pressure);
 void paintStroke(QPainter *p, const PageDocument::Stroke &s); // draws smoothed(s)
 // draws a stroke that already went through smoothed() (the tile renderer caches the smoothing)
 void paintSmoothed(QPainter *p, const PageDocument::Stroke &s);
+// shapes drawn with the pens: line, arrow, double-arrow, rectangle, ellipse, triangle, diamond
+QStringList shapes();
+// the outline of `shape` dragged from a to b, as the points of one stroke; `constrain` (Shift) keeps lines to 15°
+// steps and makes boxes square / circles round; `width` sizes arrowheads
+QVector<QPointF> shapePoints(const QString &shape, QPointF a, QPointF b, bool constrain, qreal width);
 // the stroke as drawn: a smooth curve through its points, sampled every `step` page pixels (rendering only)
 PageDocument::Stroke smoothed(const PageDocument::Stroke &s, qreal step = 1.5);
 // the laser pointer's trail (never saved): points older than fadeAfter ms fade out over fadeFor ms; `age0` is how long

@@ -786,6 +786,42 @@ private Q_SLOTS:
                 QVERIFY(i == 0 || sm.pts[i * 4 + 3] >= sm.pts[(i - 1) * 4 + 3]); // time only goes forward
             }
             QCOMPARE(InkStyle::smoothed(PageDocument::Stroke()).pointCount(), 0);
+            // a shape keeps its corners
+            zig.shape = u"line"_s;
+            QCOMPARE(InkStyle::smoothed(zig).pts, zig.pts);
+        }
+        // shapes: outlines from the drag, Shift squares them up; saved with their kind, read back the same
+        {
+            using V = QVector<QPointF>;
+            QCOMPARE(InkStyle::shapePoints(u"line"_s, {0, 0}, {100, 7}, false, 2), (V{{0, 0}, {100, 7}}));
+            const V snapped = InkStyle::shapePoints(u"line"_s, {0, 0}, {100, 7}, true, 2);
+            QVERIFY(qAbs(snapped[1].y()) < 0.01 && qAbs(snapped[1].x() - std::hypot(100, 7)) < 0.01);
+            QCOMPARE(InkStyle::shapePoints(u"rectangle"_s, {10, 10}, {50, 30}, false, 2),
+                     (V{{10, 10}, {50, 10}, {50, 30}, {10, 30}, {10, 10}}));
+            const V square = InkStyle::shapePoints(u"rectangle"_s, {10, 10}, {50, 30}, true, 2);
+            QCOMPARE(square[2], QPointF(50, 50));
+            const V arrow = InkStyle::shapePoints(u"arrow"_s, {0, 0}, {100, 0}, false, 2);
+            QCOMPARE(arrow.size(), 5);
+            QVERIFY(arrow[2].x() < 100 && arrow[4].x() < 100 && arrow[2].y() * arrow[4].y() < 0); // barbs either side of the tip
+            QCOMPARE(InkStyle::shapePoints(u"double-arrow"_s, {0, 0}, {100, 0}, false, 2).size(), 8);
+            const V ring = InkStyle::shapePoints(u"ellipse"_s, {0, 0}, {100, 50}, false, 2);
+            QVERIFY(ring.size() >= 24);
+            QCOMPARE(ring.first(), ring.last());
+            for (const QPointF &p : ring) // on the ellipse
+                QVERIFY(qAbs(std::pow((p.x() - 50) / 50, 2) + std::pow((p.y() - 25) / 25, 2) - 1) < 0.001);
+            QCOMPARE(InkStyle::shapePoints(u"triangle"_s, {0, 0}, {40, 30}, false, 2).size(), 4);
+            QCOMPARE(InkStyle::shapePoints(u"diamond"_s, {0, 0}, {40, 30}, false, 2).size(), 5);
+            for (const QString &k : InkStyle::shapes())
+                QVERIFY2(InkStyle::shapePoints(k, {0, 0}, {60, 40}, false, 2).size() >= 2, qPrintable(k));
+            PageDocument::Stroke box;
+            box.tool = u"pen"_s;
+            box.shape = u"rectangle"_s;
+            box.pts = {10, 10, .6f, 0, 50, 10, .6f, 80, 50, 30, .6f, 120};
+            const QJsonObject o = PageDocument::strokeToJson(box);
+            QCOMPARE(o.value(u"shape"_s).toString(), u"rectangle"_s);
+            QCOMPARE(PageDocument::strokeFromJson(o).shape, u"rectangle"_s);
+            box.shape.clear();
+            QVERIFY(!PageDocument::strokeToJson(box).contains(u"shape"_s));
         }
         // highlighters stay see-through, effects included
         for (const QString &e : {QString(), u"galaxy"_s}) {
