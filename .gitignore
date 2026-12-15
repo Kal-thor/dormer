@@ -14,3 +14,4 @@ build-android/
 *.kate-swp
 *.swp
 __pycache__/
+build-windows/
