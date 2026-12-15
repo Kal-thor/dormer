@@ -161,8 +161,6 @@ void PenIcon::paint(QPainter *p)
         p->setPen(line);
         p->setBrush(ink);
         p->drawPath(rubber);
-        p->setPen(QPen(QColor(255, 255, 255, 130), std::max<qreal>(1, W * 0.07), Qt::SolidLine, Qt::RoundCap));
-        p->drawLine(P(0.32, 0.7), P(0.32, 0.86));
         return;
     }
     if (m_kind == u"eraser") {
