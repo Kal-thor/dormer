@@ -1316,8 +1316,8 @@ Item {
             function onPathChanged() { flick.contentX = 0; flick.contentY = 0 }
         }
 
-        QQC2.ScrollBar.vertical: QQC2.ScrollBar {}
-        QQC2.ScrollBar.horizontal: QQC2.ScrollBar {}
+        QQC2.ScrollBar.vertical: QQC2.ScrollBar { id: vbar }
+        QQC2.ScrollBar.horizontal: QQC2.ScrollBar { id: hbar }
 
         Item {
             id: pageArea
@@ -1544,7 +1544,10 @@ Item {
     InkCanvas {
         id: ink
         objectName: "ink"
+        // over the page but not the scroll bars: ink stops at them, and they get the clicks
         anchors.fill: flick
+        anchors.rightMargin: vbar.visible ? vbar.width : 0
+        anchors.bottomMargin: hbar.visible ? hbar.height : 0
         visible: canvas.document.loaded
         document: canvas.document
         tool: canvas.readOnly ? "none" : canvas.tool
