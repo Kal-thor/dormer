@@ -8,7 +8,8 @@ that can be rebuilt at any time.
 ```
 <library>/                          default: ~/Documents/Dormer (env DORMER_LIBRARY overrides)
   _templates/                       page templates saved by the user (see "Templates"); _assets/ inside for their pictures
-  library.json                      notebook order: {"format": "dormer-library/1", "notebooks": [ids], "tags": [{emoji, label}]}
+  library.json                      notebook order: {"format": "dormer-library/1", "notebooks": [ids], "tags": [{emoji, label}],
+                                    "pens": [{id, type, color, effect, width, nib?}]}  (the Draw ribbon's pens; absent = defaults)
                                     unlisted notebooks follow, by name; "tags" absent = the built-in tag set
   Work/                             a notebook is a folder with notebook.json
     notebook.json
@@ -121,6 +122,7 @@ One stroke per line, so adding a stroke is a one-line diff:
 - `effect` (optional): a special ink drawn instead of the flat colour: `rainbow`, `galaxy`, `lava`, `ocean`, `gold`,
   `silver`, `rosegold` or `bronze`. `color` then holds a plain stand-in colour, so readers without effects still show
   something close. Strokes without an effect have no `effect` key.
+- `nib` (optional, fountain pens): the flat nib's angle in degrees, counter-clockwise from the x axis; absent = 45.
 - `shape` (optional): the stroke was drawn as a shape or straightened line: `line`, `arrow`, `double-arrow`,
   `rectangle`, `ellipse`, `triangle` or `diamond`. Its `pts` are the outline (corners, arrowhead barbs, or points
   around an ellipse) and are drawn as straight segments, not smoothed. Readers that don't know the key can draw the

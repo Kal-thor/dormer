@@ -17,7 +17,9 @@ bool isEffect(const QString &key);
 QColor baseColor(const QString &effect);
 // the textured brush for an effect or a pencil, its pattern anchored at `origin` and scaled by `scale`;
 // rainbow (which changes along the stroke) and plain pens give a solid brush
-QBrush brush(const QString &tool, const QColor &color, const QString &effect, const QPointF &origin = {}, qreal scale = 1);
+// `deviceScale`: screen pixels per page pixel where it's painted (zoom × display scale), for a sharp texture
+QBrush brush(const QString &tool, const QColor &color, const QString &effect, const QPointF &origin = {}, qreal scale = 1,
+             qreal deviceScale = 1);
 // rainbow colour `length` page pixels along a stroke
 QColor rainbowAt(qreal length);
 // width of a stroke segment drawn with this pressure (0–1)
@@ -32,9 +34,11 @@ QStringList shapes();
 QVector<QPointF> shapePoints(const QString &shape, QPointF a, QPointF b, bool constrain, qreal width);
 // the stroke as drawn: a smooth curve through its points, sampled every `step` page pixels (rendering only)
 PageDocument::Stroke smoothed(const PageDocument::Stroke &s, qreal step = 1.5);
+// the stroke without the points that lie within `tolerance` page px of a straight run (rendering only)
+PageDocument::Stroke simplified(const PageDocument::Stroke &s, qreal tolerance);
 // the laser pointer's trail (never saved): points older than fadeAfter ms fade out over fadeFor ms; `age0` is how long
 // ago (ms) the trail's first point was drawn
 void paintLaser(QPainter *p, const PageDocument::Stroke &s, qreal age0, qreal fadeAfter = 450, qreal fadeFor = 650);
-// fountain pen nib: flat, held at this angle (degrees from the x axis, page coordinates with y down)
-constexpr qreal NibAngle = -45;
+// fountain pen nib: flat, held at this angle by default (degrees counter-clockwise from the x axis; Stroke::nib)
+constexpr qreal NibAngle = 45;
 }

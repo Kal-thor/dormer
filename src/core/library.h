@@ -21,6 +21,8 @@ class Library : public QAbstractItemModel
     Q_PROPERTY(bool environmentOverride READ environmentOverride CONSTANT)
     // Tag set [{emoji, label}], kept in library.json so it travels with the notebooks; built-ins until changed.
     Q_PROPERTY(QVariantList tagDefinitions READ tagDefinitions WRITE setTagDefinitions NOTIFY tagDefinitionsChanged)
+    // the Draw ribbon's pen gallery, kept in library.json so it follows the notebooks to other devices; empty = defaults
+    Q_PROPERTY(QVariantList pens READ pens WRITE setPens NOTIFY pensChanged)
     // File sync: watch the folders and pick up changes made elsewhere (on by default).
     Q_PROPERTY(bool watching READ watching WRITE setWatching NOTIFY watchingChanged)
     // Pages changed on two devices at once, waiting for a decision: [{pageId, path, version, title, label}].
@@ -53,6 +55,8 @@ public:
 
     Q_INVOKABLE void reload();
     QVariantList tagDefinitions() const;
+    QVariantList pens() const;
+    void setPens(const QVariantList &pens);
     void setTagDefinitions(const QVariantList &defs);
     Q_INVOKABLE QVariantList defaultTagDefinitions() const;
     // Creates "My Notebook / Quick Notes / Welcome" when the library is empty.
@@ -185,6 +189,7 @@ public:
 Q_SIGNALS:
     void rootPathChanged();
     void tagDefinitionsChanged();
+    void pensChanged();
     void errorOccurred(const QString &message);
     void watchingChanged();
     void conflictsChanged();
@@ -250,4 +255,5 @@ private:
     QTimer m_rescanTimer;
     bool m_watching = true;
     QVariantList m_conflicts;
+    mutable QByteArray m_pensSeen; // library.json's pens when last read or written: a sync that changes them is noticed
 };

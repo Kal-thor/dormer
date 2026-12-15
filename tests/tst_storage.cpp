@@ -786,6 +786,19 @@ private Q_SLOTS:
                 QVERIFY(i == 0 || sm.pts[i * 4 + 3] >= sm.pts[(i - 1) * 4 + 3]); // time only goes forward
             }
             QCOMPARE(InkStyle::smoothed(PageDocument::Stroke()).pointCount(), 0);
+            // whole-pixel input (a staircase) still draws a straight line: the jitter is left out first
+            PageDocument::Stroke stairs;
+            stairs.tool = u"pen"_s;
+            for (int k = 0; k <= 60; ++k)
+                stairs.pts << float(k * 3) << float(std::round(k * 3 * 0.37)) << 0.6f << float(k * 8);
+            const PageDocument::Stroke flat = InkStyle::smoothed(stairs);
+            for (int i = 0; i < flat.pointCount(); ++i)
+                QVERIFY2(qAbs(flat.pts[i * 4 + 1] - flat.pts[i * 4] * 0.37) < 0.6, qPrintable(QString::number(i)));
+            QVERIFY2(InkStyle::simplified(stairs, 0.75).pointCount() < 12, qPrintable(QString::number(InkStyle::simplified(stairs, 0.75).pointCount()))); // of 61
+            // a pressure swell keeps its points
+            for (int k = 25; k <= 35; ++k)
+                stairs.pts[k * 4 + 2] = 1.f;
+            QVERIFY(InkStyle::simplified(stairs, 0.75).pointCount() >= 4);
             // a shape keeps its corners
             zig.shape = u"line"_s;
             QCOMPARE(InkStyle::smoothed(zig).pts, zig.pts);
@@ -822,6 +835,12 @@ private Q_SLOTS:
             QCOMPARE(PageDocument::strokeFromJson(o).shape, u"rectangle"_s);
             box.shape.clear();
             QVERIFY(!PageDocument::strokeToJson(box).contains(u"shape"_s));
+            // a fountain pen's nib angle is kept when it isn't the usual 45°
+            box.tool = u"fountain"_s;
+            QVERIFY(!PageDocument::strokeToJson(box).contains(u"nib"_s));
+            box.nib = 135;
+            QCOMPARE(PageDocument::strokeFromJson(PageDocument::strokeToJson(box)).nib, 135.0);
+            QCOMPARE(PageDocument::strokeFromJson(o).nib, 45.0);
         }
         // highlighters stay see-through, effects included
         for (const QString &e : {QString(), u"galaxy"_s}) {
@@ -2228,6 +2247,19 @@ private Q_SLOTS:
         QCOMPARE(lib.tagDefinitions().size(), 1);
         lib.setTagDefinitions({});
         QVERIFY(lib.tagDefinitions().size() > 5); // back to built-ins
+        // the pen gallery lives in library.json too (so it syncs), next to the tags
+        QVERIFY(lib.pens().isEmpty());
+        QSignalSpy pensSpy(&lib, &Library::pensChanged);
+        const QVariantList pens{QVariantMap{{u"id"_s, u"ink"_s}, {u"type"_s, u"fountain"_s}, {u"color"_s, u"#1f3a93"_s},
+                                            {u"effect"_s, u""_s}, {u"width"_s, 4}, {u"nib"_s, 135}}};
+        lib.setPens(pens);
+        QCOMPARE(pensSpy.count(), 1);
+        lib.setPens(pens); // unchanged: no write, no signal
+        QCOMPARE(pensSpy.count(), 1);
+        QCOMPARE(lib.pens().first().toMap().value(u"nib"_s).toInt(), 135);
+        QCOMPARE(Storage::readJson(dir.path() + u"/library.json"_s).value(u"pens"_s).toArray().size(), 1);
+        lib.setPens({});
+        QVERIFY(!Storage::readJson(dir.path() + u"/library.json"_s).contains(u"pens"_s));
 
         const QModelIndex nb = lib.createNotebook(u"NB"_s);
         const QModelIndex sec = lib.createSection(nb, u"S"_s);

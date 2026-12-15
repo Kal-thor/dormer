@@ -72,6 +72,7 @@ public:
         QString tool; // "pen" | "pencil" | "highlighter"
         QColor color; // with an effect: a plain colour standing in for it
         QString effect; // "" or a pen effect (InkStyle::effects(): rainbow, galaxy, lava, ocean, gold, …)
+        qreal nib = 45; // fountain pens: the nib's angle in degrees, counter-clockwise from the x axis
         QString shape;  // "" (freehand) or the shape it was drawn as (InkStyle::shapes()): drawn as is, not smoothed
         qreal width = 2;
         QVector<float> pts; // x, y, pressure, t(ms) per point

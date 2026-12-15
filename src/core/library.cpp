@@ -95,6 +95,8 @@ void Library::setRootPath(const QString &path)
     m_rootPath = clean;
     Q_EMIT rootPathChanged();
     Q_EMIT tagDefinitionsChanged();
+    m_pensSeen.clear();
+    Q_EMIT pensChanged();
     reload();
 }
 
@@ -208,6 +210,32 @@ void Library::setTagDefinitions(const QVariantList &defs)
         Q_EMIT tagDefinitionsChanged();
 }
 
+QVariantList Library::pens() const
+{
+    const QJsonArray a = Storage::readJson(m_rootPath + u'/' + QLatin1String(Storage::LibraryFile)).value(u"pens"_s).toArray();
+    m_pensSeen = QJsonDocument(a).toJson(QJsonDocument::Compact);
+    return a.toVariantList();
+}
+
+void Library::setPens(const QVariantList &pens)
+{
+    const QString file = m_rootPath + u'/' + QLatin1String(Storage::LibraryFile);
+    QJsonObject obj = Storage::readJson(file);
+    const QJsonArray a = QJsonArray::fromVariantList(pens);
+    if (obj.value(u"pens"_s).toArray() == a && !(a.isEmpty() && obj.contains(u"pens"_s)))
+        return;
+    obj.insert(u"format"_s, u"dormer-library/1"_s);
+    if (a.isEmpty())
+        obj.remove(u"pens"_s); // back to the default pens
+    else
+        obj.insert(u"pens"_s, a);
+    QDir().mkpath(m_rootPath);
+    if (Storage::writeJson(file, obj)) {
+        m_pensSeen = QJsonDocument(a).toJson(QJsonDocument::Compact);
+        Q_EMIT pensChanged();
+    }
+}
+
 // ---- loading ----
 void Library::reload()
 {
@@ -290,6 +318,11 @@ void Library::setWatching(bool on)
 void Library::rescan()
 {
     const int resolved = resolveSyncConflicts();
+    // pens changed by another device (library.json arrived through sync)
+    const QByteArray pensNow = QJsonDocument(Storage::readJson(m_rootPath + u'/' + QLatin1String(Storage::LibraryFile))
+                                                 .value(u"pens"_s).toArray()).toJson(QJsonDocument::Compact);
+    if (pensNow != m_pensSeen)
+        Q_EMIT pensChanged();
     Node fresh;
     fillTree(&fresh);
     // compare with the tree as it is in memory now (our own edits update it without a reload)

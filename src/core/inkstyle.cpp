@@ -33,12 +33,12 @@ float noise(float x, float y, int period, int seed)
 }
 
 // fractal noise over a tile of `size` px; `period` cells across the tile at the coarsest octave
-float fbm(int px, int py, int size, int period, int seed, int octaves = 4)
+float fbm(float px, float py, int size, int period, int seed, int octaves = 4)
 {
     float sum = 0, amp = 0.5f, norm = 0;
     for (int o = 0; o < octaves; ++o) {
         const int p = period << o;
-        sum += amp * noise(float(px) / size * p, float(py) / size * p, p, seed + o * 101);
+        sum += amp * noise(px / size * p, py / size * p, p, seed + o * 101);
         norm += amp;
         amp *= 0.5f;
     }
@@ -73,12 +73,16 @@ const QHash<QString, Metal> &metals()
 
 constexpr int Tile = 128;
 
-QImage makeEffectTile(const QString &effect)
+// `res` pixels per texture pixel: zoomed-in ink gets a finer texture instead of a magnified (blurry) one. Smooth
+// parts are sampled finer; specks (stars, glints, grain) keep their size in page pixels and stay crisp.
+QImage makeEffectTile(const QString &effect, int res)
 {
-    QImage img(Tile, Tile, QImage::Format_ARGB32_Premultiplied);
-    for (int y = 0; y < Tile; ++y) {
-        auto *line = reinterpret_cast<QRgb *>(img.scanLine(y));
-        for (int x = 0; x < Tile; ++x) {
+    QImage img(Tile * res, Tile * res, QImage::Format_ARGB32_Premultiplied);
+    for (int yy = 0; yy < Tile * res; ++yy) {
+        auto *line = reinterpret_cast<QRgb *>(img.scanLine(yy));
+        for (int xx = 0; xx < Tile * res; ++xx) {
+            const float x = float(xx) / res, y = float(yy) / res; // texture coordinates (page pixels)
+            const int ix = xx / res, iy = yy / res;
             QColor c;
             if (effect == u"galaxy") {
                 // deep violet nebula drifting into blue and magenta, scattered with stars
@@ -87,10 +91,10 @@ QImage makeEffectTile(const QString &effect)
                           QColor(0xff, 0x86, 0xd6)},
                          (n - 0.28f) / 0.48f);
                 c = mix(c, QColor(0x27, 0x5a, 0xe0), 0.45f * std::clamp((m - 0.45f) * 2.5f, 0.f, 1.f));
-                const float star = hash(x, y, 7);
+                const float star = hash(ix, iy, 7);
                 if (star > 0.985f)
                     c = mix(c, Qt::white, 0.55f + 0.45f * (star - 0.985f) / 0.015f);
-                else if (hash(x >> 1, y >> 1, 9) > 0.993f)
+                else if (hash(ix >> 1, iy >> 1, 9) > 0.993f)
                     c = mix(c, QColor(0xff, 0xf6, 0xd8), 0.9f);
             } else if (effect == u"lava") {
                 // dark crust split by glowing veins
@@ -111,14 +115,14 @@ QImage makeEffectTile(const QString &effect)
             } else if (const auto it = metals().constFind(effect); it != metals().cend()) {
                 // brushed metal: light and dark bands that catch the light as the stroke turns, plus a few glints
                 const float n = fbm(x, y, Tile, 2, 41);
-                const float band = 0.5f + 0.5f * std::sin(n * 9.f + float(x + y) / Tile * 2 * float(M_PI) * 2);
+                const float band = 0.5f + 0.5f * std::sin(n * 9.f + (x + y) / Tile * 2 * float(M_PI) * 2);
                 c = band < 0.5f ? mix(it->dark, it->mid, band * 2) : mix(it->mid, it->light, (band - 0.5f) * 2);
-                if (hash(x, y, 43) > 0.994f)
+                if (hash(ix, iy, 43) > 0.994f)
                     c = mix(c, Qt::white, 0.85f);
             } else {
                 c = Qt::black;
             }
-            line[x] = c.rgba();
+            line[xx] = c.rgba();
         }
     }
     return img;
@@ -126,16 +130,17 @@ QImage makeEffectTile(const QString &effect)
 
 // graphite grain: the colour, with holes where the paper shows through. Pixels are either fully there or not, so
 // the overlapping round caps of neighbouring segments don't build up darker dots.
-QImage makePencilTile(const QColor &color)
+QImage makePencilTile(const QColor &color, int res)
 {
     constexpr int size = 64;
-    QImage img(size, size, QImage::Format_ARGB32_Premultiplied);
+    QImage img(size * res, size * res, QImage::Format_ARGB32_Premultiplied);
     const QRgb on = qPremultiply(color.rgba());
-    for (int y = 0; y < size; ++y) {
-        auto *line = reinterpret_cast<QRgb *>(img.scanLine(y));
-        for (int x = 0; x < size; ++x) {
-            const float paper = fbm(x, y, size, 8, 51, 2); // paper tooth, a little streaky
-            line[x] = hash(x, y, 53) < 0.58f + 0.5f * paper ? on : 0;
+    for (int yy = 0; yy < size * res; ++yy) {
+        auto *line = reinterpret_cast<QRgb *>(img.scanLine(yy));
+        for (int xx = 0; xx < size * res; ++xx) {
+            const int x = xx / res, y = yy / res;
+            const float paper = fbm(float(x), float(y), size, 8, 51, 2); // paper tooth, a little streaky
+            line[xx] = hash(x, y, 53) < 0.58f + 0.5f * paper ? on : 0;
         }
     }
     return img;
@@ -156,6 +161,14 @@ QImage cachedTile(const QString &key, const std::function<QImage()> &make)
     return img;
 }
 } // namespace
+
+// screen pixels per page pixel for what this painter draws (its transform and the device's pixel ratio)
+static qreal deviceScaleOf(QPainter *p)
+{
+    const QTransform t = p->combinedTransform();
+    const qreal dpr = p->device() ? p->device()->devicePixelRatioF() : 1;
+    return std::sqrt(std::abs(t.determinant())) * dpr;
+}
 
 QStringList InkStyle::effects()
 {
@@ -182,17 +195,21 @@ QColor InkStyle::rainbowAt(qreal length)
     return QColor::fromHsvF(std::fmod(length / 220.0, 1.0), 0.82, 0.96);
 }
 
-QBrush InkStyle::brush(const QString &tool, const QColor &color, const QString &effect, const QPointF &origin, qreal scale)
+QBrush InkStyle::brush(const QString &tool, const QColor &color, const QString &effect, const QPointF &origin, qreal scale,
+                       qreal deviceScale)
 {
+    // 1, 2 or 4 texture pixels per page pixel, whichever covers the screen pixels
+    const int res = deviceScale > 2.01 ? 4 : deviceScale > 1.01 ? 2 : 1;
+    const QString r = u'@' + QString::number(res);
     QImage tile;
     if (isEffect(effect) && effect != u"rainbow")
-        tile = cachedTile(u"fx:"_s + effect, [&] { return makeEffectTile(effect); });
+        tile = cachedTile(u"fx:"_s + effect + r, [&] { return makeEffectTile(effect, res); });
     else if (tool == u"pencil" && effect.isEmpty())
-        tile = cachedTile(u"pencil:"_s + color.name(QColor::HexArgb), [&] { return makePencilTile(color); });
+        tile = cachedTile(u"pencil:"_s + color.name(QColor::HexArgb) + r, [&] { return makePencilTile(color, res); });
     if (tile.isNull())
         return QBrush(effect == u"rainbow" ? rainbowAt(0) : color);
     QBrush b(tile);
-    b.setTransform(QTransform().translate(origin.x(), origin.y()).scale(scale, scale));
+    b.setTransform(QTransform().translate(origin.x(), origin.y()).scale(scale / res, scale / res));
     return b;
 }
 
@@ -287,13 +304,61 @@ QVector<QPointF> InkStyle::shapePoints(const QString &shape, QPointF a, QPointF 
     return {r.topLeft(), r.topRight(), r.bottomRight(), r.bottomLeft(), r.topLeft()}; // rectangle
 }
 
-PageDocument::Stroke InkStyle::smoothed(const PageDocument::Stroke &s, qreal step)
+PageDocument::Stroke InkStyle::simplified(const PageDocument::Stroke &s, qreal tolerance)
+{
+    const int n = s.pointCount();
+    if (n < 3)
+        return s;
+    const auto pt = [&](int i) { return QPointF(s.pts[i * 4], s.pts[i * 4 + 1]); };
+    QVector<bool> keep(n, false);
+    keep[0] = keep[n - 1] = true;
+    QVector<std::pair<int, int>> todo{{0, n - 1}};
+    while (!todo.isEmpty()) {
+        const auto [a, b] = todo.takeLast();
+        if (b - a < 2)
+            continue;
+        const QPointF pa = pt(a), d = pt(b) - pa;
+        const qreal len = std::hypot(d.x(), d.y());
+        qreal worst = -1;
+        int at = a + 1;
+        for (int i = a + 1; i < b; ++i) {
+            const QPointF v = pt(i) - pa;
+            const qreal dist = len > 1e-6 ? std::abs(v.x() * d.y() - v.y() * d.x()) / len : std::hypot(v.x(), v.y());
+            if (dist > worst) {
+                worst = dist;
+                at = i;
+            }
+        }
+        // a pressure change the straight run would lose also keeps its point
+        const float p0 = s.pts[a * 4 + 2], p1 = s.pts[b * 4 + 2];
+        const float pMid = p0 + (p1 - p0) * float(at - a) / float(b - a);
+        if (worst > tolerance || std::abs(s.pts[at * 4 + 2] - pMid) > 0.12f) {
+            keep[at] = true;
+            todo.append({a, at});
+            todo.append({at, b});
+        }
+    }
+    PageDocument::Stroke out = s;
+    out.pts.clear();
+    for (int i = 0; i < n; ++i)
+        if (keep[i])
+            out.pts << s.pts[i * 4] << s.pts[i * 4 + 1] << s.pts[i * 4 + 2] << s.pts[i * 4 + 3];
+    return out;
+}
+
+PageDocument::Stroke InkStyle::smoothed(const PageDocument::Stroke &raw, qreal step)
 {
     // A curve through the recorded points (Catmull-Rom as cubic Béziers, with each tangent weighted by the lengths of
     // the neighbouring segments so a short jitter next to a long run can't make the curve overshoot), sampled about
     // every `step` page pixels. Pressure and time are interpolated along each segment. The saved points don't change.
+    if (raw.pointCount() < 3 || !raw.shape.isEmpty()) // shapes keep their corners
+        return raw;
+    // First drop the jitter: input arrives on whole pixels (a mouse, a coarse tablet), so a straight line is a
+    // staircase, and a curve through every step wobbles. Points that lie within the tolerance of a straight run are
+    // left out (Ramer-Douglas-Peucker); corners and real bends stay.
+    const PageDocument::Stroke s = simplified(raw, 0.75);
     const int n = s.pointCount();
-    if (n < 3 || !s.shape.isEmpty()) // shapes keep their corners
+    if (n < 3)
         return s;
     const auto pt = [&](int i) { return QPointF(s.pts[std::clamp(i, 0, n - 1) * 4], s.pts[std::clamp(i, 0, n - 1) * 4 + 1]); };
     PageDocument::Stroke out = s;
@@ -370,7 +435,7 @@ void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s)
                 g.setColorAt(k / 6.0, QColor::fromHsvF(k / 7.0, 0.7, 1.0));
             b = QBrush(g);
         } else if (isEffect(s.effect)) {
-            b = brush(s.tool, s.color, s.effect, pt(0));
+            b = brush(s.tool, s.color, s.effect, pt(0), 1, deviceScaleOf(p));
         }
         if (b.style() == Qt::NoBrush) {
             QColor c = s.color;
@@ -388,11 +453,11 @@ void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s)
         p->restore();
         return;
     }
-    const QBrush b = rainbow ? QBrush(rainbowAt(0)) : textured ? brush(s.tool, s.color, s.effect, pt(0)) : QBrush(s.color);
+    const QBrush b = rainbow ? QBrush(rainbowAt(0)) : textured ? brush(s.tool, s.color, s.effect, pt(0), 1, deviceScaleOf(p)) : QBrush(s.color);
     if (s.tool == u"fountain") {
         // a flat nib: each segment is the parallelogram the nib sweeps, so strokes along the nib are thin and across it
         // broad; a hairline of the same brush hides the seams between neighbouring segments
-        const qreal rad = qDegreesToRadians(NibAngle);
+        const qreal rad = qDegreesToRadians(-s.nib); // page y points down
         const QPointF dir(std::cos(rad), std::sin(rad));
         QBrush fill = b;
         qreal along = 0;

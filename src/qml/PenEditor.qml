@@ -158,13 +158,54 @@ QQC2.Popup {
             }
         }
 
+        Heading {
+            text: i18nc("@label pen", "Nib Angle")
+            visible: editor.pen !== null && editor.pen.type === "fountain"
+        }
+        RowLayout {
+            spacing: 0
+            visible: editor.pen !== null && editor.pen.type === "fountain"
+            Repeater {
+                model: [
+                    { angle: 45, label: i18nc("fountain nib", "45° (right hand)") },
+                    { angle: 135, label: i18nc("fountain nib", "135° (left hand)") },
+                    { angle: 30, label: i18nc("fountain nib", "30°") },
+                    { angle: 60, label: i18nc("fountain nib", "60°") },
+                    { angle: 0, label: i18nc("fountain nib", "Flat") },
+                    { angle: 90, label: i18nc("fountain nib", "Upright") }
+                ]
+                Choice {
+                    id: nibChoice
+                    required property var modelData
+                    objectName: "penNib-" + modelData.angle
+                    current: editor.pen !== null && (editor.pen.nib !== undefined ? editor.pen.nib : 45) === modelData.angle
+                    tip: modelData.label
+                    implicitWidth: implicitHeight
+                    contentItem: Item {
+                        implicitWidth: Kirigami.Units.iconSizes.smallMedium
+                        implicitHeight: Kirigami.Units.iconSizes.smallMedium
+                        // the nib's edge, as a flat bar at its angle
+                        Rectangle {
+                            anchors.centerIn: parent
+                            width: parent.width * 0.9
+                            height: 3
+                            radius: 1
+                            rotation: -nibChoice.modelData.angle
+                            color: Kirigami.Theme.textColor
+                        }
+                    }
+                    onClicked: editor.change({ nib: modelData.angle })
+                }
+            }
+        }
+
         Heading { text: i18nc("@label pen", "Colour") }
         GridLayout {
             columns: 8
             rowSpacing: 0
             columnSpacing: 0
             Repeater {
-                model: editor.highlighter ? editor.canvas.highlighterPalette : editor.canvas ? editor.canvas.penPalette : []
+                model: editor.canvas ? editor.canvas.paletteFor(editor.pen ? editor.pen.type : "pen") : []
                 Choice {
                     id: colourChoice
                     required property var modelData
@@ -203,7 +244,7 @@ QQC2.Popup {
                 icon.source: Icons.get("color-picker"); icon.color: "transparent"
                 implicitWidth: implicitHeight
                 current: editor.pen !== null && !editor.pen.effect
-                         && !(editor.highlighter ? editor.canvas.highlighterPalette : editor.canvas.penPalette).some(c => c.color === editor.pen.color)
+                         && !editor.canvas.paletteFor(editor.pen.type).some(c => c.color === editor.pen.color)
                 onClicked: editor.moreColorsRequested(editor.penId)
             }
         }

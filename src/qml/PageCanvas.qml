@@ -65,6 +65,20 @@ Item {
         { color: "#e0529c", label: i18nc("pen colour", "Pink") },
         { color: "#8b5a2b", label: i18nc("pen colour", "Brown") }
     ]
+    // the laser pointer: bright colours that show on any page
+    readonly property var laserPalette: [
+        { color: "#ff2a2a", label: i18nc("laser colour", "Red") },
+        { color: "#ff8a1a", label: i18nc("laser colour", "Orange") },
+        { color: "#ffe62a", label: i18nc("laser colour", "Yellow") },
+        { color: "#2aff5a", label: i18nc("laser colour", "Green") },
+        { color: "#2ae5ff", label: i18nc("laser colour", "Cyan") },
+        { color: "#2a7dff", label: i18nc("laser colour", "Blue") },
+        { color: "#c22aff", label: i18nc("laser colour", "Purple") },
+        { color: "#ff2ad4", label: i18nc("laser colour", "Pink") }
+    ]
+    function paletteFor(type) {
+        return type === "highlighter" ? highlighterPalette : type === "laser" ? laserPalette : penPalette
+    }
     readonly property var highlighterPalette: [
         { color: "#ffe14d", label: i18nc("highlighter colour", "Yellow") },
         { color: "#c6f24a", label: i18nc("highlighter colour", "Lime") },
@@ -156,7 +170,13 @@ Item {
         enabled: canvas.tool === "eraser" && canvas.eraserArea
         onActivated: canvas.setEraserSize(canvas.eraserSize + Math.max(1, Math.round(canvas.eraserSize * 0.2)))
     }
+    // The pens live in the library (library.json), so they follow the notebooks to other devices. Pens kept on this
+    // device by an earlier version ([Ink] pens) move there the first time.
+    readonly property var library: app ? app.appLibrary : null
+    readonly property var libraryPens: library ? library.pens : []
     readonly property var pens: {
+        if (libraryPens.length > 0)
+            return libraryPens
         try {
             const list = JSON.parse(inkSettings.pens)
             if (Array.isArray(list) && list.length > 0)
@@ -164,6 +184,18 @@ Item {
         } catch (e) {}
         return defaultPens
     }
+    function movePensToLibrary() {
+        if (!library || inkSettings.pens === "")
+            return
+        try {
+            const list = JSON.parse(inkSettings.pens)
+            if (Array.isArray(list) && list.length > 0 && library.pens.length === 0)
+                library.pens = list
+        } catch (e) {}
+        inkSettings.pens = ""
+    }
+    onLibraryChanged: Qt.callLater(movePensToLibrary)
+    Component.onCompleted: Qt.callLater(movePensToLibrary)
     readonly property var currentPen: penById(inkSettings.currentPen) || pens[0]
     readonly property string currentPenId: currentPen.id
     function penById(id) {
@@ -172,9 +204,16 @@ Item {
                 return p
         return null
     }
-    function setPens(list) { inkSettings.pens = JSON.stringify(list) }
+    function setPens(list) {
+        if (library)
+            library.pens = list
+        else
+            inkSettings.pens = JSON.stringify(list)
+    }
     function resetPens() {
         inkSettings.pens = ""
+        if (library)
+            library.pens = []
         inkSettings.currentPen = defaultPens[0].id
         inkSettings.lastPen = defaultPens[0].id
         inkSettings.lastHighlighter = "yellow"
@@ -270,7 +309,7 @@ Item {
         if (pen.effect)
             look = (penEffects.find(e => e.key === pen.effect) || { label: pen.effect }).label
         else {
-            const c = (pen.type === "highlighter" ? highlighterPalette : penPalette).find(c => c.color === pen.color)
+            const c = paletteFor(pen.type).find(c => c.color === pen.color)
             look = pen.color === "auto" ? i18nc("pen colour, short", "Ink") : c ? c.label : i18nc("pen colour", "Custom colour")
         }
         return i18nc("pen tooltip: look, kind, width", "%1 %2, %3 px", look, kind.toLowerCase(), pen.width)
@@ -1511,6 +1550,7 @@ Item {
         tool: canvas.readOnly ? "none" : canvas.tool
         color: canvas.inkColor
         penWidth: canvas.currentPen.width
+        nibAngle: canvas.currentPen.nib !== undefined ? canvas.currentPen.nib : 45
         effect: canvas.currentPen.effect || ""
         eraserRadius: canvas.eraserArea ? canvas.eraserSize : 8
         eraseWholeStrokes: !canvas.eraserArea

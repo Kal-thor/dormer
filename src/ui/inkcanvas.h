@@ -45,6 +45,7 @@ class InkCanvas : public QQuickItem
     Q_PROPERTY(bool eraseWholeStrokes MEMBER m_eraseWholeStrokes NOTIFY styleChanged)
     // a pen draws this shape (InkStyle::shapes()) instead of freehand; "" = freehand
     Q_PROPERTY(QString shape MEMBER m_shape NOTIFY styleChanged)
+    Q_PROPERTY(qreal nibAngle MEMBER m_nib NOTIFY styleChanged) // the fountain pen's nib (Stroke::nib)
     // holding the pen still at the end of a roughly straight stroke turns it into a straight line
     Q_PROPERTY(bool holdToStraighten MEMBER m_holdToStraighten NOTIFY styleChanged)
     Q_PROPERTY(qreal offsetX READ offsetX WRITE setOffsetX NOTIFY offsetChanged)
@@ -185,6 +186,7 @@ private:
     QTimer m_laserTimer;
     // shapes and straight lines
     QString m_shape;
+    qreal m_nib = 45;
     bool m_holdToStraighten = true;
     QString m_drawShape;  // what the current stroke is being drawn as: "" freehand, a shape, or "line" (straightened)
     QPointF m_shapeStart; // page coordinates

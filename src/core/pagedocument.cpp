@@ -727,6 +727,7 @@ PageDocument::Stroke PageDocument::strokeFromJson(const QJsonObject &o)
     s.width = o.value(u"width"_s).toDouble(2);
     s.effect = o.value(u"effect"_s).toString();
     s.shape = o.value(u"shape"_s).toString();
+    s.nib = o.value(u"nib"_s).toDouble(45);
     const QJsonArray pts = o.value(u"pts"_s).toArray();
     s.pts.reserve(pts.size());
     for (const QJsonValue &v : pts)
@@ -747,6 +748,10 @@ QJsonObject PageDocument::strokeToJson(const Stroke &s)
         o.remove(u"effect"_s);
     else
         o.insert(u"effect"_s, s.effect);
+    if (s.tool != u"fountain"_s || std::abs(s.nib - 45) < 0.05)
+        o.remove(u"nib"_s);
+    else
+        o.insert(u"nib"_s, std::round(s.nib * 10) / 10.0);
     if (s.shape.isEmpty())
         o.remove(u"shape"_s);
     else

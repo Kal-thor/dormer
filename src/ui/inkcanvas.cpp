@@ -864,6 +864,7 @@ void InkCanvas::begin(const QPointF &viewPos, qreal pressure, qint64 time, const
         m_current.color = m_color;
         m_current.width = m_width;
         m_current.effect = InkStyle::isEffect(m_effect) ? m_effect : QString();
+        m_current.nib = m_nib;
         m_current.pts = {float(pos.x()), float(pos.y()), float(pressure), 0.f};
         m_drawShape = m_shape;
         m_shapeStart = pos;
@@ -1113,11 +1114,8 @@ void InkCanvas::extend(const QPointF &viewPos, qreal pressure, qint64 time)
         m_holdTimer.start();
     }
     m_current.pts << float(pos.x()) << float(pos.y()) << float(pressure) << float(time - m_t0);
-    // the new point also bends the curve of the segment before it (strokes are drawn smoothed)
-    const QPointF before = n > 1 ? QPointF(m_current.pts[(n - 2) * 4], m_current.pts[(n - 2) * 4 + 1]) : last;
-    QRectF dirty = QRectF(last, pos).normalized().united(QRectF(before, last).normalized());
-    const qreal w = (m_width * 1.5 + 3) * m_zoom;
-    updateOverlay(QRectF(dirty.topLeft() * m_zoom - m_offset, dirty.size() * m_zoom).adjusted(-w, -w, w, w).toAlignedRect());
+    // the whole stroke: leaving out jitter (InkStyle::simplified) can settle points anywhere along it
+    updateOverlay();
 }
 
 void InkCanvas::finish()
