@@ -223,6 +223,7 @@ Item {
                 TextEdit {
                     id: cellEdit
                     objectName: "cellText"
+                    renderType: table.page.pageTextRender !== undefined ? table.page.pageTextRender : Text.NativeRendering
                     x: Kirigami.Units.smallSpacing
                     y: Kirigami.Units.smallSpacing
                     width: parent.width - 2 * Kirigami.Units.smallSpacing

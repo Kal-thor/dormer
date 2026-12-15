@@ -533,6 +533,7 @@ Item {
     TextEdit {
         id: edit
         objectName: "boxText"
+        renderType: box.page.pageTextRender !== undefined ? box.page.pageTextRender : Text.NativeRendering
         x: box.pad
         y: box.pad
         width: box.width - 2 * box.pad

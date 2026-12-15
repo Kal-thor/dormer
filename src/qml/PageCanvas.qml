@@ -472,6 +472,9 @@ Item {
     property point lastClick: Qt.point(-1, -1)
     // ---- zoom + the visible part of the page, in page coordinates ----
     property real zoom: 1.0
+    // KDE draws text natively (hinted, sharpest at 100%), but that's a bitmap the page's scale then stretches, so
+    // zoomed text went blurry. Away from 100% the page's text is drawn from the glyph outlines instead (sharp at any size).
+    readonly property int pageTextRender: Math.abs(zoom - 1) < 0.001 ? Text.NativeRendering : Text.CurveRendering
     readonly property bool touchPan: (Kirigami.Settings.tabletMode || Kirigami.Settings.hasTransientTouchInput)
                                      && (canvas.tool === "none" || canvas.readOnly)
     readonly property var zoomSteps: [0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
@@ -1381,6 +1384,7 @@ Item {
                 TextInput {
                     id: titleInput
                     objectName: "pageTitle"
+                    renderType: canvas.pageTextRender
                     Layout.fillWidth: true
                     text: canvas.document.title
                     font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.9
@@ -1398,6 +1402,7 @@ Item {
                         visible: titleInput.text.length === 0
                         text: i18n("Untitled page")
                         font: titleInput.font
+                        renderType: canvas.pageTextRender
                         opacity: 0.45
                     }
                 }
@@ -1440,6 +1445,7 @@ Item {
                               + canvas.document.created.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
                         opacity: 0.7
                         font: Kirigami.Theme.smallFont
+                        renderType: canvas.pageTextRender
                     }
                     Item { implicitWidth: Kirigami.Units.largeSpacing; visible: dailyNav.visible && dateLabel.visible }
                     RowLayout {
