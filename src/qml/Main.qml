@@ -1766,15 +1766,6 @@ Kirigami.ApplicationWindow {
                 onTriggered: nav.goBack()
             },
             Kirigami.Action {
-                // the ribbon's arrow hid it, tab names and all; this brings it back
-                text: i18nc("@action:button", "Ribbon")
-                icon.source: Icons.get("arrow-down"); icon.color: "transparent"
-                visible: canvas.ribbonOutside && canvas.ribbon.hidden
-                displayHint: Kirigami.DisplayHint.KeepVisible
-                tooltip: i18n("Show the ribbon (Ctrl+Shift+R)")
-                onTriggered: canvas.ribbon.showRibbon()
-            },
-            Kirigami.Action {
                 text: i18nc("@action:button", "Search")
                 icon.source: Icons.get("search"); icon.color: "transparent"
                 shortcut: "Ctrl+E"
@@ -1972,6 +1963,17 @@ Kirigami.ApplicationWindow {
                 icon.source: Icons.get("folder-open"); icon.color: "transparent"
                 displayHint: Kirigami.DisplayHint.AlwaysHide
                 onTriggered: Qt.openUrlExternally("file://" + lib.rootPath)
+            },
+            Kirigami.Action {
+                // hide / show the whole ribbon (tab names too); last in the list so it sits right before the ⋮ menu.
+                // Clicking the ribbon's open tab folds just its tools.
+                text: canvas.ribbon.hidden ? i18nc("@action:button", "Show Ribbon") : i18nc("@action:button", "Hide Ribbon")
+                icon.source: Icons.get(canvas.ribbon.hidden ? "arrow-down" : "arrow-up"); icon.color: "transparent"
+                visible: canvas.ribbonOutside
+                displayHint: Kirigami.DisplayHint.IconOnly | Kirigami.DisplayHint.KeepVisible
+                tooltip: canvas.ribbon.hidden ? i18n("Show the ribbon (Ctrl+Shift+R)")
+                                              : i18n("Hide the ribbon for more room (Ctrl+Shift+R). Clicking the open tab folds just the tools.")
+                onTriggered: canvas.ribbon.hidden ? canvas.ribbon.showRibbon() : canvas.ribbon.hidden = true
             }
         ]
 

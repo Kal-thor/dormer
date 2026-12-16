@@ -119,12 +119,6 @@ QQC2.ToolBar {
     property alias collapsed: ribbonSettings.collapsed
     property alias hidden: ribbonSettings.hidden
     function showRibbon() { hidden = false; collapsed = false }
-    // Folding hides the tools row, but the column layout only re-measures when something asks it to, so the bar
-    // (and the window's ribbon slot) could keep its open height and leave an empty band. Re-measure right away.
-    function relayout() { contentItem.ensurePolished() }
-    onCollapsedChanged: Qt.callLater(relayout)
-    onVisibleChanged: Qt.callLater(relayout)
-    onCompactChanged: Qt.callLater(relayout)
     // clicking the open tab folds the tools away (Settings ▸ Layout can turn this off)
     readonly property bool foldOnClick: app ? app.ribbonFoldOnClick : true
     function tabClicked(key) {
@@ -460,13 +454,6 @@ QQC2.ToolBar {
             }
             Item { Layout.fillWidth: true }
             Btn {
-                objectName: "ribbonFold"
-                icon.source: Icons.get("arrow-up"); icon.color: "transparent"
-                text: i18n("Hide the ribbon")
-                tip: i18n("Hide the tabs and tools for more room (the ribbon button at the top or Ctrl+Shift+R brings them back). Clicking the open tab folds just the tools.")
-                onClicked: bar.hidden = true
-            }
-            Btn {
                 icon.source: Icons.get("edit-undo"); icon.color: "transparent"
                 text: i18n("Undo")
                 tip: i18n("Undo (Ctrl+Z)")
@@ -486,6 +473,9 @@ QQC2.ToolBar {
         // ---- tool row ----
         // phone layout: one row at the bottom, [tab ▾] [tools, scrolling sideways] [undo redo]
         RowLayout {
+            // Folded on desktop, the whole row goes, not just the tools inside it: the column only reliably drops
+            // a hidden direct child, and a row of hidden children could keep its height (an empty band).
+            visible: !bar.collapsed || bar.compact
             Layout.fillWidth: true
             spacing: 0
             QQC2.ToolButton {
