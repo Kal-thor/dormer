@@ -5,6 +5,7 @@
 #include <QDate>
 #include <QFileSystemWatcher>
 #include <QJsonArray>
+#include <QSet>
 #include <QTimer>
 #include <QtQml/qqmlregistration.h>
 #include <functional>
@@ -133,6 +134,18 @@ public:
     // Moves those of `names` that are still unused into the notebook's trash, as one "Unused pictures and files" item
     // (restore puts them back). Returns the trash item's path ("" if nothing moved).
     Q_INVOKABLE QString tidyAssets(const QString &notebookPath, const QStringList &names, const QStringList &alsoUsed = {});
+    // Background check (a worker thread), run a little after a notebook opens: how much of _assets is unused, and with
+    // autoTidyDays > 0, moves files that have been unused that long into the trash (one restorable item, as above).
+    // The result arrives in unusedAssetsChecked: {notebook, count, size, tidiedCount, tidiedSize, trashItem}.
+    Q_INVOKABLE void checkUnusedAssets(const QString &notebookPath, const QStringList &alsoUsed = {}, int autoTidyDays = 0);
+    // The work itself, safe on any thread. The "unused for N days" clock starts when THIS device first sees a file
+    // unused (kept in `recordFile`, not the file's mtime, which sync tools copy from the other device) and restarts
+    // whenever a page uses it again, so a picture that arrives before its page is never old enough to go.
+    static QVariantMap checkUnused(const QString &notebookPath, const QStringList &alsoUsed, int autoTidyDays,
+                                   const QString &recordFile, const QDateTime &now);
+    // Per device, in the cache folder: {name: first seen unused (ISO time)} for one notebook.
+    static QString unusedRecordFile(const QString &notebookPath);
+    static QVariantMap scanUnusedAssets(const QString &notebookPath, const QStringList &alsoUsed);
 
     // ---- file sync ----
     // Copies the current library into `target` (moving to a synced folder). Refuses if `target` already has
@@ -197,6 +210,7 @@ Q_SIGNALS:
     void tagDefinitionsChanged();
     void pensChanged();
     void errorOccurred(const QString &message);
+    void unusedAssetsChecked(const QString &notebookPath, const QVariantMap &result);
     void watchingChanged();
     void conflictsChanged();
     void templatesChanged();
@@ -209,6 +223,7 @@ Q_SIGNALS:
     void conflictsFound(const QStringList &titles);
 
 private:
+    QSet<QString> m_checkingAssets; // notebooks with a background unused-files check running
     struct Node {
         Kind kind = Notebook;
         QString id, name, path, color, parentPageId, created;

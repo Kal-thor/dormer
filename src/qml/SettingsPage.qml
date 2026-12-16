@@ -377,6 +377,63 @@ FormCard.FormCardPage {
         }
     }
 
+    FormCard.FormHeader { title: i18nc("@title:group", "Unused pictures and files") }
+    FormCard.FormCard {
+        FormCard.FormComboBoxDelegate {
+            id: hintCombo
+            text: i18n("Point them out once they add up to")
+            model: page.app.tidyHintSizes.concat([{ key: -1, label: i18nc("@item:inlistbox", "Custom…") }])
+            textRole: "label"
+            currentIndex: {
+                const l = page.app.tidyHintSizes, i = page.indexOfKey(l, page.s.tidyHintMB)
+                return l[i].key === page.s.tidyHintMB ? i : l.length
+            }
+            onActivated: (i) => {
+                if (i < page.app.tidyHintSizes.length)
+                    page.s.tidyHintMB = page.app.tidyHintSizes[i].key
+                else
+                    customHint.forceActiveFocus()
+            }
+        }
+        FormCard.FormSpinBoxDelegate {
+            id: customHint
+            visible: hintCombo.currentIndex === page.app.tidyHintSizes.length
+            label: i18n("Megabytes")
+            from: 1
+            to: 100000
+            value: Math.max(1, page.s.tidyHintMB)
+            onValueChanged: if (visible) page.s.tidyHintMB = value
+        }
+        FormCard.FormComboBoxDelegate {
+            id: autoCombo
+            text: i18n("Move them to the trash after they've been unused for")
+            model: page.app.autoTidyAges.concat([{ key: -1, label: i18nc("@item:inlistbox", "Custom…") }])
+            textRole: "label"
+            currentIndex: {
+                const l = page.app.autoTidyAges, i = page.indexOfKey(l, page.s.autoTidyDays)
+                return l[i].key === page.s.autoTidyDays ? i : l.length
+            }
+            onActivated: (i) => {
+                if (i < page.app.autoTidyAges.length)
+                    page.s.autoTidyDays = page.app.autoTidyAges[i].key
+                else
+                    customDays.forceActiveFocus()
+            }
+        }
+        FormCard.FormSpinBoxDelegate {
+            id: customDays
+            visible: autoCombo.currentIndex === page.app.autoTidyAges.length
+            label: i18n("Days")
+            from: 1
+            to: 3650
+            value: Math.max(1, page.s.autoTidyDays)
+            onValueChanged: if (visible) page.s.autoTidyDays = value
+        }
+        FormCard.FormTextDelegate {
+            description: i18n("Pictures and files you've removed from every page stay in the notebook until it's tidied, so undo keeps working. Dormer checks a few seconds after a notebook opens, without slowing anything down. Tidied files go to the notebook's trash, where Trash… can put them back. The days count from when this device first noticed a file was unused, so a picture still arriving from another device before its page is never tidied away.")
+        }
+    }
+
     FolderDialog {
         id: folderDialog
         title: i18nc("@title:window", "Notebook Folder")

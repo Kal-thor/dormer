@@ -22,6 +22,10 @@
 #include <QHash>
 #include <QJsonObject>
 #include <QStandardPaths>
+#include <QPointer>
+#include <QThreadPool>
+#include <QCoreApplication>
+#include <QSet>
 #include <algorithm>
 #include <climits>
 #include <functional>
@@ -2051,6 +2055,11 @@ QVariantList Library::quickFind(const QString &query, const QStringList &recentI
 // ---- tidy notebook ----
 QVariantMap Library::unusedAssets(const QString &notebookPath, const QStringList &alsoUsed) const
 {
+    return scanUnusedAssets(notebookPath, alsoUsed);
+}
+
+QVariantMap Library::scanUnusedAssets(const QString &notebookPath, const QStringList &alsoUsed)
+{
     const QString root = QDir::cleanPath(notebookPath);
     QDir assets(root + u'/' + QLatin1String(Storage::AssetsDir));
     QVariantMap out{{u"notebook"_s, root}};
@@ -2096,17 +2105,9 @@ QVariantMap Library::unusedAssets(const QString &notebookPath, const QStringList
     return out;
 }
 
-QString Library::tidyAssets(const QString &notebookPath, const QStringList &names, const QStringList &alsoUsed)
+// Moves `go` (names in _assets, already checked as unused) into one new "Unused files <date>" trash item.
+static QString moveAssetsToTrash(const QString &root, const QStringList &go)
 {
-    const QString root = QDir::cleanPath(notebookPath);
-    // check again right now: only files that are still unused go
-    QSet<QString> unused;
-    for (const QVariant &v : unusedAssets(root, alsoUsed).value(u"files"_s).toList())
-        unused.insert(v.toMap().value(u"name"_s).toString());
-    QStringList go;
-    for (const QString &n : names)
-        if (unused.contains(n) && !n.contains(u'/') && !n.contains(u'\\'))
-            go << n;
     if (go.isEmpty())
         return {};
     QDir trash(root + u"/_trash"_s);
@@ -2116,10 +2117,102 @@ QString Library::tidyAssets(const QString &notebookPath, const QStringList &name
         return {};
     QDir dest(trash.filePath(dirName));
     QStringList moved;
-    for (const QString &n : std::as_const(go))
+    for (const QString &n : go)
         if (QFile::rename(root + u'/' + QLatin1String(Storage::AssetsDir) + u'/' + n, dest.filePath(n)))
             moved << n;
+    if (moved.isEmpty()) {
+        trash.rmdir(dirName);
+        return {};
+    }
     Storage::writeJson(dest.filePath(u"tidy.json"_s),
                        QJsonObject{{u"format"_s, u"dormer-tidy/1"_s}, {u"at"_s, Storage::nowIso()}, {u"files"_s, QJsonArray::fromStringList(moved)}});
     return QDir::cleanPath(dest.path());
+}
+
+QString Library::tidyAssets(const QString &notebookPath, const QStringList &names, const QStringList &alsoUsed)
+{
+    const QString root = QDir::cleanPath(notebookPath);
+    // check again right now: only files that are still unused go
+    QSet<QString> unused;
+    for (const QVariant &v : scanUnusedAssets(root, alsoUsed).value(u"files"_s).toList())
+        unused.insert(v.toMap().value(u"name"_s).toString());
+    QStringList go;
+    for (const QString &n : names)
+        if (unused.contains(n) && !n.contains(u'/') && !n.contains(u'\\'))
+            go << n;
+    return moveAssetsToTrash(root, go);
+}
+
+QString Library::unusedRecordFile(const QString &notebookPath)
+{
+    const QByteArray key = QCryptographicHash::hash(QDir::cleanPath(notebookPath).toUtf8(), QCryptographicHash::Sha1).toHex();
+    return QStandardPaths::writableLocation(QStandardPaths::CacheLocation) + u"/unused-assets/"_s + QString::fromLatin1(key) + u".json"_s;
+}
+
+QVariantMap Library::checkUnused(const QString &notebookPath, const QStringList &alsoUsed, int autoTidyDays,
+                                 const QString &recordFile, const QDateTime &now)
+{
+    const QString root = QDir::cleanPath(notebookPath);
+    QVariantMap scan = scanUnusedAssets(root, alsoUsed);
+    // the record keeps only files that are unused right now, so a file that got used again starts over
+    const QJsonObject before = Storage::readJson(recordFile);
+    QJsonObject record;
+    QStringList old;
+    QHash<QString, qint64> sizes;
+    for (const QVariant &v : scan.value(u"files"_s).toList()) {
+        const QVariantMap f = v.toMap();
+        const QString name = f.value(u"name"_s).toString();
+        sizes.insert(name, f.value(u"size"_s).toLongLong());
+        QDateTime seen = QDateTime::fromString(before.value(name).toString(), Qt::ISODate);
+        if (!seen.isValid() || seen > now)
+            seen = now;
+        record.insert(name, seen.toUTC().toString(Qt::ISODate));
+        if (autoTidyDays > 0 && seen.secsTo(now) >= qint64(autoTidyDays) * 86400 && !name.contains(u'/') && !name.contains(u'\\'))
+            old << name;
+    }
+    QString item;
+    qint64 tidiedSize = 0;
+    int tidied = 0;
+    if (!old.isEmpty()) {
+        item = moveAssetsToTrash(root, old);
+        for (const QString &n : std::as_const(old))
+            if (!item.isEmpty() && QFile::exists(item + u'/' + n)) {
+                ++tidied;
+                tidiedSize += sizes.value(n);
+                record.remove(n);
+            }
+    }
+    if (record != before) {
+        if (record.isEmpty())
+            QFile::remove(recordFile);
+        else {
+            QDir().mkpath(QFileInfo(recordFile).path());
+            Storage::writeJson(recordFile, record);
+        }
+    }
+    return {{u"notebook"_s, root},
+            {u"count"_s, scan.value(u"files"_s).toList().size() - tidied},
+            {u"size"_s, scan.value(u"size"_s).toLongLong() - tidiedSize},
+            {u"tidiedCount"_s, tidied},
+            {u"tidiedSize"_s, tidiedSize},
+            {u"trashItem"_s, item}};
+}
+
+void Library::checkUnusedAssets(const QString &notebookPath, const QStringList &alsoUsed, int autoTidyDays)
+{
+    const QString root = QDir::cleanPath(notebookPath);
+    if (root.isEmpty() || !QFileInfo::exists(root + u"/notebook.json"_s) || m_checkingAssets.contains(root))
+        return;
+    m_checkingAssets.insert(root);
+    const QString record = unusedRecordFile(root);
+    QPointer<Library> self(this);
+    QThreadPool::globalInstance()->start([self, root, alsoUsed, autoTidyDays, record] {
+        const QVariantMap result = checkUnused(root, alsoUsed, autoTidyDays, record, QDateTime::currentDateTimeUtc());
+        QMetaObject::invokeMethod(qApp, [self, root, result] {
+            if (!self)
+                return;
+            self->m_checkingAssets.remove(root);
+            Q_EMIT self->unusedAssetsChecked(root, result);
+        }, Qt::QueuedConnection);
+    });
 }

@@ -171,6 +171,11 @@ Kirigami.ApplicationWindow {
         // quick switcher and command palette: most recent first (page ids; "group\u0001name" of commands)
         property string recentPages: "[]"
         property string recentCommands: "[]"
+        // unused pictures and files: point them out once they add up to this many MB (0 = never), move them to the
+        // trash once they've been unused this many days (0 = never), and what "Not Now" was said to (notebook id → bytes)
+        property real tidyHintMB: 20
+        property int autoTidyDays: 0
+        property string tidyDismissed: "{}"
     }
 
     Library {
@@ -181,6 +186,7 @@ Kirigami.ApplicationWindow {
         // file sync: pages edited elsewhere (no structure change) need re-indexing too
         onFilesChanged: searchIndex.refresh()
         onExternallyChanged: root.followExternalChange()
+        onUnusedAssetsChecked: (path, result) => root.unusedAssetsChecked(path, result)
         onConflictsFound: (titles) => root.showPassiveNotification(
             i18np("“%2” was changed on two devices at once. Both versions are kept; see the bar above the page.",
                   "%1 pages were changed on two devices at once. Both versions are kept; see the bar above each page.",
@@ -1210,9 +1216,99 @@ Kirigami.ApplicationWindow {
     TidyDialog {
         id: tidyDialog
         library: lib
-        onTidied: (count, bytes) => root.showPassiveNotification(
-            i18np("Moved 1 unused file (%2) to the trash.", "Moved %1 unused files (%2) to the trash.", count, tidyDialog.sizeText(bytes))
-            + " " + i18n("Trash… can put them back."), "long")
+        onTidied: (count, bytes) => {
+            root.showPassiveNotification(
+                i18np("Moved 1 unused file (%2) to the trash.", "Moved %1 unused files (%2) to the trash.", count, tidyDialog.sizeText(bytes))
+                + " " + i18n("Trash… can put them back."), "long")
+            root.checkUnusedAssets(tidyDialog.notebookPath)
+        }
+    }
+
+    // Unused pictures and files, checked in the background a few seconds after a notebook opens (never at startup's
+    // expense): a banner over the page once they add up (settings.tidyHintMB), and optionally automatic tidying of
+    // files unused for settings.autoTidyDays. Presets + Custom in Settings ▸ Unused pictures and files.
+    readonly property var tidyHintSizes: [
+        { key: 0, label: i18nc("@item:inlistbox unused files hint", "Never") },
+        { key: 5, label: i18nc("@item:inlistbox unused files hint", "5 MB") },
+        { key: 20, label: i18nc("@item:inlistbox unused files hint", "20 MB") },
+        { key: 100, label: i18nc("@item:inlistbox unused files hint", "100 MB") }
+    ]
+    readonly property var autoTidyAges: [
+        { key: 0, label: i18nc("@item:inlistbox automatic tidy", "Never (tidy by hand)") },
+        { key: 7, label: i18nc("@item:inlistbox automatic tidy", "1 week") },
+        { key: 30, label: i18nc("@item:inlistbox automatic tidy", "30 days") },
+        { key: 90, label: i18nc("@item:inlistbox automatic tidy", "90 days") }
+    ]
+    // notebook path -> {notebook, count, size} for the banner
+    property var tidyHints: ({})
+    function setTidyHint(path, hint) {
+        const h = Object.assign({}, tidyHints)
+        if (hint) h[path] = hint
+        else delete h[path]
+        tidyHints = h
+    }
+    property var tidyCheckedAt: ({})   // notebook path -> when it was last checked (ms)
+    function checkUnusedAssets(notebookPath) {
+        if (notebookPath.length === 0)
+            return
+        if (settings.tidyHintMB <= 0 && settings.autoTidyDays <= 0) {
+            setTidyHint(notebookPath, null)
+            return
+        }
+        const checked = Object.assign({}, tidyCheckedAt)
+        checked[notebookPath] = Date.now()
+        tidyCheckedAt = checked
+        // the open page's pictures, including ones its undo steps could bring back
+        const refs = pageDoc.loaded && lib.pathAt(lib.notebookOf(lib.indexForPath(pageDoc.path))) === notebookPath
+            ? pageDoc.assetRefs() : []
+        lib.checkUnusedAssets(notebookPath, refs, settings.autoTidyDays)
+    }
+    function notebookKey(path) {
+        return lib.idAt(lib.indexForPath(path)) || path
+    }
+    function unusedAssetsChecked(path, r) {
+        if (r.tidiedCount > 0)
+            showPassiveNotification(
+                i18np("Moved 1 file no page had used for %3 days (%2) from “%4” to the trash.",
+                      "Moved %1 files no page had used for %3 days (%2) from “%4” to the trash.",
+                      r.tidiedCount, tidyDialog.sizeText(r.tidiedSize), settings.autoTidyDays, lib.nameAt(lib.indexForPath(path)))
+                + " " + i18n("Trash… can put them back."), "long")
+        const limit = settings.tidyHintMB * 1024 * 1024
+        const dismissed = JSON.parse(settings.tidyDismissed || "{}")[notebookKey(path)] || 0
+        setTidyHint(path, limit > 0 && r.size >= limit && r.size >= dismissed + limit
+                    ? { notebook: path, count: r.count, size: r.size } : null)
+    }
+    // "Not Now": quiet until another tidyHintMB of unused files piles up on top of this
+    function dismissTidyHint() {
+        const hint = visibleTidyHint
+        if (!hint)
+            return
+        const d = JSON.parse(settings.tidyDismissed || "{}")
+        d[notebookKey(hint.notebook)] = hint.size
+        settings.tidyDismissed = JSON.stringify(d)
+        setTidyHint(hint.notebook, null)
+    }
+    readonly property var visibleTidyHint: tidyHints[currentNotebookPath] || null
+    readonly property string visibleTidyText: visibleTidyHint
+        ? i18np("“%3” has 1 picture or file that no page uses (%2).", "“%3” has %1 pictures and files that no page uses (%2).",
+                visibleTidyHint.count, tidyDialog.sizeText(visibleTidyHint.size), lib.nameAt(lib.indexForPath(visibleTidyHint.notebook)))
+        : ""
+    // a few seconds after a notebook is opened (once an hour per notebook at most)
+    Timer {
+        id: tidyCheckTimer
+        interval: 5000
+        onTriggered: {
+            const path = root.currentNotebookPath
+            const last = root.tidyCheckedAt[path] || 0
+            if (Date.now() - last > 60 * 60 * 1000)
+                root.checkUnusedAssets(path)
+        }
+    }
+    onCurrentNotebookPathChanged: tidyCheckTimer.restart()
+    Connections {
+        target: settings
+        function onTidyHintMBChanged() { root.tidyCheckedAt = ({}); root.tidyHints = ({}); tidyCheckTimer.restart() }
+        function onAutoTidyDaysChanged() { root.tidyCheckedAt = ({}); tidyCheckTimer.restart() }
     }
 
     TemplatePicker {

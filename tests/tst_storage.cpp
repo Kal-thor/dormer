@@ -1979,6 +1979,104 @@ private Q_SLOTS:
         QVERIFY(!QFile::exists(assets + removed));
     }
 
+    void unusedAssetsCheck()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex nb = lib.createNotebook(u"NB"_s);
+        const QString nbPath = lib.pathAt(nb);
+        const QString page = lib.pathAt(lib.createPage(lib.createSection(nb, u"S"_s), u"P"_s));
+        const QString assets = nbPath + u"/_assets/"_s;
+        QDir().mkpath(assets);
+        auto put = [&](const QString &name, int bytes) {
+            QFile f(assets + name);
+            QVERIFY(f.open(QIODevice::WriteOnly));
+            f.write(QByteArray(bytes, 'x'));
+        };
+        put(u"a.png"_s, 1000);
+        put(u"b.png"_s, 2000);
+        put(u"used.png"_s, 50);
+        auto usePics = [&](const QStringList &names) {
+            QJsonArray objs;
+            for (const QString &n : names)
+                objs.append(QJsonObject{{u"type"_s, u"image"_s}, {u"src"_s, QString(u"_assets/"_s + n)}});
+            QJsonObject p = Storage::readJson(page);
+            p.insert(u"objects"_s, objs);
+            QVERIFY(Storage::writeJson(page, p));
+        };
+        usePics({u"used.png"_s});
+        const QString record = dir.path() + u"/cache/unused.json"_s;
+        const QDateTime t0 = QDateTime::fromString(u"2026-01-01T12:00:00Z"_s, Qt::ISODate);
+
+        // first look: counts and sizes, the clock starts for both unused files, nothing moves (auto tidy off)
+        QVariantMap r = Library::checkUnused(nbPath, {}, 0, record, t0);
+        QCOMPARE(r.value(u"count"_s).toInt(), 2);
+        QCOMPARE(r.value(u"size"_s).toLongLong(), 3000);
+        QCOMPARE(r.value(u"tidiedCount"_s).toInt(), 0);
+        QCOMPARE(Storage::readJson(record).keys(), (QStringList{u"a.png"_s, u"b.png"_s}));
+
+        // b.png gets used again on day 20: its clock is dropped
+        usePics({u"used.png"_s, u"b.png"_s});
+        r = Library::checkUnused(nbPath, {}, 30, record, t0.addDays(20));
+        QCOMPARE(r.value(u"count"_s).toInt(), 1);
+        QCOMPARE(Storage::readJson(record).keys(), QStringList{u"a.png"_s});
+        // ...and unused again on day 25: the clock starts over from then
+        usePics({u"used.png"_s});
+        Library::checkUnused(nbPath, {}, 30, record, t0.addDays(25));
+        QCOMPARE(Storage::readJson(record).value(u"b.png"_s).toString(), t0.addDays(25).toString(Qt::ISODate));
+
+        // day 31 with 30 days: only a.png is old enough; the open page's undo steps (alsoUsed) keep a file too
+        put(u"undo.png"_s, 10);
+        {   // as if undo.png had been seen unused since day 0
+            QJsonObject rec = Storage::readJson(record);
+            rec.insert(u"undo.png"_s, t0.toString(Qt::ISODate));
+            QVERIFY(Storage::writeJson(record, rec));
+        }
+        r = Library::checkUnused(nbPath, {u"undo.png"_s}, 30, record, t0.addDays(31));
+        QCOMPARE(r.value(u"tidiedCount"_s).toInt(), 1);
+        QCOMPARE(r.value(u"tidiedSize"_s).toLongLong(), 1000);
+        QCOMPARE(r.value(u"count"_s).toInt(), 1); // b.png left
+        const QString item = r.value(u"trashItem"_s).toString();
+        QVERIFY(QFile::exists(item + u"/a.png"_s));
+        QVERIFY(QFile::exists(item + u"/tidy.json"_s));
+        QVERIFY(!QFile::exists(assets + u"a.png"_s));
+        QVERIFY(QFile::exists(assets + u"undo.png"_s));
+        QVERIFY(QFile::exists(assets + u"used.png"_s));
+        QVERIFY(!Storage::readJson(record).contains(u"a.png"_s));
+        QVERIFY(!Storage::readJson(record).contains(u"undo.png"_s)); // in use right now: clock dropped
+        // it's an ordinary restorable trash item
+        QVERIFY(!lib.restoreFromTrash(item).isEmpty());
+        QVERIFY(QFile::exists(assets + u"a.png"_s));
+
+        // a file arriving with an old mtime (sync tools copy it) still starts its clock now
+        put(u"synced.png"_s, 5);
+        {
+            QFile f(assets + u"synced.png"_s);
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.setFileTime(t0.addYears(-3), QFileDevice::FileModificationTime));
+        }
+        r = Library::checkUnused(nbPath, {}, 7, record, t0.addDays(40));
+        QVERIFY(QFile::exists(assets + u"synced.png"_s));
+        QCOMPARE(Storage::readJson(record).value(u"synced.png"_s).toString(), t0.addDays(40).toString(Qt::ISODate));
+
+        // nothing unused: the record file goes away
+        usePics({u"used.png"_s, u"a.png"_s, u"b.png"_s, u"undo.png"_s, u"synced.png"_s});
+        r = Library::checkUnused(nbPath, {}, 7, record, t0.addDays(41));
+        QCOMPARE(r.value(u"count"_s).toInt(), 0);
+        QVERIFY(!QFile::exists(record));
+
+        // the background version reports through the signal
+        QFile::remove(assets + u"used.png"_s);
+        put(u"late.png"_s, 7);
+        QSignalSpy spy(&lib, &Library::unusedAssetsChecked);
+        lib.checkUnusedAssets(nbPath, {}, 0);
+        QVERIFY(spy.wait(5000));
+        QCOMPARE(spy.first().at(0).toString(), QDir::cleanPath(nbPath));
+        QCOMPARE(spy.first().at(1).toMap().value(u"count"_s).toInt(), 1);
+        QFile::remove(Library::unusedRecordFile(nbPath));
+    }
+
     void quickFind()
     {
         // matching rules

@@ -1262,7 +1262,34 @@ Item {
             }
         ]
     }
-    readonly property Item bannersBottom: syncBanner.visible ? syncBanner : readOnlyBanner.visible ? readOnlyBanner : topExtra
+    // Unused pictures and files in this notebook add up (Main checks in the background a few seconds after it opens).
+    Kirigami.InlineMessage {
+        id: tidyBanner
+        objectName: "tidyBanner"
+        anchors { left: parent.left; right: sideExtra.left
+                  top: syncBanner.visible ? syncBanner.bottom : readOnlyBanner.visible ? readOnlyBanner.bottom : topExtra.bottom
+                  margins: Kirigami.Units.smallSpacing }
+        visible: !canvas.readOnly && canvas.document.loaded && !!canvas.app && canvas.app.visibleTidyText.length > 0
+        type: Kirigami.MessageType.Information
+        icon.source: Icons.get("edit-clear-all"); icon.color: "transparent"
+        text: canvas.app ? canvas.app.visibleTidyText : ""
+        actions: [
+            Kirigami.Action {
+                text: i18nc("@action:button unused files", "Tidy…")
+                icon.source: Icons.get("edit-clear-all"); icon.color: "transparent"
+                tooltip: i18n("See them and move the ones you don't need to the notebook's trash")
+                onTriggered: canvas.app.askTidy(canvas.app.visibleTidyHint.notebook)
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button unused files", "Not Now")
+                icon.source: Icons.get("dialog-cancel"); icon.color: "transparent"
+                tooltip: i18n("Don't mention it again until more unused files pile up")
+                onTriggered: canvas.app.dismissTidyHint()
+            }
+        ]
+    }
+    readonly property Item bannersBottom: tidyBanner.visible ? tidyBanner : syncBanner.visible ? syncBanner
+        : readOnlyBanner.visible ? readOnlyBanner : topExtra
     Loader {
         id: sideExtra
         anchors { right: parent.right; top: canvas.ribbonTop ? formatBar.bottom : parent.top
