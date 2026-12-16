@@ -970,17 +970,49 @@ static bool removeFromOrder(const QString &jsonPath, const QString &key, const Q
 
 bool Library::setNotebookColor(const QModelIndex &index, const QString &color)
 {
+    const Node *n = index.model() == this ? nodeAt(index) : nullptr;
+    return n && n->kind == Notebook && setNodeColor(index, color);
+}
+
+QString Library::colorAt(const QModelIndex &index) const
+{
+    const Node *n = index.model() == this ? nodeAt(index) : nullptr;
+    return n ? n->color : QString();
+}
+
+QStringList Library::sectionPalette() const
+{
+    return kSectionColors;
+}
+
+QString Library::defaultSectionColor(const QModelIndex &index) const
+{
+    const Node *n = index.model() == this ? nodeAt(index) : nullptr;
+    if (!n || n->kind != Section || !n->parent)
+        return {};
+    int row = 0;
+    for (const auto &c : n->parent->children) {
+        if (c.get() == n)
+            break;
+        ++row;
+    }
+    return kSectionColors.at(row % kSectionColors.size());
+}
+
+bool Library::setNodeColor(const QModelIndex &index, const QString &wanted)
+{
     static const QRegularExpression rgb(u"^#[0-9a-fA-F]{6}$"_s);
-    if (index.model() != this || (!color.isEmpty() && (color.size() != 7 || !rgb.match(color).hasMatch())))
+    if (index.model() != this || (!wanted.isEmpty() && (wanted.size() != 7 || !rgb.match(wanted).hasMatch())))
         return false;
     Node *book = nodeAt(index);
-    if (!book || book->kind != Notebook)
+    if (!book || (book->kind != Notebook && book->kind != Section))
         return false;
-    const QString file = book->path + u'/' + QLatin1String(Storage::NotebookFile);
+    const QString color = book->kind == Section && wanted.isEmpty() ? defaultSectionColor(index) : wanted;
+    const QString file = metaFile(book);
     bool ok = false;
     auto json = Storage::readJson(file, &ok);
     if (!ok || json.value(u"id"_s).toString() != book->id) {
-        Q_EMIT errorOccurred(u"Cannot update notebook: %1"_s.arg(file));
+        Q_EMIT errorOccurred(u"Cannot update %1: %2"_s.arg(book->kind == Section ? u"section"_s : u"notebook"_s, file));
         return false;
     }
     json.insert(u"color"_s, color);

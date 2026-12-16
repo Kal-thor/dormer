@@ -186,6 +186,50 @@ private Q_SLOTS:
         QVERIFY(!QFile::exists(file));
     }
 
+    void sectionColor()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        auto book = lib.createNotebook(u"Field notes"_s);
+        auto first = lib.createSection(book, u"Maps"_s);
+        auto second = lib.createSection(book, u"Birds"_s);
+        const QString path = lib.pathAt(second);
+        const QString file = path + u"/section.json"_s;
+        const auto original = Storage::readJson(file);
+        const QString automatic = second.data(Library::ColorRole).toString();
+        QCOMPARE(lib.defaultSectionColor(second), automatic);
+        QCOMPARE(lib.sectionPalette().at(1), automatic);
+        QVERIFY(lib.defaultSectionColor(book).isEmpty());
+        QVERIFY(!lib.setNodeColor(second, u"red"_s));
+        QSignalSpy changes(&lib, &Library::dataChanged);
+        QVERIFY(lib.setNodeColor(second, u"#ff8a65"_s));
+        QCOMPARE(changes.size(), 1);
+        QCOMPARE(changes.at(0).at(2).value<QList<int>>(), QList<int>{Library::ColorRole});
+        QCOMPARE(second.data(Library::ColorRole).toString(), u"#ff8a65"_s);
+        QCOMPARE(lib.colorAt(second), u"#ff8a65"_s);
+        QCOMPARE(first.data(Library::ColorRole).toString(), lib.sectionPalette().at(0));
+        // only the colour changed in the file
+        auto edited = Storage::readJson(file);
+        QCOMPARE(edited.value(u"color"_s).toString(), u"#ff8a65"_s);
+        edited.insert(u"color"_s, original.value(u"color"_s));
+        QCOMPARE(edited, original);
+        lib.reload();
+        second = lib.indexForPath(path);
+        QCOMPARE(second.data(Library::ColorRole).toString(), u"#ff8a65"_s);
+        // Automatic restores the palette colour byte for byte
+        QVERIFY(lib.setNodeColor(second, QString()));
+        QCOMPARE(Storage::readJson(file), original);
+        // setNotebookColor still refuses sections; groups and pages have no colour picker
+        QVERIFY(!lib.setNotebookColor(second, u"#112233"_s));
+        auto group = lib.createGroup(book, u"Trips"_s);
+        QVERIFY(!lib.setNodeColor(group, u"#112233"_s));
+        // a section whose file vanished is left alone
+        QVERIFY(QFile::remove(file));
+        QVERIFY(!lib.setNodeColor(second, u"#112233"_s));
+        QVERIFY(!QFile::exists(file));
+    }
+
     void orderAndSubpages()
     {
         QTemporaryDir dir;

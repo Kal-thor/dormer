@@ -85,6 +85,12 @@ public:
     Q_INVOKABLE QString idAt(const QModelIndex &index) const;
     // Renames a notebook/section (JSON name + folder) or a page (title + file). Returns the new path.
     Q_INVOKABLE bool setNotebookColor(const QModelIndex &index, const QString &color);
+    // Notebook icon or section colour (#RRGGBB). Empty: a notebook follows the icon style, a section gets its
+    // palette colour back (by position).
+    Q_INVOKABLE bool setNodeColor(const QModelIndex &index, const QString &color);
+    Q_INVOKABLE QStringList sectionPalette() const;
+    Q_INVOKABLE QString colorAt(const QModelIndex &index) const;
+    Q_INVOKABLE QString defaultSectionColor(const QModelIndex &index) const;
     Q_INVOKABLE QString renameNode(const QModelIndex &index, const QString &name);
     // Moves a page (with its subpages), section or notebook into a "_trash" folder. Never deletes files.
     Q_INVOKABLE bool removeNode(const QModelIndex &index);

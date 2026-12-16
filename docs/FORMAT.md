@@ -57,6 +57,8 @@ too. A trashed page records `trash.from` as the section's path relative to the n
 { "format": "dormer-section/1", "id": "01J…", "name": "Meetings", "color": "#2E86DE", "created": "…",
   "pages": ["<page id>", "…"] }
 ```
+`color` (`#RRGGBB`) is the section's tab colour. New sections get the next colour of a fixed palette; the user can
+change it (right-click → Section Color…), and "Automatic" writes the palette colour for the section's position back.
 `pages` is the flat page order across all levels. Pages that aren't listed come after, sorted by `created`.
 Optional `template`: the id of the template new pages in this section start from (`builtin:…` or a user template id).
 Optional `sort`: the section keeps its pages sorted: `title`, `title-desc`, `created`, `created-desc` or `modified-desc`

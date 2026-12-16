@@ -1296,44 +1296,83 @@ Kirigami.ApplicationWindow {
         parent: QQC2.Overlay.overlay
         anchors.centerIn: parent
         modal: true
-        title: i18n("Notebook Icon Color")
+        // used for notebooks (icon colour) and sections (tab colour)
+        readonly property bool section: kind === Library.Section
+        title: section ? i18n("Section Color") : i18n("Notebook Icon Color")
         standardButtons: QQC2.Dialog.Cancel
         property string path
         property string bookId
         property string current
+        property string automatic
+        property int kind: Library.Notebook
+        // presets: one entry each; the section list starts with the colours new sections get
+        readonly property var bookPresets: ["#ed6064", "#ed8b36", "#dbac28", "#54b76d",
+                                            "#20b4ab", "#449deb", "#9875e9", "#e361aa"]
+        readonly property var sectionPresets: lib.sectionPalette().concat(
+            ["#D64541", "#F5C518", "#8BC34A", "#1ABC9C", "#3F51B5", "#FF8A65", "#8D6E63", "#6C7A89", "#455A64"])
         function pick(p) {
             path = p
             const idx = lib.indexForPath(p)
             bookId = lib.idAt(idx)
-            current = lib.data(idx, Library.ColorRole) || ""
+            kind = lib.kindAt(idx)
+            current = lib.colorAt(idx)
+            automatic = section ? lib.defaultSectionColor(idx) : ""
             open()
         }
         function apply(value) {
             const idx = lib.indexForPath(path)
             if (!idx.valid || lib.idAt(idx) !== bookId) {
-                root.showPassiveNotification(i18n("Notebook moved. Choose its color again."))
+                root.showPassiveNotification(section ? i18n("Section moved. Choose its color again.")
+                                                     : i18n("Notebook moved. Choose its color again."))
             } else {
-                lib.setNotebookColor(idx, value)
+                lib.setNodeColor(idx, value)
             }
             close()
         }
         contentItem: ColumnLayout {
             GridLayout {
-                columns: 4
+                columns: bookColors.section ? 8 : 4
                 Layout.alignment: Qt.AlignHCenter
                 Repeater {
-                    model: ["#ed6064", "#ed8b36", "#dbac28", "#54b76d",
-                            "#20b4ab", "#449deb", "#9875e9", "#e361aa"]
+                    model: bookColors.section ? bookColors.sectionPresets : bookColors.bookPresets
                     delegate: QQC2.ToolButton {
+                        id: swatch
                         required property string modelData
                         Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
                         Layout.preferredHeight: Layout.preferredWidth
-                        highlighted: bookColors.current.toLowerCase() === modelData
-                        Accessible.name: i18n("Notebook color %1", modelData)
-                        contentItem: Kirigami.Icon {
-                            source: Icons.get("folder-notes")
-                            isMask: true
-                            color: parent.modelData
+                        readonly property bool current: bookColors.current.toLowerCase() === modelData.toLowerCase()
+                        highlighted: current
+                        Accessible.name: bookColors.section ? i18n("Section color %1", modelData) : i18n("Notebook color %1", modelData)
+                        QQC2.ToolTip.text: modelData
+                        QQC2.ToolTip.visible: hovered
+                        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        contentItem: Item {
+                            Kirigami.Icon {
+                                anchors.fill: parent
+                                visible: !bookColors.section
+                                source: Icons.get("folder-notes")
+                                isMask: true
+                                color: swatch.modelData
+                            }
+                            // a little section tab
+                            Rectangle {
+                                visible: bookColors.section
+                                anchors.centerIn: parent
+                                width: parent.width * 0.8
+                                height: parent.height * 0.6
+                                radius: Kirigami.Units.cornerRadius
+                                color: swatch.modelData
+                                // ring around the section's current colour
+                                Rectangle {
+                                    visible: swatch.current
+                                    anchors.fill: parent
+                                    anchors.margins: -3
+                                    radius: parent.radius + 3
+                                    color: "transparent"
+                                    border.width: 2
+                                    border.color: Kirigami.Theme.textColor
+                                }
+                            }
                         }
                         onClicked: bookColors.apply(modelData)
                     }
@@ -1341,8 +1380,12 @@ Kirigami.ApplicationWindow {
             }
             RowLayout {
                 QQC2.Button {
-                    text: i18n("Default")
-                    icon.source: Icons.get("folder-notes"); icon.color: "transparent"
+                    text: bookColors.section ? i18n("Automatic") : i18n("Default")
+                    QQC2.ToolTip.text: bookColors.section ? i18n("The color this section gets from its place in the list")
+                                                          : i18n("Follow the icon style")
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    icon.source: bookColors.section ? "" : Icons.get("folder-notes"); icon.color: "transparent"
                     onClicked: bookColors.apply("")
                 }
                 QQC2.Button {
@@ -1357,7 +1400,7 @@ Kirigami.ApplicationWindow {
     }
     ColorDialog {
         id: customBookColor
-        title: i18n("Notebook Icon Color")
+        title: bookColors.title
         onAccepted: bookColors.apply(selectedColor.toString())
     }
 
@@ -1381,6 +1424,13 @@ Kirigami.ApplicationWindow {
             visible: nodeMenu.kind === Library.Notebook
             height: visible ? implicitHeight : 0
             text: i18nc("@action:inmenu", "Notebook Icon Color…")
+            icon.source: Icons.get("color-picker"); icon.color: "transparent"
+            onTriggered: bookColors.pick(nodeMenu.path)
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind === Library.Section
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "Section Color…")
             icon.source: Icons.get("color-picker"); icon.color: "transparent"
             onTriggered: bookColors.pick(nodeMenu.path)
         }
