@@ -244,7 +244,7 @@ QQC2.Control {
                         }
                         Rectangle {
                             visible: row.kind === Library.Section
-                            Layout.preferredWidth: Kirigami.Units.smallSpacing
+                            Layout.preferredWidth: Math.round(Kirigami.Units.smallSpacing * 1.75)
                             Layout.preferredHeight: Kirigami.Units.iconSizes.small
                             radius: width / 2
                             color: row.color.length > 0 ? row.color : Kirigami.Theme.highlightColor

@@ -172,7 +172,7 @@ QQC2.Control {
                         spacing: Kirigami.Units.smallSpacing
                         Rectangle {
                             visible: item.kind === Library.Section
-                            Layout.preferredWidth: Kirigami.Units.smallSpacing
+                            Layout.preferredWidth: Math.round(Kirigami.Units.smallSpacing * 1.75)
                             Layout.fillHeight: true
                             radius: width / 2
                             color: item.color.length > 0 ? item.color : Kirigami.Theme.highlightColor
