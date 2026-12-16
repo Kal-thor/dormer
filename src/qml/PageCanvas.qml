@@ -1207,7 +1207,8 @@ Item {
         canvas: canvas
         app: canvas.app
         onInsertTableRequested: (button) => tablePicker.popup(button, 0, button.height)
-        visible: canvas.document.loaded && !canvas.readOnly
+        // fully hidden (its arrow) only on desktop; the phone's bottom bar has its own Hide the Tools
+        visible: canvas.document.loaded && !canvas.readOnly && !(canvas.ribbonOutside && hidden)
     }
 
     Loader {

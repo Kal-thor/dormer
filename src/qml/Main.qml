@@ -490,6 +490,12 @@ Kirigami.ApplicationWindow {
         pageDoc.setMarkdown(pageDoc.addTextBox(Kirigami.Units.gridUnit * 3, Kirigami.Units.gridUnit * 8, Kirigami.Units.gridUnit * 30), md)
     }
     Shortcut { sequence: "Ctrl+Shift+T"; onActivated: root.toggleTags() }
+    // hide the whole ribbon / bring it back (OneNote uses Ctrl+F1, but KWin takes that for desktop 1)
+    Shortcut {
+        sequence: "Ctrl+Shift+R"
+        enabled: canvas.ribbonOutside
+        onActivated: canvas.ribbon.hidden ? canvas.ribbon.showRibbon() : canvas.ribbon.hidden = true
+    }
     Shortcut { sequence: "Ctrl+Shift+B"; onActivated: root.toggleLinks() }
     TagsDialog { id: tagsDialog; library: lib }
     Component { id: tagsPanelComp; TagsPanel { app: root } }
@@ -1758,6 +1764,15 @@ Kirigami.ApplicationWindow {
                 visible: nav.back.length > 0
                 tooltip: i18n("Back to the page you came from (Alt+Left)")
                 onTriggered: nav.goBack()
+            },
+            Kirigami.Action {
+                // the ribbon's arrow hid it, tab names and all; this brings it back
+                text: i18nc("@action:button", "Ribbon")
+                icon.source: Icons.get("arrow-down"); icon.color: "transparent"
+                visible: canvas.ribbonOutside && canvas.ribbon.hidden
+                displayHint: Kirigami.DisplayHint.KeepVisible
+                tooltip: i18n("Show the ribbon (Ctrl+Shift+R)")
+                onTriggered: canvas.ribbon.showRibbon()
             },
             Kirigami.Action {
                 text: i18nc("@action:button", "Search")
