@@ -51,7 +51,7 @@ Kirigami.Dialog {
             Layout.fillWidth: true
             wrapMode: Text.Wrap
             opacity: 0.8
-            text: i18n("Pick a starting point for the new page in “%1”. Save any page as a template from the ⋮ menu (Save Page as Template…). Right-click a template for more.", dlg.sectionName)
+            text: i18n("Pick a starting point for the new page in “%1”. Save any page as a template by right-clicking it (Save as Template…). Right-click a template for more.", dlg.sectionName)
         }
 
         GridView {

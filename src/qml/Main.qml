@@ -142,7 +142,7 @@ Kirigami.ApplicationWindow {
         property real sidebarWidth: Kirigami.Units.gridUnit * 16
         property string layout: "panes"
         property string compactMode: "auto"
-        // New Page / Subpage / Section buttons in the window header (also in the ⋮ menu, page lists and right-click menus)
+        // New Page / Subpage / Section buttons in the window header (also in the page lists and right-click menus)
         property bool headerNewButtons: false
         // the notebook/section name written sideways on a collapsed pane
         property bool railNames: false
@@ -402,7 +402,7 @@ Kirigami.ApplicationWindow {
             return
         const info = lib.describeId(l.id)
         if (!info.path) {
-            showPassiveNotification(i18n("The linked page isn't in your notebooks any more. It may be in the trash (⋮ → Trash…)."))
+            showPassiveNotification(i18n("The linked page isn't in your notebooks any more. It may be in the trash (History ▸ Trash)."))
             return
         }
         if (history.open)
@@ -837,6 +837,7 @@ Kirigami.ApplicationWindow {
                            enabled: a.enabled, run: () => a.trigger() })
             }
         }
+        visit(root.menuCommands)
         visit(mainPage.actions)
         const extra = [
             { name: i18n("Customize Tags"), icon: "tag", run: () => root.customizeTags() },
@@ -2002,18 +2003,16 @@ Kirigami.ApplicationWindow {
             },
             Kirigami.Action {
                 text: i18nc("@action:button", "New Page")
-                // shown in the header only if enabled in Settings; otherwise in the ⋮ menu (shortcuts always work)
-                displayHint: settings.headerNewButtons ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.AlwaysHide
+                // shown in the header only if enabled in Settings; the shortcut is on its copy in root.menuCommands
+                visible: settings.headerNewButtons
                 icon.source: Icons.get("document-new"); icon.color: "transparent"
-                shortcut: StandardKey.New
                 onTriggered: root.newPage(false)
             },
             Kirigami.Action {
                 text: i18nc("@action:button", "New Subpage")
-                // shown in the header only if enabled in Settings; otherwise in the ⋮ menu (shortcuts always work)
-                displayHint: settings.headerNewButtons ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.AlwaysHide
+                // shown in the header only if enabled in Settings; the shortcut is on its copy in root.menuCommands
+                visible: settings.headerNewButtons
                 icon.source: Icons.get("format-indent-more"); icon.color: "transparent"
-                shortcut: "Ctrl+Shift+N"
                 enabled: lib.kindAt(root.currentIndex()) === Library.Page
                 onTriggered: root.newPage(true)
             },
@@ -2032,134 +2031,11 @@ Kirigami.ApplicationWindow {
                 onTriggered: root.showQuick(true)
             },
             Kirigami.Action {
-                text: i18nc("@action:inmenu", "New Page from Template…")
-                icon.source: Icons.get("document-new-from-template"); icon.color: "transparent"
-                shortcut: "Ctrl+Alt+N"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                onTriggered: root.newPageFromTemplate(false)
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Today's Daily Note")
-                icon.source: Icons.get("view-calendar-day"); icon.color: "transparent"
-                shortcut: "Ctrl+Shift+D"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                onTriggered: root.openDaily("")
-            },
-            Kirigami.Action {
                 text: i18nc("@action:button", "New Section")
-                // shown in the header only if enabled in Settings; otherwise in the ⋮ menu (shortcuts always work)
-                displayHint: settings.headerNewButtons ? Kirigami.DisplayHint.NoPreference : Kirigami.DisplayHint.AlwaysHide
+                // shown in the header only if enabled in Settings; the shortcut is on its copy in root.menuCommands
+                visible: settings.headerNewButtons
                 icon.source: Icons.get("tab-new"); icon.color: "transparent"
-                shortcut: "Ctrl+T"
                 onTriggered: sectionDialog.open()
-            },
-            Kirigami.Action {
-                text: i18nc("@action:button", "New Notebook")
-                icon.source: Icons.get("folder-new"); icon.color: "transparent"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                onTriggered: notebookDialog.open()
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Rename Page…")
-                icon.source: Icons.get("edit-rename"); icon.color: "transparent"
-                shortcut: "F2"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                enabled: pageDoc.loaded
-                onTriggered: root.askRename(pageDoc.path)
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Tidy Notebook…")
-                icon.source: Icons.get("edit-clear-all"); icon.color: "transparent"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                enabled: root.currentNotebookPath.length > 0
-                onTriggered: root.askTidy(root.currentNotebookPath)
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Sort Pages…")
-                icon.source: Icons.get("view-sort-ascending"); icon.color: "transparent"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                enabled: root.currentSectionPath.length > 0
-                onTriggered: root.showSortMenu(root.currentSectionPath, null)
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Save Page as Template…")
-                icon.source: Icons.get("document-save-as-template"); icon.color: "transparent"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                enabled: pageDoc.loaded
-                onTriggered: root.askSaveTemplate(pageDoc.path)
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Copy Link to Page")
-                icon.source: Icons.get("insert-link"); icon.color: "transparent"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                enabled: pageDoc.loaded
-                onTriggered: root.copyItemLink(pageDoc.path)
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Delete Page")
-                icon.source: Icons.get("edit-delete"); icon.color: "transparent"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                enabled: pageDoc.loaded
-                onTriggered: root.askRemove(pageDoc.path)
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Move Page Up")
-                icon.source: Icons.get("go-up"); icon.color: "transparent"
-                shortcut: "Alt+Shift+Up"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                enabled: pageDoc.loaded
-                onTriggered: root.movePage(pageDoc.path, -1)
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Move Page Down")
-                icon.source: Icons.get("go-down"); icon.color: "transparent"
-                shortcut: "Alt+Shift+Down"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                enabled: pageDoc.loaded
-                onTriggered: root.movePage(pageDoc.path, +1)
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Make Subpage")
-                icon.source: Icons.get("format-indent-more"); icon.color: "transparent"
-                shortcut: "Ctrl+Alt+]"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                enabled: pageDoc.loaded
-                onTriggered: root.setPageLevel(pageDoc.path, +1)
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Promote Subpage")
-                icon.source: Icons.get("format-indent-less"); icon.color: "transparent"
-                shortcut: "Ctrl+Alt+["
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                enabled: pageDoc.loaded
-                onTriggered: root.setPageLevel(pageDoc.path, -1)
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Page History…")
-                icon.source: Icons.get("view-history"); icon.color: "transparent"
-                shortcut: "Ctrl+Shift+H"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                enabled: pageDoc.loaded
-                onTriggered: history.open ? history.close() : history.show()
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Move Page to Section…")
-                icon.source: Icons.get("go-jump"); icon.color: "transparent"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                enabled: pageDoc.loaded
-                onTriggered: { moveDialog.path = pageDoc.path; moveDialog.open() }
-            },
-            Kirigami.Action {
-                text: i18nc("@action:inmenu", "Trash…")
-                icon.source: Icons.get("user-trash"); icon.color: "transparent"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
-                onTriggered: trashDialog.open()
-            },
-            Kirigami.Action {
-                id: layoutMenu
-                text: i18nc("@action:inmenu", "Sidebar Layout")
-                icon.source: Icons.get("view-split-left-right"); icon.color: "transparent"
-                displayHint: Kirigami.DisplayHint.AlwaysHide
             },
             Kirigami.Action {
                 text: i18nc("@action:inmenu", "Import from OneNote")
@@ -2242,19 +2118,145 @@ Kirigami.ApplicationWindow {
         }
     }
 
-    Instantiator {
-        model: root.layouts
-        delegate: Kirigami.Action {
-            required property var modelData
-            text: modelData.label
-            checkable: true
-            checked: settings.layout === modelData.key
-            QQC2.ActionGroup.group: layoutGroup
-            onTriggered: settings.layout = modelData.key
-        }
-        onObjectAdded: (index, object) => layoutMenu.children.push(object)
+    // Commands that the ⋮ menu no longer lists (the ribbon, right-click menus and page lists have them). They keep
+    // their shortcuts and still show up in the command palette (Ctrl+P).
+    property list<QtObject> menuCommands: [
+    Kirigami.Action {
+        text: i18nc("@action:button", "New Page")
+        icon.source: Icons.get("document-new"); icon.color: "transparent"
+        shortcut: StandardKey.New
+        onTriggered: root.newPage(false)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:button", "New Subpage")
+        icon.source: Icons.get("format-indent-more"); icon.color: "transparent"
+        shortcut: "Ctrl+Shift+N"
+        enabled: lib.kindAt(root.currentIndex()) === Library.Page
+        onTriggered: root.newPage(true)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "New Page from Template…")
+        icon.source: Icons.get("document-new-from-template"); icon.color: "transparent"
+        shortcut: "Ctrl+Alt+N"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        onTriggered: root.newPageFromTemplate(false)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Today's Daily Note")
+        icon.source: Icons.get("view-calendar-day"); icon.color: "transparent"
+        shortcut: "Ctrl+Shift+D"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        onTriggered: root.openDaily("")
+    },
+    Kirigami.Action {
+        text: i18nc("@action:button", "New Section")
+        icon.source: Icons.get("tab-new"); icon.color: "transparent"
+        shortcut: "Ctrl+T"
+        onTriggered: sectionDialog.open()
+    },
+    Kirigami.Action {
+        text: i18nc("@action:button", "New Notebook")
+        icon.source: Icons.get("folder-new"); icon.color: "transparent"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        onTriggered: notebookDialog.open()
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Rename Page…")
+        icon.source: Icons.get("edit-rename"); icon.color: "transparent"
+        shortcut: "F2"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        enabled: pageDoc.loaded
+        onTriggered: root.askRename(pageDoc.path)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Tidy Notebook…")
+        icon.source: Icons.get("edit-clear-all"); icon.color: "transparent"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        enabled: root.currentNotebookPath.length > 0
+        onTriggered: root.askTidy(root.currentNotebookPath)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Sort Pages…")
+        icon.source: Icons.get("view-sort-ascending"); icon.color: "transparent"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        enabled: root.currentSectionPath.length > 0
+        onTriggered: root.showSortMenu(root.currentSectionPath, null)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Save Page as Template…")
+        icon.source: Icons.get("document-save-as-template"); icon.color: "transparent"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        enabled: pageDoc.loaded
+        onTriggered: root.askSaveTemplate(pageDoc.path)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Copy Link to Page")
+        icon.source: Icons.get("insert-link"); icon.color: "transparent"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        enabled: pageDoc.loaded
+        onTriggered: root.copyItemLink(pageDoc.path)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Delete Page")
+        icon.source: Icons.get("edit-delete"); icon.color: "transparent"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        enabled: pageDoc.loaded
+        onTriggered: root.askRemove(pageDoc.path)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Move Page Up")
+        icon.source: Icons.get("go-up"); icon.color: "transparent"
+        shortcut: "Alt+Shift+Up"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        enabled: pageDoc.loaded
+        onTriggered: root.movePage(pageDoc.path, -1)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Move Page Down")
+        icon.source: Icons.get("go-down"); icon.color: "transparent"
+        shortcut: "Alt+Shift+Down"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        enabled: pageDoc.loaded
+        onTriggered: root.movePage(pageDoc.path, +1)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Make Subpage")
+        icon.source: Icons.get("format-indent-more"); icon.color: "transparent"
+        shortcut: "Ctrl+Alt+]"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        enabled: pageDoc.loaded
+        onTriggered: root.setPageLevel(pageDoc.path, +1)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Promote Subpage")
+        icon.source: Icons.get("format-indent-less"); icon.color: "transparent"
+        shortcut: "Ctrl+Alt+["
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        enabled: pageDoc.loaded
+        onTriggered: root.setPageLevel(pageDoc.path, -1)
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Page History…")
+        icon.source: Icons.get("view-history"); icon.color: "transparent"
+        shortcut: "Ctrl+Shift+H"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        enabled: pageDoc.loaded
+        onTriggered: history.open ? history.close() : history.show()
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Move Page to Section…")
+        icon.source: Icons.get("go-jump"); icon.color: "transparent"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        enabled: pageDoc.loaded
+        onTriggered: { moveDialog.path = pageDoc.path; moveDialog.open() }
+    },
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Trash…")
+        icon.source: Icons.get("user-trash"); icon.color: "transparent"
+        displayHint: Kirigami.DisplayHint.AlwaysHide
+        onTriggered: trashDialog.open()
     }
-    QQC2.ActionGroup { id: layoutGroup }
+    ]
 
     // ---- layout presets ----
     Component {

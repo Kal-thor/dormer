@@ -797,7 +797,7 @@ QQC2.ToolBar {
                 Btn {
                     objectName: "ribbonTemplate"
                     icon.source: Icons.get("document-new-from-template"); icon.color: "transparent"; text: i18n("Template")
-                    tip: i18n("New page from a template (Ctrl+Alt+N); save any page as one from ⋮ ▸ Save Page as Template…")
+                    tip: i18n("New page from a template (Ctrl+Alt+N); save any page as one by right-clicking it ▸ Save as Template…")
                     display: QQC2.AbstractButton.TextBesideIcon
                     onClicked: bar.app.newPageFromTemplate(false)
                 }

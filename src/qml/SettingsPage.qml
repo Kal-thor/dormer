@@ -144,7 +144,7 @@ FormCard.FormCardPage {
         }
         FormCard.FormSwitchDelegate {
             text: i18n("New page and section buttons in the header")
-            description: i18n("They're also in the ⋮ menu (Ctrl+N, Ctrl+Shift+N, Ctrl+T)")
+            description: i18n("Otherwise use the page list, right-click menus, or Ctrl+N, Ctrl+Shift+N, Ctrl+T")
             checked: page.s.headerNewButtons
             onToggled: page.s.headerNewButtons = checked
         }
