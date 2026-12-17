@@ -6,6 +6,12 @@
 #   tools/windows-build.sh --package  also make the NSIS installer and copy it to build-windows/
 #   tools/windows-build.sh --run      also (re)start dormer.exe on the VM's desktop
 #   tools/windows-build.sh --sync     only copy the source over
+#   tools/windows-build.sh --keep     (with any of the above) leave the VM running afterwards
+#   tools/windows-build.sh --suspend  only save the VM's state and stop it
+#
+# The VM is started (or resumed from its saved state) if needed, and saved + stopped when the script exits,
+# success or not, so it doesn't sit using 4 cores and 6 GB in the background. --run keeps it running so the
+# app can be used; stop it later with --suspend. A saved VM resumes where it left off on the next start.
 #
 # VM: SSH on 127.0.0.1:2222 (key ~/.ssh/dormer_vm_ed25519). Source lands in C:\dormer, Craft root C:\CraftRoot.
 set -euo pipefail
@@ -13,12 +19,43 @@ PROJECT="$(cd "$(dirname "$0")/.." && pwd)"
 SSH=(ssh -p 2222 -i "$HOME/.ssh/dormer_vm_ed25519" -o BatchMode=yes -o ConnectTimeout=20 dormer@127.0.0.1)
 SCP=(scp -q -P 2222 -i "$HOME/.ssh/dormer_vm_ed25519" -o BatchMode=yes)
 OUT_DIR="$PROJECT/build-windows"
-mode=build
-case "${1:-}" in
-    --package) mode=package ;; --run) mode=run ;; --sync) mode=sync ;; "") ;;
-    *) echo "unknown option $1" >&2; exit 2 ;;
-esac
+VIRSH=(virsh -q -c qemu:///session)
+VM=dormer-win
+mode=build keep=0
+for arg in "$@"; do
+    case "$arg" in
+        --package) mode=package ;; --run) mode=run; keep=1 ;; --sync) mode=sync ;; --keep) keep=1 ;;
+        --suspend) mode=suspend ;;
+        *) echo "unknown option $arg" >&2; exit 2 ;;
+    esac
+done
 log() { printf '\e[1;34m==>\e[0m %s\n' "$*"; }
+
+vm_state() { "${VIRSH[@]}" domstate "$VM" 2>/dev/null | head -1; }
+# managedsave writes RAM to disk and stops QEMU; the next `virsh start` resumes from it.
+vm_suspend() {
+    local st; st="$(vm_state)"
+    if [[ $st == running || $st == paused ]]; then
+        log "Saving the VM state and stopping it (resume: virsh -c qemu:///session start $VM)"
+        "${VIRSH[@]}" managedsave "$VM" >/dev/null
+    fi
+}
+vm_up() {
+    case "$(vm_state)" in
+        running) ;;
+        paused) log "Resuming the paused VM"; "${VIRSH[@]}" resume "$VM" >/dev/null ;;
+        *) log "Starting the VM"; "${VIRSH[@]}" start "$VM" >/dev/null ;;
+    esac
+    # A cold boot or a resume can take ~6 min before SSH answers (Defender is busy after either).
+    local deadline=$((SECONDS + 600))
+    while ((SECONDS < deadline)); do
+        "${SSH[@]}" -o ConnectTimeout=5 exit 2>/dev/null && return 0
+        sleep 3
+    done
+    echo "the VM's SSH (127.0.0.1:2222) didn't come up" >&2; exit 1
+}
+
+if [[ $mode == suspend ]]; then vm_suspend; exit 0; fi
 # Run PowerShell from stdin in the VM. The script is copied over and run with -File: piping it into
 # `powershell -Command -` breaks multi-line blocks in Windows PowerShell 5.1.
 ps() {
@@ -28,10 +65,17 @@ ps() {
     "${SSH[@]}" "powershell -NoProfile -NonInteractive -ExecutionPolicy Bypass -File C:\\dl\\$name; \$c = \$LASTEXITCODE; Remove-Item C:\\dl\\$name; exit \$c" | tr -d '\r'
 }
 
+tarball=""
+cleanup() {
+    rm -f "$tarball"
+    if ((keep)); then log "VM left running; stop it with: tools/windows-build.sh --suspend"; else vm_suspend; fi
+}
+trap cleanup EXIT
+vm_up
+
 # 1. Source: tracked + untracked-but-not-ignored files (so local edits come along, build dirs and private/ don't).
 log "Syncing source to C:\\dormer"
 tarball="$(mktemp --suffix=.tar)"
-trap 'rm -f "$tarball"' EXIT
 (cd "$PROJECT" && git ls-files -co --exclude-standard -z | tar --null -T - -cf "$tarball")
 "${SCP[@]}" "$tarball" dormer@127.0.0.1:C:/dl/dormer-src.tar
 ps <<'EOF'

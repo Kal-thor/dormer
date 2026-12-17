@@ -294,14 +294,16 @@ QQC2.Control {
                         }
                     }
                 }
-                footer: QQC2.ItemDelegate {
-                    width: ListView.view.width
-                    icon.source: Icons.get("list-add"); icon.color: "transparent"
-                    text: i18n("Notebook")
-                    opacity: 0.7
-                    onClicked: tree.addNotebookRequested()
-                }
             }
+        }
+
+        // pinned to the bottom of the pane, like "+ Page" in the pages list
+        QQC2.ToolButton {
+            objectName: "addNotebookButton"
+            Layout.fillWidth: true
+            icon.source: Icons.get("list-add"); icon.color: "transparent"
+            text: i18n("Notebook")
+            onClicked: tree.addNotebookRequested()
         }
     }
 }

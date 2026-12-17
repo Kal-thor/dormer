@@ -21,17 +21,21 @@ session (`qemu:///session`), so it needs no root or group changes once the packa
 ## Daily use
 
 - `tools/windows-build.sh [--run | --package]` syncs the source and builds. `--run` starts the app on the VM
-  desktop; `--package` makes the NSIS installer in `build-windows/`.
+  desktop; `--package` makes the NSIS installer in `build-windows/`. The script starts (or resumes) the VM itself
+  and **saves + stops it on exit** (`virsh managedsave`, ~3 GB in `~/.config/libvirt/qemu/save`), so it doesn't
+  idle on 4 cores / 6 GB. `--run` and `--keep` leave it running; `tools/windows-build.sh --suspend` stops it.
 - `tools/windows-vm/vmps.sh -c 'Get-Process dormer'` runs one PowerShell command; it also runs a script file, or
   a script from stdin.
 - To see the screen: `virt-manager -c qemu:///session` (or `virsh -c qemu:///session screenshot dormer-win x.ppm`).
 - `tools/windows-vm/vmtype.py` types text or key chords into the VM's console through `virsh send-key`. It's a
   fallback for when SSH isn't up.
-- Start or stop: `virsh -c qemu:///session start|shutdown dormer-win`.
+- Start or stop: `virsh -c qemu:///session start|managedsave|shutdown dormer-win` (`start` resumes a saved VM).
+  Don't leave it running when not in use.
 
 ## Pitfalls
 
-- An SSH login takes ~13 s (the OpenSSH for Windows handshake), so use generous timeouts.
+- An SSH login takes ~13 s (the OpenSSH for Windows handshake), ~25 s for a few minutes after a resume while
+  Defender is busy, and SSH can take ~6 min to answer after a start or resume. Use generous timeouts.
 - PowerShell 5.1 breaks multi-line blocks piped into `powershell -Command -`, so the helpers copy the script over
   and run it with `-File` instead.
 - SSH sessions have no desktop. GUI apps are started through a scheduled task (`windows-build.sh --run`).
