@@ -83,6 +83,17 @@ def assets_demo(nbdir):
     store(png(90, 160, (90, 170, 90)), "png")       # unused
     store(b"old attachment nobody links to\n", "txt")  # unused
 
+def table_demo(nbdir):
+    """A budget table on 'Iceland 2027' (header row, a right-aligned number column) for the table tools."""
+    import glob
+    path = glob.glob(os.path.join(nbdir, "Travel", "Iceland 2027~*.page.json"))[0]
+    with open(path) as f: p = json.load(f)
+    rows = [["Item", "Cost (ISK)", "Booked"], ["Car rental", "182000", "yes"], ["Guesthouse Vík", "54000", "yes"],
+            ["Blue Lagoon", "19990", "no"], ["Ferry to Heimaey", "5200", "no"], ["Glacier hike", "34900", "yes"]]
+    p["objects"].append({"id": ulid(), "type": "table", "x": 48, "y": 520, "w": 400, "z": 10,
+                         "cols": [170, 120, 110], "rows": rows, "align": ["", "right", ""]})
+    dump(path, p)
+
 def ink_demo(nbdir):
     """A pen sketch and a highlighter mark on 'Garden planner', so lasso select/move has something to work on."""
     import glob, math
@@ -153,6 +164,7 @@ def main(root):
         if nb == "Personal":
             history_demo(nbdir)
             assets_demo(nbdir)
+            table_demo(nbdir)
         if nb == "Work":
             sec_ids.append(group_demo(nbdir))
             ink_demo(nbdir)

@@ -103,6 +103,9 @@ the sorted order into `pages`, so readers that ignore `sort` see the same order.
 - `table` objects: `{ "id", "type": "table", "x", "y", "w", "z", "cols": [120, 180, 180], "rows": [["Item", "Qty", "Note"], ["Milk", "2", "oat"]] }`.
   Each cell is plain text (it may contain newlines). `cols` holds the column widths, and `w` is their sum (written for
   readers). On load, rows are padded to the column count. The first row is shown as a header when there is more than one row.
+  Optional table keys, written only when they differ from the default (older tables stay byte-identical):
+  `"header": false` (no header row), `"borders": false` (grid lines hidden), and `"align": ["", "right", "center"]`, one entry
+  per column (`""` = left).
 - Optional keys written by the OneNote importer (kept by Dormer, safe to ignore): `ocr` on images (OneNote's own text
   recognition of the picture; indexed by search), `alt`, `background: true`; `imported: {from: "onenote", author}` on pages and
   `imported: {from, source, at}` in notebook.json.

@@ -1458,6 +1458,111 @@ private Q_SLOTS:
         QCOMPARE(again.rowCount(), 0);
     }
 
+    void tableTools()
+    {
+        // grids from spreadsheets: tabs, CRLF, quoted cells with tabs/line breaks/quotes
+        auto g = PageDocument::parseGrid(u"a\tb\r\n\"x\ty\"\t\"say \"\"hi\"\"\"\r\n\"two\nlines\"\r\n"_s, true);
+        QCOMPARE(g.size(), 3);
+        QCOMPARE(g.at(0), (QStringList{u"a"_s, u"b"_s}));
+        QCOMPARE(g.at(1), (QStringList{u"x\ty"_s, u"say \"hi\""_s}));
+        QCOMPARE(g.at(2), (QStringList{u"two\nlines"_s, QString()}));
+        QVERIFY(PageDocument::parseGrid(u"no tabs here\nat all"_s, true).isEmpty());
+        QCOMPARE(PageDocument::parseGrid(u"one\ntwo"_s, false).size(), 2);
+        QCOMPARE(PageDocument::parseGrid(PageDocument::gridToTsv(g), true), g); // round trip
+        QVERIFY(PageDocument::gridToHtml({{u"<b>"_s}}).contains(u"&lt;b&gt;"_s));
+
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex sec = lib.createSection(lib.createNotebook(u"NB"_s), u"S"_s);
+        const QString path = lib.pathAt(lib.createPage(sec, u"Grid"_s));
+        const QByteArray plain = [&] {
+            PageDocument doc;
+            doc.setPath(path);
+            const QString id = doc.addTable(0, 0, 2, 2, 600);
+            doc.setCell(id, 0, 0, u"h"_s);
+            doc.save();
+            QFile f(path);
+            f.open(QIODevice::ReadOnly);
+            return f.readAll();
+        }();
+        QVERIFY(!plain.contains("\"header\"") && !plain.contains("\"borders\"") && !plain.contains("\"align\""));
+
+        PageDocument doc;
+        doc.setPath(path);
+        const QString id = doc.data(doc.index(0), PageDocument::ObjIdRole).toString();
+        // paste a 3×3 grid at (1, 1): the 2×2 table grows to 4×4
+        QVariantList grid;
+        grid << QVariant(QStringList{u"Pear"_s, u"3"_s, u"x"_s}) << QVariant(QStringList{u"apple"_s, u"10"_s, u"y"_s})
+             << QVariant(QStringList{u"Fig"_s, u"2"_s, u"z"_s});
+        const QVariantMap size = doc.setTableCells(id, 1, 1, grid);
+        QCOMPARE(size.value(u"rows"_s).toInt(), 3);
+        QCOMPARE(doc.tableRows(id), 4);
+        QCOMPARE(doc.tableColumns(id), 4);
+        QCOMPARE(doc.cellText(id, 2, 1), u"apple"_s);
+        QCOMPARE(doc.cellText(id, 0, 0), u"h"_s);
+        // undo of a content step brings the cells back even though... the shape changed here; check a same-shape one
+        doc.setTableCells(id, 1, 1, {QVariant(QStringList{u"-"_s})}, 3, 1); // fill a 3×1 range
+        QCOMPARE(doc.cellText(id, 3, 1), u"-"_s);
+        doc.undo();
+        QCOMPARE(doc.cellText(id, 3, 1), u"Fig"_s); // same shape, but content steps restore cells
+        doc.redo();
+        QCOMPARE(doc.cellText(id, 3, 1), u"-"_s);
+        doc.undo();
+        // sort by column 1 (natural, case-insensitive), header kept; empty cells last
+        doc.sortTable(id, 1, false, true);
+        QCOMPARE(doc.cellText(id, 0, 0), u"h"_s);
+        QCOMPARE(doc.cellText(id, 1, 1), u"apple"_s);
+        QCOMPARE(doc.cellText(id, 2, 1), u"Fig"_s);
+        QCOMPARE(doc.cellText(id, 3, 1), u"Pear"_s);
+        doc.sortTable(id, 2, true, true); // numbers, descending: 10, 3, 2
+        QCOMPARE(doc.cellText(id, 1, 2), u"10"_s);
+        QCOMPARE(doc.cellText(id, 3, 2), u"2"_s);
+        doc.undo();
+        QCOMPARE(doc.cellText(id, 1, 2), u"10"_s); // apple row was first by name too
+        QCOMPARE(doc.cellText(id, 2, 1), u"Fig"_s);
+        // move rows and columns
+        QVERIFY(doc.moveTableRows(id, 1, 2, 1));  // apple+Fig down one
+        QCOMPARE(doc.cellText(id, 1, 1), u"Pear"_s);
+        QCOMPARE(doc.cellText(id, 2, 1), u"apple"_s);
+        QVERIFY(!doc.moveTableRows(id, 2, 2, 1)); // already at the bottom
+        doc.setColumnAlign(id, 2, 1, u"right"_s);
+        QVERIFY(doc.moveTableColumns(id, 2, 1, -1)); // numbers to column 1, alignment with them
+        QCOMPARE(doc.cellText(id, 1, 1), u"3"_s);
+        QCOMPARE(doc.data(doc.index(0), PageDocument::TableStyleRole).toMap().value(u"align"_s).toList().at(1).toString(),
+                 u"right"_s);
+        // clear a range, remove a column range, options
+        doc.clearTableCells(id, 1, 1, 3, 1);
+        QVERIFY(doc.cellText(id, 2, 1).isEmpty());
+        doc.undo();
+        QCOMPARE(doc.cellText(id, 1, 1), u"3"_s);
+        doc.removeTableColumns(id, 2, 2);
+        QCOMPARE(doc.tableColumns(id), 2);
+        doc.setTableOption(id, u"header"_s, false);
+        doc.setTableOption(id, u"borders"_s, false);
+        doc.setColumnWidths(id, {200, 50});
+        QVERIFY(doc.save());
+        const QJsonObject t = Storage::readJson(path).value(u"objects"_s).toArray().first().toObject();
+        QCOMPARE(t.value(u"header"_s).toBool(true), false);
+        QCOMPARE(t.value(u"borders"_s).toBool(true), false);
+        QCOMPARE(t.value(u"align"_s).toArray().at(1).toString(), u"right"_s);
+        QCOMPARE(t.value(u"w"_s).toDouble(), 250.0);
+        PageDocument again;
+        again.setPath(path);
+        const QVariantMap st = again.data(again.index(0), PageDocument::TableStyleRole).toMap();
+        QCOMPARE(st.value(u"header"_s).toBool(), false);
+        QCOMPARE(st.value(u"borders"_s).toBool(), false);
+        again.setTableOption(id, u"header"_s, true);
+        again.setTableOption(id, u"borders"_s, true);
+        again.setColumnAlign(id, 0, 2, QString());
+        again.save();
+        const QJsonObject t2 = Storage::readJson(path).value(u"objects"_s).toArray().first().toObject();
+        QVERIFY(!t2.contains(u"header"_s) && !t2.contains(u"borders"_s) && !t2.contains(u"align"_s));
+        // removing every row removes the table
+        again.removeTableRows(id, 0, 99);
+        QCOMPARE(again.rowCount(), 0);
+    }
+
     void search()
     {
         QTemporaryDir dir, cache;

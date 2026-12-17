@@ -23,6 +23,10 @@ Item {
     property string readOnlyText: ""
     // The text box most recently edited (format bar target).
     property var activeBox: null
+    // the table last typed in (the ribbon's Table tab acts on it); cleared when a text box takes over
+    property var activeTable: null
+    // a table cell has the caret: it handles paste/undo itself (page undo when the cell has nothing to undo)
+    readonly property bool inTableCell: activeTable !== null && activeTable.focusedCell >= 0
     // vertical scroll position (back/forward after following a link restores it)
     property alias scrollY: flick.contentY
 
@@ -561,16 +565,23 @@ Item {
         return clearSpot(p)
     }
     // Moves p down below any object it would land on, so repeated inserts stack instead of overlapping.
-    function clearSpot(p) {
+    function itemFor(id) {
+        const r = document.rowOf(id)
+        return r >= 0 ? boxes.itemAt(r) : null
+    }
+    // With a size (w, h), the whole new object must stay clear, not just its top-left corner.
+    function clearSpot(p, w, h) {
         const gap = Kirigami.Units.gridUnit * 0.6
+        w = w || 0
+        h = h || 0
         for (let pass = 0; pass < 50; ++pass) {
             let moved = false
             for (let i = 0; i < boxes.count; ++i) {
                 const it = boxes.itemAt(i)
                 if (!it || !it.visible)
                     continue
-                if (p.x >= it.x - gap * 2 && p.x <= it.x + Math.max(it.width, Kirigami.Units.gridUnit * 4)
-                        && p.y >= it.y - gap && p.y <= it.y + it.height + gap) {
+                if (p.x + w >= it.x - gap * 2 && p.x <= it.x + Math.max(it.width, Kirigami.Units.gridUnit * 4)
+                        && p.y + h >= it.y - gap && p.y <= it.y + it.height + gap) {
                     p = Qt.point(p.x, it.y + it.height + gap * 1.5)
                     moved = true
                 }
@@ -769,9 +780,31 @@ Item {
             return true
         const p = insertPoint()
         const id = document.pasteImage(p.x, p.y, fitWidth(p.x))
-        if (id.length > 0)
+        if (id.length > 0) {
             Qt.callLater(() => focusObject(id))
-        return id.length > 0
+            return true
+        }
+        return pasteTable(p)
+    }
+    // Tab-separated text on the clipboard (cells copied from a spreadsheet or a table) becomes a new table.
+    function pasteTable(p) {
+        const grid = document.clipboardGrid(false)
+        if (grid.length === 0)
+            return false
+        // roughly the size it will have, so it lands below what's there rather than over it
+        p = clearSpot(p, Math.min(grid[0].length, 20) * Kirigami.Units.gridUnit * 6, grid.length * Kirigami.Units.gridUnit * 1.6)
+        const id = document.addTableFromClipboard(p.x, p.y)
+        if (id.length === 0)
+            return false
+        Qt.callLater(() => {
+            const item = boxes.itemAt(document.rowOf(id))
+            if (item) {
+                item.fitColumns(true, false) // part of the paste's undo step
+                ensureVisible(item)
+                item.startEditing()
+            }
+        })
+        return true
     }
     function insertImages(urls) {
         const p = insertPoint()
@@ -807,7 +840,7 @@ Item {
     Shortcut {
         // Text boxes handle Ctrl+V themselves (and hand pictures back to pasteImage()).
         sequences: [StandardKey.Paste]
-        enabled: canvas.document.loaded && !canvas.readOnly && !formatBar.editing
+        enabled: canvas.document.loaded && !canvas.readOnly && !formatBar.editing && !canvas.inTableCell
         onActivated: canvas.pasteImage()
     }
     FileDialog {
@@ -1301,12 +1334,12 @@ Item {
     // Page-level undo when no text box is being edited (a focused TextEdit handles Ctrl+Z itself).
     Shortcut {
         sequences: [StandardKey.Undo]
-        enabled: canvas.document.canUndo && !canvas.readOnly && !(formatBar.editing)
+        enabled: canvas.document.canUndo && !canvas.readOnly && !(formatBar.editing) && !canvas.inTableCell
         onActivated: canvas.document.undo()
     }
     Shortcut {
         sequences: [StandardKey.Redo, "Ctrl+Y"]
-        enabled: canvas.document.canRedo && !canvas.readOnly && !(formatBar.editing)
+        enabled: canvas.document.canRedo && !canvas.readOnly && !(formatBar.editing) && !canvas.inTableCell
         onActivated: canvas.document.redo()
     }
 

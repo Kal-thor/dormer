@@ -105,8 +105,22 @@ QQC2.ToolBar {
         { key: "draw", label: i18nc("@title:tab ribbon", "Draw") },
         { key: "history", label: i18nc("@title:tab ribbon", "History") },
         { key: "review", label: i18nc("@title:tab ribbon", "Review") },
-        { key: "view", label: i18nc("@title:tab ribbon", "View") }
+        { key: "view", label: i18nc("@title:tab ribbon", "View") },
+        // contextual (OneNote's Table Layout): shown while a table is being worked on; keep it last
+        { key: "table", label: i18nc("@title:tab ribbon", "Table"), contextual: true }
     ]
+    readonly property var tbl: canvas ? canvas.activeTable : null
+    readonly property bool tableOn: tbl !== null && tbl !== undefined
+    readonly property bool inCell: tableOn && tbl.focusedCell >= 0
+    function tabShown(t) { return !t.contextual || (t.key === "table" && tableOn) }
+    // (later: a page undo rebuilds the table and the caret goes straight back into it)
+    onTableOnChanged: if (!tableOn) tableTabGone.restart()
+    Timer {
+        id: tableTabGone
+        interval: 200
+        onTriggered: if (!bar.tableOn && bar.currentTab === "table") bar.currentTab = "home"
+    }
+    Component.onCompleted: if (currentTab === "table" && !tableOn) currentTab = "home"
     Settings {
         id: ribbonSettings
         category: "Ribbon"
@@ -421,6 +435,7 @@ QQC2.ToolBar {
                     required property int index
                     readonly property bool current: bar.tabIndex === index && !bar.collapsed
                     objectName: "ribbonTab_" + modelData.key
+                    visible: bar.tabShown(modelData)
                     focusPolicy: Qt.NoFocus
                     hoverEnabled: true
                     text: modelData.label
@@ -431,7 +446,8 @@ QQC2.ToolBar {
                     contentItem: QQC2.Label {
                         text: tabBtn.text
                         font.weight: tabBtn.current ? Font.DemiBold : Font.Normal
-                        color: tabBtn.current ? Kirigami.Theme.textColor : Qt.alpha(Kirigami.Theme.textColor, 0.75)
+                        color: tabBtn.modelData.contextual ? Kirigami.Theme.highlightColor
+                             : tabBtn.current ? Kirigami.Theme.textColor : Qt.alpha(Kirigami.Theme.textColor, 0.75)
                         horizontalAlignment: Text.AlignHCenter
                     }
                     background: Item {
@@ -458,14 +474,14 @@ QQC2.ToolBar {
                 text: i18n("Undo")
                 tip: i18n("Undo (Ctrl+Z)")
                 enabled: bar.editing ? bar.edit.canUndo : (bar.document && bar.document.canUndo)
-                onClicked: bar.editing ? bar.edit.undo() : bar.document.undo()
+                onClicked: bar.editing ? bar.edit.undo() : bar.inCell ? bar.tbl.undoStep(false) : bar.document.undo()
             }
             Btn {
                 icon.source: Icons.get("edit-redo"); icon.color: "transparent"
                 text: i18n("Redo")
                 tip: i18n("Redo (Ctrl+Shift+Z)")
                 enabled: bar.editing ? bar.edit.canRedo : (bar.document && bar.document.canRedo)
-                onClicked: bar.editing ? bar.edit.redo() : bar.document.redo()
+                onClicked: bar.editing ? bar.edit.redo() : bar.inCell ? bar.tbl.undoStep(true) : bar.document.redo()
             }
         }
         Kirigami.Separator { Layout.fillWidth: true; opacity: 0.5; visible: !bar.collapsed && !bar.compact }
@@ -497,6 +513,8 @@ QQC2.ToolBar {
                         model: bar.tabs
                         QQC2.MenuItem {
                             required property var modelData
+                            visible: bar.tabShown(modelData)
+                            height: visible ? implicitHeight : 0
                             text: modelData.label
                             checkable: true
                             autoExclusive: true // radio marks: one tab at a time
@@ -1108,6 +1126,118 @@ QQC2.ToolBar {
                     onClicked: bar.app.focusMode = !bar.app.focusMode
                 }
             }
+
+            // Table (contextual): rows, columns, selection, sort, look. Acts on the selected cells or the caret's cell.
+            RibbonRow {
+                Btn {
+                    icon.source: Icons.get("edit-table-insert-row-above"); icon.color: "transparent"
+                    text: i18n("Insert Row Above"); tip: i18n("Insert Row Above (Ctrl+Shift+Enter)")
+                    enabled: bar.tableOn; onClicked: bar.tbl.insertRowAbove()
+                }
+                Btn {
+                    icon.source: Icons.get("edit-table-insert-row-below"); icon.color: "transparent"
+                    text: i18n("Insert Row Below"); tip: i18n("Insert Row Below (Ctrl+Enter)")
+                    enabled: bar.tableOn; onClicked: bar.tbl.insertRowBelow()
+                }
+                Btn {
+                    icon.source: Icons.get("edit-table-insert-column-left"); icon.color: "transparent"
+                    text: i18n("Insert Column Left"); tip: i18n("Insert Column Left (Ctrl+Alt+E)")
+                    enabled: bar.tableOn; onClicked: bar.tbl.insertColumnLeft()
+                }
+                Btn {
+                    icon.source: Icons.get("edit-table-insert-column-right"); icon.color: "transparent"
+                    text: i18n("Insert Column Right"); tip: i18n("Insert Column Right (Ctrl+Alt+R)")
+                    enabled: bar.tableOn; onClicked: bar.tbl.insertColumnRight()
+                }
+                Sep {}
+                Btn {
+                    icon.source: Icons.get("edit-table-delete-row"); icon.color: "transparent"
+                    text: i18n("Delete Rows"); tip: i18n("Delete the selected rows")
+                    enabled: bar.tableOn; onClicked: bar.tbl.deleteRows()
+                }
+                Btn {
+                    icon.source: Icons.get("edit-table-delete-column"); icon.color: "transparent"
+                    text: i18n("Delete Columns"); tip: i18n("Delete the selected columns")
+                    enabled: bar.tableOn; onClicked: bar.tbl.deleteColumns()
+                }
+                Btn {
+                    icon.source: Icons.get("edit-delete"); icon.color: "transparent"
+                    text: i18n("Delete Table"); tip: i18n("Delete the table")
+                    enabled: bar.tableOn; onClicked: bar.tbl.remove()
+                }
+                Sep {}
+                Btn {
+                    icon.source: Icons.get("edit-table-select-row"); icon.color: "transparent"
+                    text: i18n("Select Rows"); tip: i18n("Select the whole row")
+                    enabled: bar.tableOn; onClicked: bar.tbl.selectRows()
+                }
+                Btn {
+                    icon.source: Icons.get("edit-table-select-column"); icon.color: "transparent"
+                    text: i18n("Select Columns"); tip: i18n("Select the whole column")
+                    enabled: bar.tableOn; onClicked: bar.tbl.selectColumns()
+                }
+                Btn {
+                    icon.source: Icons.get("edit-select-all"); icon.color: "transparent"
+                    text: i18n("Select Table"); tip: i18n("Select every cell (Ctrl+A twice)")
+                    enabled: bar.tableOn; onClicked: bar.tbl.selectAllCells()
+                }
+                Sep {}
+                Btn {
+                    icon.source: Icons.get("view-sort-ascending"); icon.color: "transparent"
+                    text: i18n("Sort A to Z"); tip: i18n("Sort the rows by this column, A to Z and 1 to 9 (the header row stays)")
+                    enabled: bar.tableOn && bar.tbl.rowCount > 1; onClicked: bar.tbl.sortBy(false)
+                }
+                Btn {
+                    icon.source: Icons.get("view-sort-descending"); icon.color: "transparent"
+                    text: i18n("Sort Z to A"); tip: i18n("Sort the rows by this column, Z to A and 9 to 1 (the header row stays)")
+                    enabled: bar.tableOn && bar.tbl.rowCount > 1; onClicked: bar.tbl.sortBy(true)
+                }
+                Sep {}
+                Btn {
+                    icon.source: Icons.get("format-justify-left"); icon.color: "transparent"
+                    text: i18n("Align Column Left"); tip: i18n("Align the column's text left")
+                    checkable: true; checked: bar.tableOn && bar.tbl.currentAlign === ""
+                    enabled: bar.tableOn; onClicked: { bar.tbl.setAlign(""); checked = Qt.binding(() => bar.tableOn && bar.tbl.currentAlign === "") }
+                }
+                Btn {
+                    icon.source: Icons.get("format-justify-center"); icon.color: "transparent"
+                    text: i18n("Centre Column"); tip: i18n("Centre the column's text")
+                    checkable: true; checked: bar.tableOn && bar.tbl.currentAlign === "center"
+                    enabled: bar.tableOn; onClicked: { bar.tbl.setAlign("center"); checked = Qt.binding(() => bar.tableOn && bar.tbl.currentAlign === "center") }
+                }
+                Btn {
+                    icon.source: Icons.get("format-justify-right"); icon.color: "transparent"
+                    text: i18n("Align Column Right"); tip: i18n("Align the column's text right (good for numbers)")
+                    checkable: true; checked: bar.tableOn && bar.tbl.currentAlign === "right"
+                    enabled: bar.tableOn; onClicked: { bar.tbl.setAlign("right"); checked = Qt.binding(() => bar.tableOn && bar.tbl.currentAlign === "right") }
+                }
+                Sep {}
+                Btn {
+                    icon.source: Icons.get("edit-table-fit"); icon.color: "transparent"
+                    text: i18n("Fit Columns"); tip: i18n("Fit every column to its text (double-click a column edge for one)")
+                    enabled: bar.tableOn; onClicked: bar.tbl.fitColumns(true)
+                }
+                Btn {
+                    icon.source: Icons.get("edit-table-distribute"); icon.color: "transparent"
+                    text: i18n("Distribute Columns"); tip: i18n("Make the selected columns (or all of them) the same width")
+                    enabled: bar.tableOn; onClicked: bar.tbl.distributeColumns()
+                }
+                Sep {}
+                Btn {
+                    icon.source: Icons.get("edit-table-header"); icon.color: "transparent"
+                    text: i18n("Header Row"); tip: i18n("Shade the first row and keep it on top when sorting")
+                    display: bar.compact ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
+                    checkable: true; checked: bar.tableOn && bar.tbl.header
+                    enabled: bar.tableOn; onClicked: { bar.tbl.setHeader(!bar.tbl.header); checked = Qt.binding(() => bar.tableOn && bar.tbl.header) }
+                }
+                Btn {
+                    icon.source: Icons.get("edit-table-borders"); icon.color: "transparent"
+                    text: i18n("Hide Borders"); tip: i18n("Hide the grid lines (they show faintly while you work in the table)")
+                    display: bar.compact ? QQC2.AbstractButton.IconOnly : QQC2.AbstractButton.TextBesideIcon
+                    checkable: true; checked: bar.tableOn && !bar.tbl.borders
+                    enabled: bar.tableOn; onClicked: { bar.tbl.setBorders(!bar.tbl.borders); checked = Qt.binding(() => bar.tableOn && !bar.tbl.borders) }
+                }
+            }
         }
             Kirigami.Separator { visible: bar.compact; Layout.fillHeight: true; Layout.margins: Kirigami.Units.smallSpacing }
             Btn {
@@ -1115,14 +1245,14 @@ QQC2.ToolBar {
                 icon.source: Icons.get("edit-undo"); icon.color: "transparent"
                 text: i18n("Undo")
                 enabled: bar.editing ? bar.edit.canUndo : (bar.document && bar.document.canUndo)
-                onClicked: bar.editing ? bar.edit.undo() : bar.document.undo()
+                onClicked: bar.editing ? bar.edit.undo() : bar.inCell ? bar.tbl.undoStep(false) : bar.document.undo()
             }
             Btn {
                 visible: bar.compact
                 icon.source: Icons.get("edit-redo"); icon.color: "transparent"
                 text: i18n("Redo")
                 enabled: bar.editing ? bar.edit.canRedo : (bar.document && bar.document.canRedo)
-                onClicked: bar.editing ? bar.edit.redo() : bar.document.redo()
+                onClicked: bar.editing ? bar.edit.redo() : bar.inCell ? bar.tbl.undoStep(true) : bar.document.redo()
             }
         }
     }

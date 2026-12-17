@@ -17,6 +17,7 @@
 #include <QPointer>
 #include <QThread>
 #include <QClipboard>
+#include <QCollator>
 #include <QGuiApplication>
 #include <QImage>
 #include <QImageReader>
@@ -235,6 +236,12 @@ QVariant PageDocument::data(const QModelIndex &index, int role) const
             ws << w;
         return ws;
     }
+    case TableStyleRole: {
+        QVariantList align;
+        for (int c = 0; c < o.colWidths.size(); ++c)
+            align << o.colAlign.value(c);
+        return QVariantMap{{u"header"_s, o.header}, {u"borders"_s, o.borders}, {u"align"_s, align}};
+    }
     case PrintoutRole:
         return o.raw.value(u"printout"_s).toObject().toVariantMap();
     case ImageUrlRole:
@@ -251,7 +258,7 @@ QHash<int, QByteArray> PageDocument::roleNames() const
             {BoxWidthRole, "boxWidth"}, {ZOrderRole, "zOrder"}, {MarkdownRole, "markdown"},
             {BoxHeightRole, "boxHeight"}, {ImageUrlRole, "imageUrl"}, {CellsRole, "cells"},
             {ColumnWidthsRole, "columnWidths"}, {PrintoutRole, "printout"},
-            {ObjScaleRole, "objScale"}, {ObjRotRole, "objRot"}};
+            {ObjScaleRole, "objScale"}, {ObjRotRole, "objRot"}, {TableStyleRole, "tableStyle"}};
 }
 
 int PageDocument::rowOf(const QString &id) const
@@ -430,10 +437,10 @@ void PageDocument::sendToBack(const QString &id)
     markDirty();
 }
 
-void PageDocument::pushUndo()
+void PageDocument::pushUndo(const QString &contentId)
 {
     m_mergeKey.clear();
-    m_undo.append({m_objects, m_strokes});
+    m_undo.append({m_objects, m_strokes, false, contentId});
     if (m_undo.size() > 100)
         m_undo.removeFirst();
     m_redo.clear();
@@ -464,7 +471,8 @@ void PageDocument::restore(Snapshot snap)
             o.markdown = m_objects.at(row).markdown;
             // a table whose shape didn't change keeps what was typed since (like text boxes)
             const Object &cur = m_objects.at(row);
-            if (o.kind == u"table"_s && cur.cells.size() == o.cells.size() && cur.colWidths.size() == o.colWidths.size())
+            if (o.kind == u"table"_s && o.id != snap.contentId && cur.cells.size() == o.cells.size()
+                && cur.colWidths.size() == o.colWidths.size())
                 o.cells = cur.cells;
         }
     }
@@ -485,7 +493,7 @@ void PageDocument::undo()
     if (m_undo.isEmpty())
         return;
     const bool full = m_undo.last().fullText;
-    m_redo.append({m_objects, m_strokes, full});
+    m_redo.append({m_objects, m_strokes, full, m_undo.last().contentId});
     restore(m_undo.takeLast());
 }
 
@@ -495,7 +503,7 @@ void PageDocument::redo()
     if (m_redo.isEmpty())
         return;
     const bool full = m_redo.last().fullText;
-    m_undo.append({m_objects, m_strokes, full});
+    m_undo.append({m_objects, m_strokes, full, m_redo.last().contentId});
     restore(m_redo.takeLast());
 }
 
@@ -535,6 +543,12 @@ PageDocument::Object PageDocument::objectFromJson(const QJsonObject &o)
         for (QStringList &r : obj.cells)
             while (r.size() < n)
                 r << QString();
+        obj.header = o.value(u"header"_s).toBool(true);
+        obj.borders = o.value(u"borders"_s).toBool(true);
+        for (const QJsonValue &a : o.value(u"align"_s).toArray())
+            obj.colAlign << a.toString();
+        while (obj.colAlign.size() > n)
+            obj.colAlign.removeLast();
     }
     obj.z = o.value(u"z"_s).toInt();
     obj.markdown = o.value(u"md"_s).toString();
@@ -572,6 +586,26 @@ QJsonObject PageDocument::objectToJson(const Object &o)
             cols.append(tidy(w));
         j.insert(u"rows"_s, rows);
         j.insert(u"cols"_s, cols);
+        // optional keys, written only when they differ from the default (older tables stay byte-identical)
+        if (!o.header)
+            j.insert(u"header"_s, false);
+        else
+            j.remove(u"header"_s);
+        if (!o.borders)
+            j.insert(u"borders"_s, false);
+        else
+            j.remove(u"borders"_s);
+        bool aligned = false;
+        QJsonArray align;
+        for (int c = 0; c < o.colWidths.size(); ++c) {
+            const QString a = o.colAlign.value(c);
+            aligned = aligned || !a.isEmpty();
+            align.append(a);
+        }
+        if (aligned)
+            j.insert(u"align"_s, align);
+        else
+            j.remove(u"align"_s);
         qreal total = 0;
         for (qreal w : o.colWidths)
             total += w;
@@ -1567,6 +1601,8 @@ void PageDocument::insertTableColumn(const QString &id, int at)
     o.colWidths.insert(at, w);
     for (QStringList &r : o.cells)
         r.insert(at, QString());
+    if (at < o.colAlign.size())
+        o.colAlign.insert(at, o.colAlign.value(std::max(0, at - 1)));
     o.w = tableWidth(o);
     Q_EMIT dataChanged(index(row), index(row), {CellsRole, ColumnWidthsRole, BoxWidthRole});
     updateExtent();
@@ -1575,38 +1611,426 @@ void PageDocument::insertTableColumn(const QString &id, int at)
 
 void PageDocument::removeTableRow(const QString &id, int r)
 {
-    const int row = rowOf(id);
-    if (row < 0 || r < 0 || r >= m_objects.at(row).cells.size())
-        return;
-    if (m_objects.at(row).cells.size() == 1) {
-        removeObject(id); // last row: the table goes
-        return;
-    }
-    pushUndo();
-    m_objects[row].cells.removeAt(r);
-    Q_EMIT dataChanged(index(row), index(row), {CellsRole});
-    updateExtent();
-    markDirty();
+    removeTableRows(id, r, 1);
 }
 
 void PageDocument::removeTableColumn(const QString &id, int c)
 {
+    removeTableColumns(id, c, 1);
+}
+
+void PageDocument::emitTable(int row, bool widths)
+{
+    if (widths)
+        Q_EMIT dataChanged(index(row), index(row), {CellsRole, ColumnWidthsRole, BoxWidthRole, TableStyleRole});
+    else
+        Q_EMIT dataChanged(index(row), index(row), {CellsRole, TableStyleRole});
+    updateExtent();
+    markDirty();
+}
+
+void PageDocument::removeTableRows(const QString &id, int first, int count)
+{
     const int row = rowOf(id);
-    if (row < 0 || c < 0 || c >= m_objects.at(row).colWidths.size())
+    if (row < 0 || m_objects.at(row).kind != u"table"_s)
         return;
-    if (m_objects.at(row).colWidths.size() == 1) {
+    const int n = int(m_objects.at(row).cells.size());
+    first = std::max(0, first);
+    count = std::min(count, n - first);
+    if (count <= 0)
+        return;
+    if (count >= n) {
+        removeObject(id); // every row: the table goes
+        return;
+    }
+    pushUndo();
+    m_objects[row].cells.remove(first, count);
+    emitTable(row);
+}
+
+void PageDocument::removeTableColumns(const QString &id, int first, int count)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).kind != u"table"_s)
+        return;
+    const int n = int(m_objects.at(row).colWidths.size());
+    first = std::max(0, first);
+    count = std::min(count, n - first);
+    if (count <= 0)
+        return;
+    if (count >= n) {
         removeObject(id);
         return;
     }
     pushUndo();
     Object &o = m_objects[row];
-    o.colWidths.removeAt(c);
+    o.colWidths.remove(first, count);
     for (QStringList &r : o.cells)
-        r.removeAt(c);
+        r.remove(first, count);
+    for (int i = 0; i < count && first < o.colAlign.size(); ++i)
+        o.colAlign.removeAt(first);
     o.w = tableWidth(o);
-    Q_EMIT dataChanged(index(row), index(row), {CellsRole, ColumnWidthsRole, BoxWidthRole});
+    emitTable(row, true);
+}
+
+// Moves the block [first, first + count) of `list` one step towards delta.
+template<typename L>
+static void shiftBlock(L &list, int first, int count, int delta)
+{
+    if (delta < 0)
+        list.move(first - 1, first + count - 1); // the item above the block goes below it
+    else
+        list.move(first + count, first);         // the item below the block goes above it
+}
+
+bool PageDocument::moveTableRows(const QString &id, int first, int count, int delta)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).kind != u"table"_s || count < 1 || (delta != -1 && delta != 1))
+        return false;
+    const int n = int(m_objects.at(row).cells.size());
+    if (first < 0 || first + count > n || (delta < 0 && first == 0) || (delta > 0 && first + count >= n))
+        return false;
+    pushUndo(id);
+    shiftBlock(m_objects[row].cells, first, count, delta);
+    emitTable(row);
+    return true;
+}
+
+bool PageDocument::moveTableColumns(const QString &id, int first, int count, int delta)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).kind != u"table"_s || count < 1 || (delta != -1 && delta != 1))
+        return false;
+    const int n = int(m_objects.at(row).colWidths.size());
+    if (first < 0 || first + count > n || (delta < 0 && first == 0) || (delta > 0 && first + count >= n))
+        return false;
+    pushUndo(id);
+    Object &o = m_objects[row];
+    shiftBlock(o.colWidths, first, count, delta);
+    for (QStringList &r : o.cells)
+        shiftBlock(r, first, count, delta);
+    while (o.colAlign.size() < n)
+        o.colAlign << QString();
+    shiftBlock(o.colAlign, first, count, delta);
+    emitTable(row, true);
+    return true;
+}
+
+void PageDocument::sortTable(const QString &id, int column, bool descending, bool keepHeader)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).kind != u"table"_s || column < 0 || column >= m_objects.at(row).colWidths.size())
+        return;
+    const int from = keepHeader ? 1 : 0;
+    QVector<QStringList> rows = m_objects.at(row).cells.mid(from);
+    if (rows.size() < 2)
+        return;
+    QCollator coll;
+    coll.setNumericMode(true);
+    coll.setCaseSensitivity(Qt::CaseInsensitive);
+    std::stable_sort(rows.begin(), rows.end(), [&](const QStringList &a, const QStringList &b) {
+        const QString x = a.value(column).trimmed(), y = b.value(column).trimmed();
+        if (x.isEmpty() != y.isEmpty())
+            return y.isEmpty(); // empty cells last, either way round
+        const int c = coll.compare(x, y);
+        return descending ? c > 0 : c < 0;
+    });
+    if (rows == m_objects.at(row).cells.mid(from))
+        return;
+    pushUndo(id);
+    Object &o = m_objects[row];
+    for (int i = 0; i < rows.size(); ++i)
+        o.cells[from + i] = rows.at(i);
+    emitTable(row);
+}
+
+QVariantMap PageDocument::setTableCells(const QString &id, int r0, int c0, const QVariantList &grid, int fillRows, int fillColumns)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).kind != u"table"_s || grid.isEmpty() || r0 < 0 || c0 < 0)
+        return {};
+    QVector<QStringList> g;
+    for (const QVariant &r : grid)
+        g << r.toStringList();
+    int h = int(g.size()), w = 0;
+    for (const QStringList &r : std::as_const(g))
+        w = std::max(w, int(r.size()));
+    if (w == 0)
+        return {};
+    const bool fill = h == 1 && w == 1 && (fillRows > 1 || fillColumns > 1);
+    if (fill)
+        h = std::max(1, fillRows), w = std::max(1, fillColumns);
+    pushUndo(id);
+    Object &o = m_objects[row];
+    // grow to fit (at most 20 columns, 500 rows)
+    const int cols = std::min(20, std::max(int(o.colWidths.size()), c0 + w));
+    const int rows = std::min(500, std::max(int(o.cells.size()), r0 + h));
+    const qreal lastW = o.colWidths.isEmpty() ? 120 : o.colWidths.last();
+    while (o.colWidths.size() < cols)
+        o.colWidths << lastW;
+    for (QStringList &r : o.cells)
+        while (r.size() < cols)
+            r << QString();
+    while (o.cells.size() < rows) {
+        QStringList empty;
+        for (int c = 0; c < cols; ++c)
+            empty << QString();
+        o.cells << empty;
+    }
+    for (int r = 0; r < h && r0 + r < rows; ++r)
+        for (int c = 0; c < w && c0 + c < cols; ++c)
+            o.cells[r0 + r][c0 + c] = fill ? g.at(0).at(0) : g.at(r).value(c);
+    o.w = tableWidth(o);
+    emitTable(row, true);
+    return {{u"rows"_s, std::min(h, rows - r0)}, {u"columns"_s, std::min(w, cols - c0)}};
+}
+
+void PageDocument::clearTableCells(const QString &id, int r0, int c0, int r1, int c1)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).kind != u"table"_s)
+        return;
+    const Object &cur = m_objects.at(row);
+    r0 = std::max(0, std::min(r0, r1)), r1 = std::min(int(cur.cells.size()) - 1, std::max(r0, r1));
+    c0 = std::max(0, std::min(c0, c1)), c1 = std::min(int(cur.colWidths.size()) - 1, std::max(c0, c1));
+    bool any = false;
+    for (int r = r0; r <= r1; ++r)
+        for (int c = c0; c <= c1; ++c)
+            any = any || !cur.cells.at(r).at(c).isEmpty();
+    if (!any)
+        return;
+    pushUndo(id);
+    Object &o = m_objects[row];
+    for (int r = r0; r <= r1; ++r)
+        for (int c = c0; c <= c1; ++c)
+            o.cells[r][c].clear();
+    emitTable(row);
+}
+
+void PageDocument::copyTableCells(const QString &id, int r0, int c0, int r1, int c1)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).kind != u"table"_s)
+        return;
+    const Object &o = m_objects.at(row);
+    QVector<QStringList> g;
+    for (int r = std::max(0, std::min(r0, r1)); r <= std::min(int(o.cells.size()) - 1, std::max(r0, r1)); ++r) {
+        QStringList line;
+        for (int c = std::max(0, std::min(c0, c1)); c <= std::min(int(o.colWidths.size()) - 1, std::max(c0, c1)); ++c)
+            line << o.cells.at(r).at(c);
+        g << line;
+    }
+    auto *md = new QMimeData;
+    md->setText(gridToTsv(g));
+    md->setHtml(gridToHtml(g));
+    QGuiApplication::clipboard()->setMimeData(md);
+}
+
+QVariantList PageDocument::clipboardGrid(bool anyText) const
+{
+    const QMimeData *md = QGuiApplication::clipboard()->mimeData();
+    if (!md || !md->hasText())
+        return {};
+    QVariantList out;
+    for (const QStringList &r : parseGrid(md->text(), !anyText))
+        out << QVariant(r);
+    return out;
+}
+
+QString PageDocument::addTableFromClipboard(qreal x, qreal y)
+{
+    const QMimeData *md = QGuiApplication::clipboard()->mimeData();
+    if (!m_loaded || !md || !md->hasText())
+        return {};
+    QVector<QStringList> g = parseGrid(md->text(), true);
+    if (g.isEmpty())
+        return {};
+    int cols = 0;
+    for (const QStringList &r : std::as_const(g))
+        cols = std::max(cols, int(r.size()));
+    cols = std::min(cols, 20);
+    if (g.size() > 500)
+        g.resize(500);
+    pushUndo();
+    Object o;
+    o.id = Ulid::generate();
+    o.kind = u"table"_s;
+    o.x = std::max<qreal>(0, x);
+    o.y = std::max<qreal>(0, y);
+    for (QStringList &r : g) {
+        while (r.size() < cols)
+            r << QString();
+        while (r.size() > cols)
+            r.removeLast();
+    }
+    for (int c = 0; c < cols; ++c) {
+        qsizetype longest = 0;
+        for (const QStringList &r : std::as_const(g))
+            for (const QString &line : r.at(c).split(u'\n'))
+                longest = std::max(longest, line.size());
+        o.colWidths << std::clamp<qreal>(std::round(longest * 7.5 + 20), 72, 280); // QML fits them properly after
+    }
+    o.cells = g;
+    o.w = tableWidth(o);
+    o.z = ++m_maxZ;
+    const int at = int(m_objects.size());
+    beginInsertRows({}, at, at);
+    m_objects.append(o);
+    endInsertRows();
     updateExtent();
     markDirty();
+    return o.id;
+}
+
+void PageDocument::setTableOption(const QString &id, const QString &key, bool on)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).kind != u"table"_s)
+        return;
+    bool *field = key == u"header"_s ? &m_objects[row].header : key == u"borders"_s ? &m_objects[row].borders : nullptr;
+    if (!field || *field == on)
+        return;
+    pushUndo();
+    field = key == u"header"_s ? &m_objects[row].header : &m_objects[row].borders; // pushUndo may detach
+    *field = on;
+    emitTable(row);
+}
+
+void PageDocument::setColumnAlign(const QString &id, int first, int count, const QString &align)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).kind != u"table"_s)
+        return;
+    const QString a = (align == u"center"_s || align == u"right"_s) ? align : QString();
+    const int n = int(m_objects.at(row).colWidths.size());
+    first = std::max(0, first);
+    const int last = std::min(n, first + count);
+    bool change = false;
+    for (int c = first; c < last; ++c)
+        change = change || m_objects.at(row).colAlign.value(c) != a;
+    if (!change)
+        return;
+    pushUndo();
+    Object &o = m_objects[row];
+    while (o.colAlign.size() < n)
+        o.colAlign << QString();
+    for (int c = first; c < last; ++c)
+        o.colAlign[c] = a;
+    emitTable(row);
+}
+
+void PageDocument::setColumnWidths(const QString &id, const QVariantList &widths, bool newStep)
+{
+    const int row = rowOf(id);
+    if (row < 0 || m_objects.at(row).kind != u"table"_s || widths.size() != m_objects.at(row).colWidths.size())
+        return;
+    QVector<qreal> ws;
+    for (const QVariant &v : widths)
+        ws << std::max<qreal>(32, std::round(v.toDouble()));
+    if (ws == m_objects.at(row).colWidths)
+        return;
+    if (newStep)
+        pushUndo();
+    Object &o = m_objects[row];
+    o.colWidths = ws;
+    o.w = tableWidth(o);
+    Q_EMIT dataChanged(index(row), index(row), {ColumnWidthsRole, BoxWidthRole});
+    updateExtent();
+    markDirty();
+}
+
+QVector<QStringList> PageDocument::parseGrid(const QString &input, bool requireTabs)
+{
+    QString text = input;
+    text.replace(u"\r\n"_s, u"\n"_s).replace(u'\r', u'\n');
+    while (text.endsWith(u'\n'))
+        text.chop(1);
+    if (text.isEmpty() || (requireTabs && !text.contains(u'\t')))
+        return {};
+    QVector<QStringList> rows;
+    QStringList row;
+    QString cell;
+    qsizetype i = 0;
+    bool atCellStart = true;
+    while (i <= text.size()) {
+        const QChar ch = i < text.size() ? text.at(i) : QChar(u'\n');
+        if (atCellStart && ch == u'"' && i < text.size()) {
+            // quoted cell (spreadsheets quote cells holding tabs, line breaks or quotes); \"\" is one quote
+            qsizetype j = i + 1;
+            QString q;
+            bool closed = false;
+            while (j < text.size()) {
+                if (text.at(j) == u'"') {
+                    if (j + 1 < text.size() && text.at(j + 1) == u'"') {
+                        q += u'"';
+                        j += 2;
+                        continue;
+                    }
+                    closed = true;
+                    break;
+                }
+                q += text.at(j++);
+            }
+            const QChar after = j + 1 < text.size() ? text.at(j + 1) : QChar(u'\n');
+            if (closed && (after == u'\t' || after == u'\n')) {
+                cell = q;
+                i = j + 1;
+                atCellStart = false;
+                continue;
+            }
+        }
+        atCellStart = false;
+        if (ch == u'\t') {
+            row << cell;
+            cell.clear();
+            atCellStart = true;
+        } else if (ch == u'\n') {
+            row << cell;
+            cell.clear();
+            rows << row;
+            row.clear();
+            atCellStart = true;
+        } else {
+            cell += ch;
+        }
+        ++i;
+    }
+    int w = 0;
+    for (const QStringList &r : std::as_const(rows))
+        w = std::max(w, int(r.size()));
+    for (QStringList &r : rows)
+        while (r.size() < w)
+            r << QString();
+    return rows;
+}
+
+QString PageDocument::gridToTsv(const QVector<QStringList> &grid)
+{
+    QStringList lines;
+    for (const QStringList &r : grid) {
+        QStringList cells;
+        for (const QString &c : r) {
+            if (c.contains(u'\t') || c.contains(u'\n') || c.startsWith(u'"'))
+                cells << u'"' + QString(c).replace(u"\""_s, u"\"\""_s) + u'"';
+            else
+                cells << c;
+        }
+        lines << cells.join(u'\t');
+    }
+    return lines.join(u'\n') + u'\n';
+}
+
+QString PageDocument::gridToHtml(const QVector<QStringList> &grid)
+{
+    QString html = u"<table>"_s;
+    for (const QStringList &r : grid) {
+        html += u"<tr>"_s;
+        for (const QString &c : r)
+            html += u"<td>"_s + c.toHtmlEscaped().replace(u"\n"_s, u"<br>"_s) + u"</td>"_s;
+        html += u"</tr>"_s;
+    }
+    return html + u"</table>"_s;
 }
 
 void PageDocument::setColumnWidth(const QString &id, int c, qreal width)

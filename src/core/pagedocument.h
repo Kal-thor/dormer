@@ -51,7 +51,8 @@ class PageDocument : public QAbstractListModel
     Q_PROPERTY(bool missing READ isMissing NOTIFY missingChanged)
 public:
     enum Roles { ObjIdRole = Qt::UserRole + 1, KindRole, PosXRole, PosYRole, BoxWidthRole, ZOrderRole, MarkdownRole,
-                 BoxHeightRole, ImageUrlRole, CellsRole, ColumnWidthsRole, PrintoutRole, ObjScaleRole, ObjRotRole };
+                 BoxHeightRole, ImageUrlRole, CellsRole, ColumnWidthsRole, PrintoutRole, ObjScaleRole, ObjRotRole,
+                 TableStyleRole };
 
     struct Object {
         QString id;
@@ -64,6 +65,9 @@ public:
         QString src; // images: "_assets/<hash>.<ext>", relative to the notebook folder
         QVector<QStringList> cells; // tables: rows of cell text
         QVector<qreal> colWidths;   // tables
+        QStringList colAlign;       // tables: per column "" (left) | "center" | "right"; empty list = all left
+        bool header = true;         // tables: the first row is shaded as a header (when there is more than one row)
+        bool borders = true;        // tables: grid lines drawn (off: only while the table is being edited)
         QJsonObject raw; // unknown keys survive a load/save round trip
     };
 
@@ -137,6 +141,34 @@ public:
     Q_INVOKABLE void setColumnWidth(const QString &id, int column, qreal width);
     Q_INVOKABLE int tableRows(const QString &id) const;
     Q_INVOKABLE int tableColumns(const QString &id) const;
+    // Ranges of rows/columns, each call one undo step. Removing every row or column removes the table.
+    Q_INVOKABLE void removeTableRows(const QString &id, int first, int count);
+    Q_INVOKABLE void removeTableColumns(const QString &id, int first, int count);
+    // Moves a block of rows/columns one step (delta -1 or +1). Returns false at the edge.
+    Q_INVOKABLE bool moveTableRows(const QString &id, int first, int count, int delta);
+    Q_INVOKABLE bool moveTableColumns(const QString &id, int first, int count, int delta);
+    // Sorts the rows by a column (natural order, case-insensitive, empty cells last); keepHeader leaves row 0.
+    Q_INVOKABLE void sortTable(const QString &id, int column, bool descending, bool keepHeader);
+    // Writes a grid of text (rows of strings) at (row, column), growing the table as needed. One undo step.
+    // A 1×1 grid with fill = {rows, columns} > 1 fills that whole range with the one value.
+    Q_INVOKABLE QVariantMap setTableCells(const QString &id, int row, int column, const QVariantList &grid,
+                                          int fillRows = 1, int fillColumns = 1);
+    Q_INVOKABLE void clearTableCells(const QString &id, int r0, int c0, int r1, int c1);
+    // Cells r0..r1 × c0..c1 to the clipboard as tab-separated text (what spreadsheets paste) plus an HTML table.
+    Q_INVOKABLE void copyTableCells(const QString &id, int r0, int c0, int r1, int c1);
+    // The clipboard's text as a grid, or [] when it isn't one: needs a tab unless `anyText`.
+    Q_INVOKABLE QVariantList clipboardGrid(bool anyText = false) const;
+    // A new table from tab-separated clipboard text (pasted from a spreadsheet). Returns its id, or "".
+    Q_INVOKABLE QString addTableFromClipboard(qreal x, qreal y);
+    // "header" / "borders" on or off; one undo step.
+    Q_INVOKABLE void setTableOption(const QString &id, const QString &key, bool on);
+    Q_INVOKABLE void setColumnAlign(const QString &id, int first, int count, const QString &align);
+    // All column widths at once (fit to contents, distribute evenly). newStep=false folds into the last undo step.
+    Q_INVOKABLE void setColumnWidths(const QString &id, const QVariantList &widths, bool newStep = true);
+    // Tab-separated text with spreadsheet quoting (cells holding tabs, line breaks or quotes are "quoted").
+    static QVector<QStringList> parseGrid(const QString &text, bool requireTabs);
+    static QString gridToTsv(const QVector<QStringList> &grid);
+    static QString gridToHtml(const QVector<QStringList> &grid);
     static bool isImageUrl(const QUrl &url);
     Q_INVOKABLE bool canImport(const QList<QUrl> &urls) const;
     QString addImageData(const QByteArray &data, const QString &ext, QSize natural, qreal x, qreal y, qreal maxWidth = 560);
@@ -300,8 +332,10 @@ private:
         QVector<Object> objects;
         QVector<Stroke> strokes;
         bool fullText = false; // undo brings text back too (history restore); normal page undo keeps typing
+        QString contentId;     // this table's cells come back too (sort, paste, clear: the step was about content)
     };
-    void pushUndo();
+    void pushUndo(const QString &contentId = {});
+    void emitTable(int row, bool widths = false);
     QString m_mergeKey;       // last undo step that later calls with the same key may extend
     qint64 m_mergeAt = 0;
     void restore(Snapshot snapshot);

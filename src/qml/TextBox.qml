@@ -641,6 +641,7 @@ Item {
                 wikiPopup.close()
             if (activeFocus) {
                 box.page.activeBox = box
+                box.page.activeTable = null
             } else if (!box.loading && edit.length === 0 && !box.activeFocus && box.markdown.trim().length === 0) {
                 // OneNote-like: an empty box disappears when you click away
                 const doc = box.page.document
