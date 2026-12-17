@@ -160,6 +160,32 @@ private Q_SLOTS:
         QVERIFY(doc.data(doc.index(0), PageDocument::MarkdownRole).toString().contains(u"Welcome to Dormer"_s));
     }
 
+    void notebookAppearance()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        auto book = lib.createNotebook(u"Design"_s);
+        const auto section = lib.createSection(book, u"Ideas"_s);
+        const QString path = lib.pathAt(book);
+        const QString file = path + u"/notebook.json"_s;
+        const auto original = Storage::readJson(file);
+        QCOMPARE(book.data(Library::IconNameRole).toString(), u"folder-notes"_s);
+        QVERIFY(!lib.setNotebookAppearance(section, u""_s, u"notebook-classic"_s));
+        QVERIFY(!lib.setNotebookAppearance(book, u"#aaee33"_s, u"../bad"_s));
+        QVERIFY(!lib.setNotebookAppearance(book, u"invalid"_s, u"notebook-classic"_s));
+        QCOMPARE(Storage::readJson(file), original);
+        QVERIFY(lib.setNotebookAppearance(book, u"#aaee33"_s, u"notebook-classic"_s));
+        QCOMPARE(book.data(Library::IconNameRole).toString(), u"notebook-classic"_s);
+        QVERIFY(lib.setNotebookColor(book, u"#334455"_s));
+        lib.reload();
+        book = lib.indexForPath(path);
+        QCOMPARE(book.data(Library::IconNameRole).toString(), u"notebook-classic"_s);
+        QCOMPARE(lib.colorAt(book), u"#334455"_s);
+        QVERIFY(lib.setNotebookAppearance(book, QString(), u"folder-notes"_s));
+        QCOMPARE(Storage::readJson(file), original);
+    }
+
     void notebookIconColor()
     {
         QTemporaryDir dir;

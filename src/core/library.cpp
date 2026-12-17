@@ -165,7 +165,7 @@ QVariant Library::data(const QModelIndex &index, int role) const
         return n->color;
     case IconNameRole:
         switch (n->kind) {
-        case Notebook: return u"folder-notes"_s;
+        case Notebook: return n->icon.isEmpty() ? u"folder-notes"_s : n->icon;
         case Section: return u"view-pim-notes"_s;
         case Page: return u"note"_s;
         case Group: return n->icon;
@@ -493,6 +493,13 @@ bool Library::resolveConflict(const QString &versionFile)
     return ok;
 }
 
+static bool isNotebookIcon(const QString &name)
+{
+    static const QStringList icons{u"folder-notes"_s, u"notebook-classic"_s, u"notebook-spiral"_s, u"group-book"_s,
+                                   u"group-briefcase"_s, u"group-home"_s, u"group-school"_s, u"group-idea"_s};
+    return icons.contains(name);
+}
+
 std::unique_ptr<Library::Node> Library::loadNotebook(const QString &dir) const
 {
     bool ok = false;
@@ -505,6 +512,9 @@ std::unique_ptr<Library::Node> Library::loadNotebook(const QString &dir) const
     nb->id = json.value(u"id"_s).toString();
     nb->name = json.value(u"name"_s).toString(QFileInfo(dir).fileName());
     nb->color = json.value(u"color"_s).toString();
+    const auto icon = json.value(u"icon"_s).toString();
+    if (isNotebookIcon(icon))
+        nb->icon = icon;
 
     loadContainerChildren(nb.get(), json);
     return nb;
@@ -1006,11 +1016,23 @@ QString Library::defaultSectionColor(const QModelIndex &index) const
 
 bool Library::setNodeColor(const QModelIndex &index, const QString &wanted)
 {
+    return writeAppearance(index, wanted, nullptr);
+}
+
+bool Library::setNotebookAppearance(const QModelIndex &index, const QString &color, const QString &icon)
+{
+    return isNotebookIcon(icon) && writeAppearance(index, color, &icon);
+}
+
+bool Library::writeAppearance(const QModelIndex &index, const QString &wanted, const QString *icon)
+{
     static const QRegularExpression rgb(u"^#[0-9a-fA-F]{6}$"_s);
     if (index.model() != this || (!wanted.isEmpty() && (wanted.size() != 7 || !rgb.match(wanted).hasMatch())))
         return false;
     Node *book = nodeAt(index);
     if (!book || (book->kind != Notebook && book->kind != Section && book->kind != Group))
+        return false;
+    if (icon && book->kind != Notebook)
         return false;
     const QString color = book->kind == Section && wanted.isEmpty() ? defaultSectionColor(index) : wanted;
     const QString file = metaFile(book);
@@ -1021,13 +1043,24 @@ bool Library::setNodeColor(const QModelIndex &index, const QString &wanted)
         return false;
     }
     json.insert(u"color"_s, color);
+    if (icon) {
+        if (*icon == u"folder-notes")
+            json.remove(u"icon"_s);
+        else
+            json.insert(u"icon"_s, *icon);
+    }
     QString error;
     if (!Storage::writeJson(file, json, &error)) {
         Q_EMIT errorOccurred(error);
         return false;
     }
     book->color = color;
-    Q_EMIT dataChanged(index, index, {ColorRole});
+    if (icon) {
+        book->icon = *icon;
+        Q_EMIT dataChanged(index, index, {ColorRole, IconNameRole});
+    } else {
+        Q_EMIT dataChanged(index, index, {ColorRole});
+    }
     return true;
 }
 

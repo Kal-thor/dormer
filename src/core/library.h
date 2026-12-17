@@ -85,11 +85,13 @@ public:
     Q_INVOKABLE QString nameAt(const QModelIndex &index) const;
     Q_INVOKABLE QString idAt(const QModelIndex &index) const;
     // Renames a notebook/section (JSON name + folder) or a page (title + file). Returns the new path.
+    Q_INVOKABLE bool setNotebookAppearance(const QModelIndex &index, const QString &color, const QString &icon);
     Q_INVOKABLE bool setNotebookColor(const QModelIndex &index, const QString &color);
     // Notebook icon, section or section group colour (#RRGGBB). Empty: a notebook follows the icon style, a section
     // gets its palette colour back (by position), a group has no colour (the default).
     Q_INVOKABLE bool setNodeColor(const QModelIndex &index, const QString &color);
     Q_INVOKABLE QStringList sectionPalette() const;
+    Q_INVOKABLE QString iconNameAt(const QModelIndex &index) const { return index.data(IconNameRole).toString(); }
     Q_INVOKABLE QString colorAt(const QModelIndex &index) const;
     Q_INVOKABLE QString defaultSectionColor(const QModelIndex &index) const;
     // Section group icon (a bundled icon name, e.g. "group-briefcase"). Empty = no icon (the default).
@@ -233,12 +235,13 @@ private:
         QString templateId; // sections: default template for new pages
         QString daily;      // pages: the date of a daily note (yyyy-MM-dd)
         QString sortMode;   // sections: "" = manual order
-        QString icon;       // groups: icon name chosen by the user ("" = none)
+        QString icon;       // empty: tabbed notebook or no group icon
         QString modified;   // pages (for sorting; not part of the sync digest)
         Node *parent = nullptr;
         std::vector<std::unique_ptr<Node>> children;
         int row() const;
     };
+    bool writeAppearance(const QModelIndex &index, const QString &color, const QString *icon);
     Node *nodeAt(const QModelIndex &index) const;
     QModelIndex indexOf(const Node *node) const;
     std::unique_ptr<Node> loadNotebook(const QString &dir) const;

@@ -95,7 +95,7 @@ QQC2.Popup {
             list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex + n))
     }
     function kindIcon(kind) {
-        return kind === Library.Notebook ? "folder-notes" : kind === Library.Group ? "folder"
+        return kind === Library.Group ? "folder"
              : kind === Library.Section ? "view-pim-notes" : "note"
     }
 
@@ -160,7 +160,13 @@ QQC2.Popup {
                     contentItem: RowLayout {
                         spacing: Kirigami.Units.smallSpacing
                         Kirigami.Icon {
-                            source: Icons.get(row.cmd ? (row.cmd.icon || "system-run")
+                            readonly property bool notebook: !!row.page && row.page.kind === Library.Notebook
+                            readonly property var book: notebook ? popup.library.indexForPath(row.page.path) : null
+                            readonly property string tint: notebook ? popup.library.colorAt(book) : ""
+                            isMask: tint.length > 0
+                            color: isMask ? tint : "transparent"
+                            source: Icons.get(notebook ? popup.library.iconNameAt(book)
+                                  : row.cmd ? (row.cmd.icon || "system-run")
                                   : row.page ? popup.kindIcon(row.page.kind) : "document-new")
                             Layout.preferredWidth: Kirigami.Units.iconSizes.small
                             Layout.preferredHeight: Kirigami.Units.iconSizes.small

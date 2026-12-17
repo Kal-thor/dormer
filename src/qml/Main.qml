@@ -1432,15 +1432,35 @@ Kirigami.ApplicationWindow {
 
     QQC2.Dialog {
         id: bookColors
-        implicitWidth: Math.max(contentItem.implicitWidth + leftPadding + rightPadding, Kirigami.Units.gridUnit * 12)
+        implicitWidth: Math.max(contentItem.implicitWidth + leftPadding + rightPadding, Kirigami.Units.gridUnit * (section ? 12 : 16))
+        component SelectionRing: Rectangle {
+            anchors.fill: parent
+            radius: Kirigami.Units.cornerRadius
+            color: "transparent"
+            border.color: Kirigami.Theme.textColor
+            border.width: 2
+            z: 2
+        }
         parent: QQC2.Overlay.overlay
         anchors.centerIn: parent
         modal: true
         // used for notebooks (icon colour), sections (tab colour) and section groups (marker colour)
         readonly property bool group: kind === Library.Group
         readonly property bool section: kind === Library.Section || group
-        title: group ? i18n("Section Group Color") : kind === Library.Section ? i18n("Section Color") : i18n("Notebook Icon Color")
-        standardButtons: QQC2.Dialog.Cancel
+        title: group ? i18n("Section Group Color") : kind === Library.Section ? i18n("Section Color") : i18n("Notebook Icon and Color")
+        standardButtons: section ? QQC2.Dialog.Cancel : QQC2.Dialog.Ok | QQC2.Dialog.Cancel
+        onAccepted: { if (!section) apply(current) }
+        property string shape: "folder-notes"
+        readonly property var shapes: [
+            { icon: "folder-notes", label: i18n("Tabbed notebook (default)") },
+            { icon: "notebook-classic", label: i18n("Classic") },
+            { icon: "notebook-spiral", label: i18n("Spiral") },
+            { icon: "group-book", label: i18n("Open book") },
+            { icon: "group-briefcase", label: i18n("Work") },
+            { icon: "group-home", label: i18n("Home") },
+            { icon: "group-school", label: i18n("School") },
+            { icon: "group-idea", label: i18n("Ideas") }
+        ]
         property string path
         property string bookId
         property string current
@@ -1457,6 +1477,7 @@ Kirigami.ApplicationWindow {
             bookId = lib.idAt(idx)
             kind = lib.kindAt(idx)
             current = lib.colorAt(idx)
+            shape = section ? "folder-notes" : lib.iconNameAt(idx)
             automatic = kind === Library.Section ? lib.defaultSectionColor(idx) : ""
             open()
         }
@@ -1467,11 +1488,55 @@ Kirigami.ApplicationWindow {
                                              : section ? i18n("Section moved. Choose its color again.")
                                              : i18n("Notebook moved. Choose its color again."))
             } else {
-                lib.setNodeColor(idx, value)
+                if (section)
+                    lib.setNodeColor(idx, value)
+                else
+                    lib.setNotebookAppearance(idx, value, shape)
             }
-            close()
+            if (section) close()
+        }
+        function chooseColor(value) {
+            if (section) apply(value)
+            else current = value
         }
         contentItem: ColumnLayout {
+            QQC2.Label {
+                visible: !bookColors.section
+                text: i18n("Icon")
+                font.bold: true
+            }
+            GridLayout {
+                visible: !bookColors.section
+                columns: 4
+                Layout.alignment: Qt.AlignHCenter
+                Repeater {
+                    model: bookColors.shapes
+                    delegate: QQC2.ToolButton {
+                        id: shapeButton
+                        required property var modelData
+                        Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
+                        Layout.preferredHeight: Layout.preferredWidth
+                        highlighted: bookColors.shape === modelData.icon
+                        SelectionRing { visible: shapeButton.highlighted }
+                        Accessible.checked: highlighted
+                        Accessible.name: modelData.label
+                        QQC2.ToolTip.text: modelData.label
+                        QQC2.ToolTip.visible: hovered
+                        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        contentItem: Kirigami.Icon {
+                            source: Icons.get(shapeButton.modelData.icon)
+                            isMask: bookColors.current.length > 0
+                            color: isMask ? bookColors.current : "transparent"
+                        }
+                        onClicked: bookColors.shape = modelData.icon
+                    }
+                }
+            }
+            QQC2.Label {
+                visible: !bookColors.section
+                text: i18n("Color")
+                font.bold: true
+            }
             GridLayout {
                 columns: bookColors.section ? 8 : 4
                 Layout.alignment: Qt.AlignHCenter
@@ -1484,6 +1549,7 @@ Kirigami.ApplicationWindow {
                         Layout.preferredHeight: Layout.preferredWidth
                         readonly property bool current: bookColors.current.toLowerCase() === modelData.toLowerCase()
                         highlighted: current
+                        SelectionRing { visible: !bookColors.section && swatch.current }
                         Accessible.name: bookColors.section ? i18n("Section color %1", modelData) : i18n("Notebook color %1", modelData)
                         QQC2.ToolTip.text: modelData
                         QQC2.ToolTip.visible: hovered
@@ -1492,7 +1558,7 @@ Kirigami.ApplicationWindow {
                             Kirigami.Icon {
                                 anchors.fill: parent
                                 visible: !bookColors.section
-                                source: Icons.get("folder-notes")
+                                source: Icons.get(bookColors.shape)
                                 isMask: true
                                 color: swatch.modelData
                             }
@@ -1516,7 +1582,7 @@ Kirigami.ApplicationWindow {
                                 }
                             }
                         }
-                        onClicked: bookColors.apply(modelData)
+                        onClicked: bookColors.chooseColor(modelData)
                     }
                 }
             }
@@ -1528,8 +1594,8 @@ Kirigami.ApplicationWindow {
                                      : i18n("Follow the icon style")
                     QQC2.ToolTip.visible: hovered
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                    icon.source: bookColors.section ? "" : Icons.get("folder-notes"); icon.color: "transparent"
-                    onClicked: bookColors.apply("")
+                    icon.source: bookColors.section ? "" : Icons.get(bookColors.shape); icon.color: "transparent"
+                    onClicked: bookColors.chooseColor("")
                 }
                 QQC2.Button {
                     text: i18n("Custom…")
@@ -1544,7 +1610,7 @@ Kirigami.ApplicationWindow {
     ColorDialog {
         id: customBookColor
         title: bookColors.title
-        onAccepted: bookColors.apply(selectedColor.toString())
+        onAccepted: bookColors.chooseColor(selectedColor.toString())
     }
 
     QQC2.Dialog {
@@ -1644,7 +1710,7 @@ Kirigami.ApplicationWindow {
         QQC2.MenuItem {
             visible: nodeMenu.kind === Library.Notebook
             height: visible ? implicitHeight : 0
-            text: i18nc("@action:inmenu", "Notebook Icon Color…")
+            text: i18nc("@action:inmenu", "Notebook Icon and Color…")
             icon.source: Icons.get("color-picker"); icon.color: "transparent"
             onTriggered: bookColors.pick(nodeMenu.path)
         }

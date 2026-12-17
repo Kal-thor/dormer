@@ -41,6 +41,7 @@ Each id is a [ULID](https://github.com/ulid/spec): 26 Crockford base32 character
   "sections": ["<section id>", "…"] }
 ```
 `color` is the notebook icon colour (`#RRGGBB`); empty or absent uses the current icon style.
+`icon` is optional. Missing or unknown names show the tabbed notebook (`folder-notes`). Choosing that default removes the key. Alternatives: `notebook-classic`, `notebook-spiral`, `group-book`, `group-briefcase`, `group-home`, `group-school`, `group-idea`. Changing the icon does not reset the colour.
 `sections` gives the tab order. Sections that aren't listed (for example ones added by sync) come after the listed
 ones, sorted by name.
 
