@@ -48,8 +48,8 @@ SYNC = 'M3 10L9 4H20M16 1L20 4L16 8|M21 14L15 20H4M8 16L4 20L8 23'
 PATHS = {
     # A bound cover with a cut-out label. Keep the spine and tabs separated
     # from the cover so they stay legible when tinted as a single mask.
-    'folder-notes': ('!M4 2H6V22H4Q2 22 2 20V4Q2 2 4 2Z M20 5H23V9H20Z M20 11H23V15H20Z M20 17H23V20H20Z'
-                     '|!M8 2H17L18 3V21L17 22H8Z M10 6H16V9H10Z'),
+    'folder-notes': ('!M4 2H5V22H4Q2 22 2 20V4Q2 2 4 2Z M20 5H23V9H20Z M20 11H23V15H20Z M20 17H23V20H20Z'
+                     '|!M7 1.5H18L18.5 2V22L18 22.5H7Z M9.75 6H15.75V9H9.75Z'),
     'notebook-spiral': 'M6 3H20V21H6Z M10 8H16M10 12H14|M3 7H7M3 12H7M3 17H7',
     'folder': FOLDER,
     'folder-new': 'M11 19H2V5H9L12 8H22V10|' + PLUS,
