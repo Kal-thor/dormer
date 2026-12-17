@@ -2038,6 +2038,19 @@ Kirigami.ApplicationWindow {
                 onTriggered: sectionDialog.open()
             },
             Kirigami.Action {
+                text: i18nc("@action:inmenu", "Save Page as Template…")
+                icon.source: Icons.get("document-save-as-template"); icon.color: "transparent"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                enabled: pageDoc.loaded
+                onTriggered: root.askSaveTemplate(pageDoc.path)
+            },
+            Kirigami.Action {
+                id: layoutMenu
+                text: i18nc("@action:inmenu", "Sidebar Layout")
+                icon.source: Icons.get("view-split-left-right"); icon.color: "transparent"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+            },
+            Kirigami.Action {
                 text: i18nc("@action:inmenu", "Import from OneNote")
                 icon.source: Icons.get("document-import"); icon.color: "transparent"
                 displayHint: Kirigami.DisplayHint.AlwaysHide
@@ -2118,6 +2131,20 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    Instantiator {
+        model: root.layouts
+        delegate: Kirigami.Action {
+            required property var modelData
+            text: modelData.label
+            checkable: true
+            checked: settings.layout === modelData.key && !root.focusMode
+            QQC2.ActionGroup.group: layoutGroup
+            onTriggered: { root.focusMode = false; settings.layout = modelData.key }
+        }
+        onObjectAdded: (index, object) => layoutMenu.children.push(object)
+    }
+    QQC2.ActionGroup { id: layoutGroup }
+
     // Commands that the ⋮ menu no longer lists (the ribbon, right-click menus and page lists have them). They keep
     // their shortcuts and still show up in the command palette (Ctrl+P).
     property list<QtObject> menuCommands: [
@@ -2181,13 +2208,6 @@ Kirigami.ApplicationWindow {
         displayHint: Kirigami.DisplayHint.AlwaysHide
         enabled: root.currentSectionPath.length > 0
         onTriggered: root.showSortMenu(root.currentSectionPath, null)
-    },
-    Kirigami.Action {
-        text: i18nc("@action:inmenu", "Save Page as Template…")
-        icon.source: Icons.get("document-save-as-template"); icon.color: "transparent"
-        displayHint: Kirigami.DisplayHint.AlwaysHide
-        enabled: pageDoc.loaded
-        onTriggered: root.askSaveTemplate(pageDoc.path)
     },
     Kirigami.Action {
         text: i18nc("@action:inmenu", "Copy Link to Page")

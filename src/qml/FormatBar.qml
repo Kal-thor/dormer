@@ -1100,18 +1100,6 @@ QQC2.ToolBar {
                     onClicked: bar.pageMenuRequested(pageButton)
                 }
                 Sep {}
-                Repeater {
-                    model: bar.app ? bar.app.layouts : []
-                    Btn {
-                        required property var modelData
-                        text: modelData.label
-                        tip: i18n("Sidebar: %1", modelData.label)
-                        display: QQC2.AbstractButton.TextOnly
-                        checkable: true
-                        checked: bar.app.layoutKey === modelData.key && !bar.app.focusMode
-                        onClicked: { bar.app.focusMode = false; bar.app.setLayout(modelData.key) }
-                    }
-                }
                 Btn {
                     icon.source: Icons.get("view-fullscreen"); icon.color: "transparent"; text: i18n("Full Page"); tip: i18n("Hide the notebooks and pages (F11)")
                     display: QQC2.AbstractButton.TextBesideIcon
