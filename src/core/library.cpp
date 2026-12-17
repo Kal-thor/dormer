@@ -1010,14 +1010,14 @@ bool Library::setNodeColor(const QModelIndex &index, const QString &wanted)
     if (index.model() != this || (!wanted.isEmpty() && (wanted.size() != 7 || !rgb.match(wanted).hasMatch())))
         return false;
     Node *book = nodeAt(index);
-    if (!book || (book->kind != Notebook && book->kind != Section))
+    if (!book || (book->kind != Notebook && book->kind != Section && book->kind != Group))
         return false;
     const QString color = book->kind == Section && wanted.isEmpty() ? defaultSectionColor(index) : wanted;
     const QString file = metaFile(book);
     bool ok = false;
     auto json = Storage::readJson(file, &ok);
     if (!ok || json.value(u"id"_s).toString() != book->id) {
-        Q_EMIT errorOccurred(u"Cannot update %1: %2"_s.arg(book->kind == Section ? u"section"_s : u"notebook"_s, file));
+        Q_EMIT errorOccurred(u"Cannot update %1: %2"_s.arg(book->kind == Section ? u"section"_s : book->kind == Group ? u"section group"_s : u"notebook"_s, file));
         return false;
     }
     json.insert(u"color"_s, color);

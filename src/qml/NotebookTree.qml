@@ -243,7 +243,8 @@ QQC2.Control {
                             Layout.preferredWidth: Kirigami.Units.iconSizes.small
                         }
                         Rectangle {
-                            visible: row.kind === Library.Section
+                            // sections always; section groups only once given a colour (right-click → Section Group Color…)
+                            visible: row.kind === Library.Section || (row.kind === Library.Group && row.color.length > 0)
                             Layout.preferredWidth: Math.round(Kirigami.Units.smallSpacing * 1.75)
                             Layout.preferredHeight: Kirigami.Units.iconSizes.small
                             radius: width / 2
@@ -254,7 +255,7 @@ QQC2.Control {
                             visible: row.kind !== Library.Section && row.iconName.length > 0
                             source: Icons.get(row.iconName)
                             readonly property bool notebook: row.kind === Library.Notebook
-                            isMask: notebook && row.color.length > 0
+                            isMask: (notebook || row.kind === Library.Group) && row.color.length > 0
                             color: isMask ? row.color : "transparent"
                             Layout.preferredWidth: notebook ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
                             Layout.preferredHeight: Layout.preferredWidth

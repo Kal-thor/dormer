@@ -1435,9 +1435,10 @@ Kirigami.ApplicationWindow {
         parent: QQC2.Overlay.overlay
         anchors.centerIn: parent
         modal: true
-        // used for notebooks (icon colour) and sections (tab colour)
-        readonly property bool section: kind === Library.Section
-        title: section ? i18n("Section Color") : i18n("Notebook Icon Color")
+        // used for notebooks (icon colour), sections (tab colour) and section groups (marker colour)
+        readonly property bool group: kind === Library.Group
+        readonly property bool section: kind === Library.Section || group
+        title: group ? i18n("Section Group Color") : kind === Library.Section ? i18n("Section Color") : i18n("Notebook Icon Color")
         standardButtons: QQC2.Dialog.Cancel
         property string path
         property string bookId
@@ -1455,14 +1456,15 @@ Kirigami.ApplicationWindow {
             bookId = lib.idAt(idx)
             kind = lib.kindAt(idx)
             current = lib.colorAt(idx)
-            automatic = section ? lib.defaultSectionColor(idx) : ""
+            automatic = kind === Library.Section ? lib.defaultSectionColor(idx) : ""
             open()
         }
         function apply(value) {
             const idx = lib.indexForPath(path)
             if (!idx.valid || lib.idAt(idx) !== bookId) {
-                root.showPassiveNotification(section ? i18n("Section moved. Choose its color again.")
-                                                     : i18n("Notebook moved. Choose its color again."))
+                root.showPassiveNotification(group ? i18n("Section group moved. Choose its color again.")
+                                             : section ? i18n("Section moved. Choose its color again.")
+                                             : i18n("Notebook moved. Choose its color again."))
             } else {
                 lib.setNodeColor(idx, value)
             }
@@ -1519,9 +1521,10 @@ Kirigami.ApplicationWindow {
             }
             RowLayout {
                 QQC2.Button {
-                    text: bookColors.section ? i18n("Automatic") : i18n("Default")
-                    QQC2.ToolTip.text: bookColors.section ? i18n("The color this section gets from its place in the list")
-                                                          : i18n("Follow the icon style")
+                    text: bookColors.group ? i18n("No Color") : bookColors.section ? i18n("Automatic") : i18n("Default")
+                    QQC2.ToolTip.text: bookColors.group ? i18n("No color marker on this group")
+                                     : bookColors.section ? i18n("The color this section gets from its place in the list")
+                                     : i18n("Follow the icon style")
                     QQC2.ToolTip.visible: hovered
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                     icon.source: bookColors.section ? "" : Icons.get("folder-notes"); icon.color: "transparent"
@@ -1645,9 +1648,9 @@ Kirigami.ApplicationWindow {
             onTriggered: bookColors.pick(nodeMenu.path)
         }
         QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Section
+            visible: nodeMenu.kind === Library.Section || nodeMenu.kind === Library.Group
             height: visible ? implicitHeight : 0
-            text: i18nc("@action:inmenu", "Section Color…")
+            text: nodeMenu.kind === Library.Group ? i18nc("@action:inmenu", "Section Group Color…") : i18nc("@action:inmenu", "Section Color…")
             icon.source: Icons.get("color-picker"); icon.color: "transparent"
             onTriggered: bookColors.pick(nodeMenu.path)
         }

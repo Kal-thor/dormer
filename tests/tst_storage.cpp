@@ -223,7 +223,15 @@ private Q_SLOTS:
         // setNotebookColor still refuses sections; groups and pages have no colour picker
         QVERIFY(!lib.setNotebookColor(second, u"#112233"_s));
         auto group = lib.createGroup(book, u"Trips"_s);
-        QVERIFY(!lib.setNodeColor(group, u"#112233"_s));
+        const QString gfile = lib.pathAt(group) + u"/group.json"_s;
+        const auto gOriginal = Storage::readJson(gfile);
+        QVERIFY(lib.colorAt(group).isEmpty()); // groups start without a colour
+        QVERIFY(lib.setNodeColor(group, u"#112233"_s));
+        QCOMPARE(group.data(Library::ColorRole).toString(), u"#112233"_s);
+        QCOMPARE(Storage::readJson(gfile).value(u"color"_s).toString(), u"#112233"_s);
+        QVERIFY(lib.setNodeColor(group, QString())); // No Color: back to "", not a palette colour
+        QCOMPARE(Storage::readJson(gfile), gOriginal);
+        QVERIFY(!lib.setNodeColor(lib.createPage(second, u"P"_s), u"#112233"_s)); // pages have none
         // a section whose file vanished is left alone
         QVERIFY(QFile::remove(file));
         QVERIFY(!lib.setNodeColor(second, u"#112233"_s));

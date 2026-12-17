@@ -66,7 +66,7 @@ QQC2.ScrollView {
             contentItem: RowLayout {
                 spacing: Kirigami.Units.smallSpacing
                 Rectangle {
-                    visible: rowItem.kind === Library.Section
+                    visible: rowItem.kind === Library.Section || (rowItem.kind === Library.Group && rowItem.color.length > 0)
                     Layout.preferredWidth: Math.round(Kirigami.Units.smallSpacing * 1.75)
                     Layout.preferredHeight: Kirigami.Units.iconSizes.small
                     radius: width / 2
