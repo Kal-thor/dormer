@@ -795,22 +795,6 @@ QQC2.ToolBar {
                 }
                 Sep {}
                 Btn {
-                    icon.source: Icons.get("document-new"); icon.color: "transparent"; text: i18n("Page"); tip: i18n("New page (Ctrl+N)")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    onClicked: bar.app.newPage(false)
-                }
-                Btn {
-                    icon.source: Icons.get("tab-new"); icon.color: "transparent"; text: i18n("Section"); tip: i18n("New section (Ctrl+T)")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    onClicked: bar.app.newSection()
-                }
-                Btn {
-                    icon.source: Icons.get("format-indent-more"); icon.color: "transparent"; text: i18n("Subpage"); tip: i18n("New subpage under this page (Ctrl+Shift+N)")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    enabled: bar.pageOpen
-                    onClicked: bar.app.newPage(true)
-                }
-                Btn {
                     objectName: "ribbonTemplate"
                     icon.source: Icons.get("document-new-from-template"); icon.color: "transparent"; text: i18n("Template")
                     tip: i18n("New page from a template (Ctrl+Alt+N); save any page as one from ⋮ ▸ Save Page as Template…")

@@ -142,7 +142,7 @@ Kirigami.ApplicationWindow {
         property real sidebarWidth: Kirigami.Units.gridUnit * 16
         property string layout: "panes"
         property string compactMode: "auto"
-        // New Page / Subpage / Section buttons in the window header (they're also on the ribbon's Insert tab)
+        // New Page / Subpage / Section buttons in the window header (also in the ⋮ menu, page lists and right-click menus)
         property bool headerNewButtons: false
         // the notebook/section name written sideways on a collapsed pane
         property bool railNames: false
