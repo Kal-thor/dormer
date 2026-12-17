@@ -167,7 +167,10 @@ private Q_SLOTS:
         lib.setRootPath(dir.path());
         auto book = lib.createNotebook(u"Journal"_s);
         const auto path = lib.pathAt(book);
-        QVERIFY(!lib.coverOnlyAt(book));
+        QVERIFY(lib.coverOnlyAt(book));
+        lib.reload();
+        book = lib.indexForPath(path);
+        QVERIFY(lib.coverOnlyAt(book));
         QVERIFY(lib.setNotebookAppearance(book, u"#b76440"_s, u"folder-notes"_s, true));
         QVERIFY(book.data(Library::CoverOnlyRole).toBool());
         QVERIFY(lib.setNotebookColor(book, u"#113355"_s));
@@ -177,7 +180,11 @@ private Q_SLOTS:
         QCOMPARE(lib.colorAt(book), u"#113355"_s);
         QVERIFY(lib.setNotebookAppearance(book, lib.colorAt(book), u"folder-notes"_s, false));
         QVERIFY(!lib.coverOnlyAt(book));
-        QVERIFY(!Storage::readJson(path + u"/notebook.json"_s).contains(u"coverOnly"_s));
+        lib.reload();
+        book = lib.indexForPath(path);
+        QVERIFY(!lib.coverOnlyAt(book));
+        QVERIFY(lib.setNotebookAppearance(book, lib.colorAt(book), u"folder-notes"_s));
+        QVERIFY(lib.coverOnlyAt(book));
     }
 
     void notebookAppearance()

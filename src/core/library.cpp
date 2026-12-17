@@ -512,7 +512,7 @@ std::unique_ptr<Library::Node> Library::loadNotebook(const QString &dir) const
     nb->path = QDir::cleanPath(dir);
     nb->id = json.value(u"id"_s).toString();
     nb->name = json.value(u"name"_s).toString(QFileInfo(dir).fileName());
-    nb->coverOnly = json.value(u"coverOnly"_s).toBool();
+    nb->coverOnly = json.value(u"coverOnly"_s).toBool(true);
     nb->color = json.value(u"color"_s).toString();
     const auto icon = json.value(u"icon"_s).toString();
     if (isNotebookIcon(icon))
@@ -659,6 +659,7 @@ QModelIndex Library::createNotebook(const QString &name)
         return {};
     auto nb = std::make_unique<Node>();
     nb->kind = Notebook;
+    nb->coverOnly = true;
     nb->id = Ulid::generate();
     nb->name = display;
     nb->path = QDir::cleanPath(root.filePath(dirName));
@@ -1047,9 +1048,9 @@ bool Library::writeAppearance(const QModelIndex &index, const QString &wanted, c
     json.insert(u"color"_s, color);
     if (icon) {
         if (coverOnly)
-            json.insert(u"coverOnly"_s, true);
-        else
             json.remove(u"coverOnly"_s);
+        else
+            json.insert(u"coverOnly"_s, false);
         if (*icon == u"folder-notes")
             json.remove(u"icon"_s);
         else

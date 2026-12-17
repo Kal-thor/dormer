@@ -85,7 +85,7 @@ public:
     Q_INVOKABLE QString nameAt(const QModelIndex &index) const;
     Q_INVOKABLE QString idAt(const QModelIndex &index) const;
     // Renames a notebook/section (JSON name + folder) or a page (title + file). Returns the new path.
-    Q_INVOKABLE bool setNotebookAppearance(const QModelIndex &index, const QString &color, const QString &icon, bool coverOnly = false);
+    Q_INVOKABLE bool setNotebookAppearance(const QModelIndex &index, const QString &color, const QString &icon, bool coverOnly = true);
     Q_INVOKABLE bool coverOnlyAt(const QModelIndex &index) const { return index.data(CoverOnlyRole).toBool(); }
     Q_INVOKABLE bool setNotebookColor(const QModelIndex &index, const QString &color);
     // Notebook icon, section or section group colour (#RRGGBB). Empty: a notebook follows the icon style, a section
