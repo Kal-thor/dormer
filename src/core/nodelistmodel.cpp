@@ -102,6 +102,7 @@ NodeListModel::Item NodeListModel::itemFor(const QModelIndex &idx, int depth) co
     it.path = idx.data(Library::PathRole).toString();
     it.color = idx.data(Library::ColorRole).toString();
     it.iconName = idx.data(Library::IconNameRole).toString();
+    it.coverOnly = idx.data(Library::CoverOnlyRole).toBool();
     it.kind = idx.data(Library::KindRole).toInt();
     it.parentPath = idx.parent().data(Library::PathRole).toString();
     it.id = idx.data(Library::IdRole).toString();
@@ -152,6 +153,7 @@ void NodeListModel::walk(const QModelIndex &parent, int depth)
         it.path = idx.data(Library::PathRole).toString();
         it.color = idx.data(Library::ColorRole).toString();
         it.iconName = idx.data(Library::IconNameRole).toString();
+        it.coverOnly = idx.data(Library::CoverOnlyRole).toBool();
         it.kind = idx.data(Library::KindRole).toInt();
         it.id = idx.data(Library::IdRole).toString();
         it.depth = depth;
@@ -246,6 +248,7 @@ QVariant NodeListModel::data(const QModelIndex &index, int role) const
     case KindRole: return it.kind;
     case ColorRole: return it.color;
     case IconNameRole: return it.iconName;
+    case CoverOnlyRole: return it.coverOnly;
     case DepthRole: return it.depth;
     case ParentPathRole: return it.parentPath;
     case ExpandableRole: return it.expandable;
@@ -257,7 +260,7 @@ QVariant NodeListModel::data(const QModelIndex &index, int role) const
 
 QHash<int, QByteArray> NodeListModel::roleNames() const
 {
-    return {{NameRole, "name"}, {PathRole, "path"}, {KindRole, "kind"}, {ColorRole, "color"}, {IconNameRole, "iconName"}, {DepthRole, "depth"},
+    return {{NameRole, "name"}, {PathRole, "path"}, {KindRole, "kind"}, {ColorRole, "color"}, {IconNameRole, "iconName"}, {CoverOnlyRole, "coverOnly"}, {DepthRole, "depth"},
             {ParentPathRole, "parentPath"}, {ExpandableRole, "expandable"}, {NodeIdRole, "nodeId"}, {CollapsedRole, "collapsed"}};
 }
 

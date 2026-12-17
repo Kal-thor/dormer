@@ -1451,6 +1451,7 @@ Kirigami.ApplicationWindow {
         standardButtons: section ? QQC2.Dialog.Cancel : QQC2.Dialog.Ok | QQC2.Dialog.Cancel
         onAccepted: { if (!section) apply(current) }
         property string shape: "folder-notes"
+        property bool coverOnly: false
         readonly property var shapes: [
             { icon: "folder-notes", label: i18n("Tabbed notebook (default)") },
             { icon: "notebook-classic", label: i18n("Classic") },
@@ -1478,6 +1479,7 @@ Kirigami.ApplicationWindow {
             kind = lib.kindAt(idx)
             current = lib.colorAt(idx)
             shape = section ? "folder-notes" : lib.iconNameAt(idx)
+            coverOnly = !section && lib.coverOnlyAt(idx)
             automatic = kind === Library.Section ? lib.defaultSectionColor(idx) : ""
             open()
         }
@@ -1491,7 +1493,7 @@ Kirigami.ApplicationWindow {
                 if (section)
                     lib.setNodeColor(idx, value)
                 else
-                    lib.setNotebookAppearance(idx, value, shape)
+                    lib.setNotebookAppearance(idx, value, shape, coverOnly)
             }
             if (section) close()
         }
@@ -1524,8 +1526,9 @@ Kirigami.ApplicationWindow {
                         QQC2.ToolTip.visible: hovered
                         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                         contentItem: Kirigami.Icon {
-                            source: Icons.get(shapeButton.modelData.icon)
-                            isMask: bookColors.current.length > 0
+                            readonly property string coverUrl: Icons.cover(shapeButton.modelData.icon, bookColors.current, bookColors.coverOnly)
+                            source: coverUrl || Icons.get(shapeButton.modelData.icon)
+                            isMask: bookColors.current.length > 0 && !coverUrl
                             color: isMask ? bookColors.current : "transparent"
                         }
                         onClicked: bookColors.shape = modelData.icon
@@ -1558,9 +1561,10 @@ Kirigami.ApplicationWindow {
                             Kirigami.Icon {
                                 anchors.fill: parent
                                 visible: !bookColors.section
-                                source: Icons.get(bookColors.shape)
-                                isMask: true
-                                color: swatch.modelData
+                                readonly property string coverUrl: Icons.cover(bookColors.shape, swatch.modelData, bookColors.coverOnly)
+                                source: coverUrl || Icons.get(bookColors.shape)
+                                isMask: !coverUrl
+                                color: isMask ? swatch.modelData : "transparent"
                             }
                             // a little section tab
                             Rectangle {
@@ -1585,6 +1589,15 @@ Kirigami.ApplicationWindow {
                         onClicked: bookColors.chooseColor(modelData)
                     }
                 }
+            }
+            QQC2.Switch {
+                visible: !bookColors.section && bookColors.shape === "folder-notes"
+                text: i18n("Color cover only")
+                checked: bookColors.coverOnly
+                onToggled: bookColors.coverOnly = checked
+                QQC2.ToolTip.text: i18n("Keep the spine and tabs in the theme’s text color.")
+                QQC2.ToolTip.visible: hovered
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
             }
             RowLayout {
                 QQC2.Button {

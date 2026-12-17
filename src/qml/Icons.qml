@@ -28,6 +28,13 @@ QtObject {
     readonly property string base: accent.toString().slice(-6) + "/"
                                    + families[index] + "/" + mode + "/"
 
+    // The tabbed cover shares geometry across families. Use its two-paint
+    // version even in Ink when the user explicitly picks a cover colour.
+    function cover(name, tint, enabled) {
+        if (!enabled || name !== "folder-notes" || !/^#[a-f0-9]{6}$/i.test(tint)) return ""
+        return dormerIcons.url(tint.slice(1) + "/chisel/" + mode + "/folder-notes.svg").toString()
+    }
+
     function get(name) {
         if (!name) return ""
         // Commands can hold URLs collected from buttons before a theme change.

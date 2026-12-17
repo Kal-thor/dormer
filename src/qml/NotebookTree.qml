@@ -180,6 +180,7 @@ QQC2.Control {
                     required property string path
                     required property string color
                     required property string iconName
+                    required property bool coverOnly
                     required property int kind
                     required property int depth
                     required property bool expandable
@@ -253,9 +254,10 @@ QQC2.Control {
                         Kirigami.Icon {
                             // section groups: no icon unless one was picked (right-click → Section Group Icon…)
                             visible: row.kind !== Library.Section && row.iconName.length > 0
-                            source: Icons.get(row.iconName)
+                            readonly property string coverUrl: Icons.cover(row.iconName, row.color, row.coverOnly)
+                            source: coverUrl || Icons.get(row.iconName)
                             readonly property bool notebook: row.kind === Library.Notebook
-                            isMask: (notebook || row.kind === Library.Group) && row.color.length > 0
+                            isMask: (notebook || row.kind === Library.Group) && row.color.length > 0 && !coverUrl
                             color: isMask ? row.color : "transparent"
                             Layout.preferredWidth: notebook ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
                             Layout.preferredHeight: Layout.preferredWidth

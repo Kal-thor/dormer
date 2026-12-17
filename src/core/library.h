@@ -37,7 +37,7 @@ public:
     // Files: only in the trash, the unused pictures and files that Tidy Notebook put there.
     enum Kind { Notebook = 0, Section = 1, Page = 2, Group = 3, Files = 4 };
     Q_ENUM(Kind)
-    enum Roles { NameRole = Qt::UserRole + 1, KindRole, IdRole, PathRole, ColorRole, IconNameRole };
+    enum Roles { NameRole = Qt::UserRole + 1, KindRole, IdRole, PathRole, ColorRole, IconNameRole, CoverOnlyRole };
 
     explicit Library(QObject *parent = nullptr);
     ~Library() override;
@@ -85,7 +85,8 @@ public:
     Q_INVOKABLE QString nameAt(const QModelIndex &index) const;
     Q_INVOKABLE QString idAt(const QModelIndex &index) const;
     // Renames a notebook/section (JSON name + folder) or a page (title + file). Returns the new path.
-    Q_INVOKABLE bool setNotebookAppearance(const QModelIndex &index, const QString &color, const QString &icon);
+    Q_INVOKABLE bool setNotebookAppearance(const QModelIndex &index, const QString &color, const QString &icon, bool coverOnly = false);
+    Q_INVOKABLE bool coverOnlyAt(const QModelIndex &index) const { return index.data(CoverOnlyRole).toBool(); }
     Q_INVOKABLE bool setNotebookColor(const QModelIndex &index, const QString &color);
     // Notebook icon, section or section group colour (#RRGGBB). Empty: a notebook follows the icon style, a section
     // gets its palette colour back (by position), a group has no colour (the default).
@@ -235,13 +236,14 @@ private:
         QString templateId; // sections: default template for new pages
         QString daily;      // pages: the date of a daily note (yyyy-MM-dd)
         QString sortMode;   // sections: "" = manual order
+        bool coverOnly = false;
         QString icon;       // empty: tabbed notebook or no group icon
         QString modified;   // pages (for sorting; not part of the sync digest)
         Node *parent = nullptr;
         std::vector<std::unique_ptr<Node>> children;
         int row() const;
     };
-    bool writeAppearance(const QModelIndex &index, const QString &color, const QString *icon);
+    bool writeAppearance(const QModelIndex &index, const QString &color, const QString *icon, bool coverOnly = false);
     Node *nodeAt(const QModelIndex &index) const;
     QModelIndex indexOf(const Node *node) const;
     std::unique_ptr<Node> loadNotebook(const QString &dir) const;

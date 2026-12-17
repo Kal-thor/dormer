@@ -28,7 +28,7 @@ class NodeListModel : public QAbstractListModel
     // Flattened pages: some page has subpages (the list then keeps room for the fold arrows).
     Q_PROPERTY(bool nested READ nested NOTIFY nestedChanged)
 public:
-    enum Roles { NameRole = Qt::UserRole + 1, PathRole, KindRole, ColorRole, IconNameRole, DepthRole, ParentPathRole, ExpandableRole, NodeIdRole, CollapsedRole };
+    enum Roles { NameRole = Qt::UserRole + 1, PathRole, KindRole, ColorRole, IconNameRole, DepthRole, ParentPathRole, ExpandableRole, NodeIdRole, CollapsedRole, CoverOnlyRole };
 
     explicit NodeListModel(QObject *parent = nullptr);
 
@@ -78,6 +78,7 @@ private:
         int depth = 0;
         bool expandable = false;
         bool collapsed = false;
+        bool coverOnly = false;
     };
     void rebuild();
     void walk(const QModelIndex &parent, int depth);

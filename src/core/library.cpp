@@ -163,6 +163,7 @@ QVariant Library::data(const QModelIndex &index, int role) const
         return n->path;
     case ColorRole:
         return n->color;
+    case CoverOnlyRole: return n->coverOnly;
     case IconNameRole:
         switch (n->kind) {
         case Notebook: return n->icon.isEmpty() ? u"folder-notes"_s : n->icon;
@@ -176,7 +177,7 @@ QVariant Library::data(const QModelIndex &index, int role) const
 
 QHash<int, QByteArray> Library::roleNames() const
 {
-    return {{Qt::DisplayRole, "display"}, {NameRole, "name"}, {KindRole, "kind"}, {IdRole, "nodeId"}, {PathRole, "path"}, {ColorRole, "color"}, {IconNameRole, "iconName"}};
+    return {{Qt::DisplayRole, "display"}, {NameRole, "name"}, {KindRole, "kind"}, {IdRole, "nodeId"}, {PathRole, "path"}, {ColorRole, "color"}, {IconNameRole, "iconName"}, {CoverOnlyRole, "coverOnly"}};
 }
 
 // ---- tags ----
@@ -511,6 +512,7 @@ std::unique_ptr<Library::Node> Library::loadNotebook(const QString &dir) const
     nb->path = QDir::cleanPath(dir);
     nb->id = json.value(u"id"_s).toString();
     nb->name = json.value(u"name"_s).toString(QFileInfo(dir).fileName());
+    nb->coverOnly = json.value(u"coverOnly"_s).toBool();
     nb->color = json.value(u"color"_s).toString();
     const auto icon = json.value(u"icon"_s).toString();
     if (isNotebookIcon(icon))
@@ -1019,12 +1021,12 @@ bool Library::setNodeColor(const QModelIndex &index, const QString &wanted)
     return writeAppearance(index, wanted, nullptr);
 }
 
-bool Library::setNotebookAppearance(const QModelIndex &index, const QString &color, const QString &icon)
+bool Library::setNotebookAppearance(const QModelIndex &index, const QString &color, const QString &icon, bool coverOnly)
 {
-    return isNotebookIcon(icon) && writeAppearance(index, color, &icon);
+    return isNotebookIcon(icon) && writeAppearance(index, color, &icon, coverOnly);
 }
 
-bool Library::writeAppearance(const QModelIndex &index, const QString &wanted, const QString *icon)
+bool Library::writeAppearance(const QModelIndex &index, const QString &wanted, const QString *icon, bool coverOnly)
 {
     static const QRegularExpression rgb(u"^#[0-9a-fA-F]{6}$"_s);
     if (index.model() != this || (!wanted.isEmpty() && (wanted.size() != 7 || !rgb.match(wanted).hasMatch())))
@@ -1044,6 +1046,10 @@ bool Library::writeAppearance(const QModelIndex &index, const QString &wanted, c
     }
     json.insert(u"color"_s, color);
     if (icon) {
+        if (coverOnly)
+            json.insert(u"coverOnly"_s, true);
+        else
+            json.remove(u"coverOnly"_s);
         if (*icon == u"folder-notes")
             json.remove(u"icon"_s);
         else
@@ -1057,7 +1063,8 @@ bool Library::writeAppearance(const QModelIndex &index, const QString &wanted, c
     book->color = color;
     if (icon) {
         book->icon = *icon;
-        Q_EMIT dataChanged(index, index, {ColorRole, IconNameRole});
+        book->coverOnly = coverOnly;
+        Q_EMIT dataChanged(index, index, {ColorRole, IconNameRole, CoverOnlyRole});
     } else {
         Q_EMIT dataChanged(index, index, {ColorRole});
     }

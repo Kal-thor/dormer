@@ -160,6 +160,26 @@ private Q_SLOTS:
         QVERIFY(doc.data(doc.index(0), PageDocument::MarkdownRole).toString().contains(u"Welcome to Dormer"_s));
     }
 
+    void coverOnly()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        auto book = lib.createNotebook(u"Journal"_s);
+        const auto path = lib.pathAt(book);
+        QVERIFY(!lib.coverOnlyAt(book));
+        QVERIFY(lib.setNotebookAppearance(book, u"#b76440"_s, u"folder-notes"_s, true));
+        QVERIFY(book.data(Library::CoverOnlyRole).toBool());
+        QVERIFY(lib.setNotebookColor(book, u"#113355"_s));
+        lib.reload();
+        book = lib.indexForPath(path);
+        QVERIFY(lib.coverOnlyAt(book));
+        QCOMPARE(lib.colorAt(book), u"#113355"_s);
+        QVERIFY(lib.setNotebookAppearance(book, lib.colorAt(book), u"folder-notes"_s, false));
+        QVERIFY(!lib.coverOnlyAt(book));
+        QVERIFY(!Storage::readJson(path + u"/notebook.json"_s).contains(u"coverOnly"_s));
+    }
+
     void notebookAppearance()
     {
         QTemporaryDir dir;

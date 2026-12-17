@@ -163,9 +163,11 @@ QQC2.Popup {
                             readonly property bool notebook: !!row.page && row.page.kind === Library.Notebook
                             readonly property var book: notebook ? popup.library.indexForPath(row.page.path) : null
                             readonly property string tint: notebook ? popup.library.colorAt(book) : ""
-                            isMask: tint.length > 0
+                            readonly property string shape: notebook ? popup.library.iconNameAt(book) : ""
+                            readonly property string coverUrl: Icons.cover(shape, tint, notebook && popup.library.coverOnlyAt(book))
+                            isMask: tint.length > 0 && !coverUrl
                             color: isMask ? tint : "transparent"
-                            source: Icons.get(notebook ? popup.library.iconNameAt(book)
+                            source: coverUrl || Icons.get(notebook ? shape
                                   : row.cmd ? (row.cmd.icon || "system-run")
                                   : row.page ? popup.kindIcon(row.page.kind) : "document-new")
                             Layout.preferredWidth: Kirigami.Units.iconSizes.small

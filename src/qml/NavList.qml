@@ -159,6 +159,7 @@ QQC2.Control {
                     required property string path
                     required property string color
                     required property string iconName
+                    required property bool coverOnly
                     required property int kind
                     required property int depth
                     required property int index
@@ -206,9 +207,10 @@ QQC2.Control {
                         }
                         Kirigami.Icon {
                             visible: item.kind !== Library.Page && !nav.compact
-                            source: Icons.get(item.iconName)
+                            readonly property string coverUrl: Icons.cover(item.iconName, item.color, item.coverOnly)
+                            source: coverUrl || Icons.get(item.iconName)
                             readonly property bool notebook: item.kind === Library.Notebook
-                            isMask: notebook && item.color.length > 0
+                            isMask: notebook && item.color.length > 0 && !coverUrl
                             color: isMask ? item.color : "transparent"
                             Layout.preferredWidth: notebook ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
                             Layout.preferredHeight: Layout.preferredWidth

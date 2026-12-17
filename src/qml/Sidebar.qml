@@ -58,6 +58,7 @@ QQC2.ScrollView {
             required property string name
             required property int kind
             required property string iconName
+            required property bool coverOnly
             required property string color
 
             implicitWidth: tree.width
@@ -74,9 +75,10 @@ QQC2.ScrollView {
                 }
                 Kirigami.Icon {
                     visible: rowItem.iconName.length > 0 // section groups without a chosen icon
-                    source: Icons.get(rowItem.iconName)
+                    readonly property string coverUrl: Icons.cover(rowItem.iconName, rowItem.color, rowItem.coverOnly)
+                    source: coverUrl || Icons.get(rowItem.iconName)
                     readonly property bool notebook: rowItem.kind === Library.Notebook
-                    isMask: notebook && rowItem.color.length > 0
+                    isMask: notebook && rowItem.color.length > 0 && !coverUrl
                     color: isMask ? rowItem.color : "transparent"
                     Layout.preferredWidth: notebook ? Kirigami.Units.iconSizes.smallMedium : Kirigami.Units.iconSizes.small
                     Layout.preferredHeight: Layout.preferredWidth
