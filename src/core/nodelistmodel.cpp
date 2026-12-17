@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "nodelistmodel.h"
+#include <algorithm>
 
 NodeListModel::NodeListModel(QObject *parent)
     : QAbstractListModel(parent)
@@ -80,6 +81,15 @@ void NodeListModel::setExpandedPaths(const QStringList &paths)
     Q_EMIT expandedPathsChanged();
 }
 
+void NodeListModel::setCollapsedIds(const QStringList &ids)
+{
+    if (m_collapsed == ids)
+        return;
+    m_collapsed = ids;
+    rebuild();
+    Q_EMIT collapsedIdsChanged();
+}
+
 int NodeListModel::kindAt(int row) const
 {
     return row >= 0 && row < m_items.size() ? m_items.at(row).kind : -1;
@@ -94,6 +104,7 @@ NodeListModel::Item NodeListModel::itemFor(const QModelIndex &idx, int depth) co
     it.iconName = idx.data(Library::IconNameRole).toString();
     it.kind = idx.data(Library::KindRole).toInt();
     it.parentPath = idx.parent().data(Library::PathRole).toString();
+    it.id = idx.data(Library::IdRole).toString();
     it.depth = depth;
     return it;
 }
@@ -142,9 +153,14 @@ void NodeListModel::walk(const QModelIndex &parent, int depth)
         it.color = idx.data(Library::ColorRole).toString();
         it.iconName = idx.data(Library::IconNameRole).toString();
         it.kind = idx.data(Library::KindRole).toInt();
+        it.id = idx.data(Library::IdRole).toString();
         it.depth = depth;
+        if (m_flatten && it.kind == Library::Page && m_library->rowCount(idx) > 0) {
+            it.expandable = true;
+            it.collapsed = m_collapsed.contains(it.id);
+        }
         m_items.append(it);
-        if (m_flatten)
+        if (m_flatten && !it.collapsed)
             walk(idx, depth + 1);
     }
 }
@@ -206,6 +222,11 @@ void NodeListModel::rebuild()
         Q_EMIT dataChanged(index(0), index(int(m_items.size()) - 1));
     if (before != m_items.size())
         Q_EMIT countChanged();
+    const bool nested = m_flatten && std::any_of(m_items.cbegin(), m_items.cend(), [](const Item &i) { return i.expandable && i.kind == Library::Page; });
+    if (nested != m_nested) {
+        m_nested = nested;
+        Q_EMIT nestedChanged();
+    }
 }
 
 int NodeListModel::rowCount(const QModelIndex &parent) const
@@ -228,6 +249,8 @@ QVariant NodeListModel::data(const QModelIndex &index, int role) const
     case DepthRole: return it.depth;
     case ParentPathRole: return it.parentPath;
     case ExpandableRole: return it.expandable;
+    case NodeIdRole: return it.id;
+    case CollapsedRole: return it.collapsed;
     }
     return {};
 }
@@ -235,7 +258,7 @@ QVariant NodeListModel::data(const QModelIndex &index, int role) const
 QHash<int, QByteArray> NodeListModel::roleNames() const
 {
     return {{NameRole, "name"}, {PathRole, "path"}, {KindRole, "kind"}, {ColorRole, "color"}, {IconNameRole, "iconName"}, {DepthRole, "depth"},
-            {ParentPathRole, "parentPath"}, {ExpandableRole, "expandable"}};
+            {ParentPathRole, "parentPath"}, {ExpandableRole, "expandable"}, {NodeIdRole, "nodeId"}, {CollapsedRole, "collapsed"}};
 }
 
 int NodeListModel::indexOfPath(const QString &path) const

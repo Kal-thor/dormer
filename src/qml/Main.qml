@@ -153,6 +153,8 @@ Kirigami.ApplicationWindow {
         property bool panesNotebooksCollapsed: false
         property bool panesListsCollapsed: false
         property string panesExpanded: "[]"
+        // pages whose subpages are folded away in the page lists (page ids)
+        property string collapsedPages: "[]"
         // default page look (a page can override it; stored in the page file)
         property string pagePattern: "plain"
         property real pageSpacing: 28
@@ -886,6 +888,36 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    // ---- folded subpages (page lists) ----
+    readonly property var collapsedPageIds: { try { return JSON.parse(settings.collapsedPages) } catch (e) { return [] } }
+    function setFolded(id, folded) {
+        if (!id || (root.collapsedPageIds.indexOf(id) >= 0) === folded)
+            return
+        const ids = root.collapsedPageIds.filter(x => x !== id)
+        if (folded)
+            ids.push(id)
+        settings.collapsedPages = JSON.stringify(ids)
+    }
+    function toggleFold(id) {
+        setFolded(id, root.collapsedPageIds.indexOf(id) < 0)
+    }
+    // unfold every page above this one, so an opened subpage (search, links…) shows in the list
+    function revealPage(index) {
+        let ids = root.collapsedPageIds
+        let p = index.parent
+        let changed = false
+        while (p.valid && lib.kindAt(p) === Library.Page) {
+            const id = lib.idAt(p)
+            if (ids.indexOf(id) >= 0) {
+                ids = ids.filter(x => x !== id)
+                changed = true
+            }
+            p = p.parent
+        }
+        if (changed)
+            settings.collapsedPages = JSON.stringify(ids)
+    }
+
     function open(index) {
         if (!index || !index.valid)
             return
@@ -898,8 +930,10 @@ Kirigami.ApplicationWindow {
         if (layoutLoader.item && layoutLoader.item.select)
             layoutLoader.item.select(pageIndex.valid ? pageIndex : index)
         settings.lastPath = root.currentPath
-        if (pageIndex.valid)
+        if (pageIndex.valid) {
             rememberPage(lib.idAt(pageIndex))
+            revealPage(pageIndex)
+        }
         // phone layout: whatever opened a page (search, links, new page…) shows it; picking a section
         // in the notebook pane sets the pages level right after this
         root.mobileLevel = pageIndex.valid ? 2 : 1
@@ -1091,8 +1125,11 @@ Kirigami.ApplicationWindow {
     }
 
     function showNodeMenu(path) {
+        const idx = lib.indexForPath(path)
         nodeMenu.path = path
-        nodeMenu.kind = lib.kindAt(lib.indexForPath(path))
+        nodeMenu.kind = lib.kindAt(idx)
+        nodeMenu.nodeId = lib.idAt(idx)
+        nodeMenu.hasSubpages = nodeMenu.kind === Library.Page && lib.rowCount(idx) > 0
         nodeMenu.popup()
     }
 
@@ -1506,10 +1543,88 @@ Kirigami.ApplicationWindow {
         onAccepted: bookColors.apply(selectedColor.toString())
     }
 
+    QQC2.Dialog {
+        id: groupIcons
+        objectName: "groupIconDialog"
+        parent: QQC2.Overlay.overlay
+        anchors.centerIn: parent
+        modal: true
+        title: i18n("Section Group Icon")
+        standardButtons: QQC2.Dialog.Cancel
+        property string path
+        property string groupId
+        property string current
+        // presets: one entry each (bundled icons, all three icon styles)
+        readonly property var presets: [
+            { icon: "folder", label: i18n("Folder") }, { icon: "group-briefcase", label: i18n("Work") },
+            { icon: "group-home", label: i18n("Home") }, { icon: "group-person", label: i18n("People") },
+            { icon: "group-school", label: i18n("School") }, { icon: "group-book", label: i18n("Reading") },
+            { icon: "group-idea", label: i18n("Ideas") }, { icon: "group-code", label: i18n("Code") },
+            { icon: "group-money", label: i18n("Money") }, { icon: "group-travel", label: i18n("Travel") },
+            { icon: "group-globe", label: i18n("World") }, { icon: "group-nature", label: i18n("Nature") },
+            { icon: "group-health", label: i18n("Health") }, { icon: "group-heart", label: i18n("Favourites") },
+            { icon: "group-music", label: i18n("Music") }, { icon: "group-flag", label: i18n("Goals") },
+            { icon: "group-archive", label: i18n("Archive") }, { icon: "starred-symbolic", label: i18n("Starred") },
+            { icon: "tag", label: i18n("Tagged") }, { icon: "view-calendar-day", label: i18n("Calendar") },
+            { icon: "folder-pictures", label: i18n("Pictures") }
+        ]
+        function pick(p) {
+            path = p
+            const idx = lib.indexForPath(p)
+            groupId = lib.idAt(idx)
+            current = lib.groupIconAt(idx)
+            open()
+        }
+        function apply(value) {
+            const idx = lib.indexForPath(path)
+            if (!idx.valid || lib.idAt(idx) !== groupId)
+                root.showPassiveNotification(i18n("Section group moved. Choose its icon again."))
+            else
+                lib.setGroupIcon(idx, value)
+            close()
+        }
+        contentItem: ColumnLayout {
+            GridLayout {
+                columns: 7
+                Layout.alignment: Qt.AlignHCenter
+                Repeater {
+                    model: groupIcons.presets
+                    delegate: QQC2.ToolButton {
+                        required property var modelData
+                        Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
+                        Layout.preferredHeight: Layout.preferredWidth
+                        highlighted: groupIcons.current === modelData.icon
+                        icon.source: Icons.get(modelData.icon); icon.color: "transparent"
+                        icon.width: Kirigami.Units.iconSizes.medium
+                        icon.height: Kirigami.Units.iconSizes.medium
+                        display: QQC2.AbstractButton.IconOnly
+                        text: modelData.label
+                        Accessible.name: i18n("Group icon %1", modelData.label)
+                        QQC2.ToolTip.text: modelData.label
+                        QQC2.ToolTip.visible: hovered
+                        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        onClicked: groupIcons.apply(modelData.icon)
+                    }
+                }
+            }
+            QQC2.Button {
+                objectName: "noGroupIcon"
+                Layout.alignment: Qt.AlignHCenter
+                text: i18n("No Icon")
+                checkable: true
+                checked: groupIcons.current.length === 0
+                onClicked: groupIcons.apply("")
+            }
+        }
+    }
+
     QQC2.Menu {
         id: nodeMenu
         property string path: ""
         property int kind: -1
+        property string nodeId: ""
+        property bool hasSubpages: false
+        readonly property bool folded: root.collapsedPageIds.indexOf(nodeId) >= 0
         QQC2.MenuItem {
             visible: nodeMenu.kind === Library.Page
             height: visible ? implicitHeight : 0
@@ -1535,6 +1650,20 @@ Kirigami.ApplicationWindow {
             text: i18nc("@action:inmenu", "Section Color…")
             icon.source: Icons.get("color-picker"); icon.color: "transparent"
             onTriggered: bookColors.pick(nodeMenu.path)
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.kind === Library.Group
+            height: visible ? implicitHeight : 0
+            text: i18nc("@action:inmenu", "Section Group Icon…")
+            icon.source: Icons.get("group-briefcase"); icon.color: "transparent"
+            onTriggered: groupIcons.pick(nodeMenu.path)
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.hasSubpages
+            height: visible ? implicitHeight : 0
+            text: nodeMenu.folded ? i18nc("@action:inmenu", "Show Subpages") : i18nc("@action:inmenu", "Hide Subpages")
+            icon.source: Icons.get(nodeMenu.folded ? "arrow-right" : "arrow-down"); icon.color: "transparent"
+            onTriggered: root.toggleFold(nodeMenu.nodeId)
         }
         QQC2.MenuItem {
             visible: nodeMenu.kind === Library.Notebook || nodeMenu.kind === Library.Group
@@ -2183,6 +2312,8 @@ Kirigami.ApplicationWindow {
                 heading: i18n("Pages")
                 parentPath: root.currentSectionPath
                 flatten: true
+                collapsedIds: root.collapsedPageIds
+                onFoldToggled: (id) => root.toggleFold(id)
                 reorderable: true
                 onDropped: (path, beforePath) => root.dropPage(path, beforePath)
                 currentPath: pageDoc.path
@@ -2271,6 +2402,8 @@ Kirigami.ApplicationWindow {
                 collapseText: i18n("Hide pages")
                 parentPath: root.currentSectionPath
                 flatten: true
+                collapsedIds: root.collapsedPageIds
+                onFoldToggled: (id) => root.toggleFold(id)
                 reorderable: true
                 onDropped: (path, beforePath) => root.dropPage(path, beforePath)
                 currentPath: pageDoc.path
@@ -2317,6 +2450,8 @@ Kirigami.ApplicationWindow {
                 heading: i18n("Pages")
                 parentPath: root.currentSectionPath
                 flatten: true
+                collapsedIds: root.collapsedPageIds
+                onFoldToggled: (id) => root.toggleFold(id)
                 reorderable: true
                 onDropped: (path, beforePath) => root.dropPage(path, beforePath)
                 currentPath: pageDoc.path

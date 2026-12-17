@@ -51,6 +51,8 @@ ones, sorted by name.
 A section group is a folder with `group.json` inside a notebook or another group. It holds section folders and
 further groups. Its `sections` list gives their order, just like `notebook.json`'s `sections`, which may list group ids
 too. A trashed page records `trash.from` as the section's path relative to the notebook (`Group/Section`).
+Optional `icon` is a bundled icon name the user picked for the group (right-click → Section Group Icon…, e.g.
+`"group-briefcase"`); without it the group shows no icon. Unknown names are kept and show nothing.
 
 ## section.json
 ```json

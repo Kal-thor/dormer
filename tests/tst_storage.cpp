@@ -230,6 +230,70 @@ private Q_SLOTS:
         QVERIFY(!QFile::exists(file));
     }
 
+    void groupIconAndFoldedSubpages()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        auto book = lib.createNotebook(u"Work"_s);
+        auto group = lib.createGroup(book, u"Clients"_s);
+        const QString gpath = lib.pathAt(group);
+        const QString gfile = gpath + u"/group.json"_s;
+        const auto original = Storage::readJson(gfile);
+        // groups start without an icon
+        QVERIFY(group.data(Library::IconNameRole).toString().isEmpty());
+        QVERIFY(!original.contains(u"icon"_s));
+        QVERIFY(!lib.setGroupIcon(group, u"../evil"_s));
+        QVERIFY(!lib.setGroupIcon(book, u"group-home"_s));
+        QSignalSpy changes(&lib, &Library::dataChanged);
+        QVERIFY(lib.setGroupIcon(group, u"group-briefcase"_s));
+        QCOMPARE(changes.size(), 1);
+        QCOMPARE(group.data(Library::IconNameRole).toString(), u"group-briefcase"_s);
+        QCOMPARE(lib.groupIconAt(group), u"group-briefcase"_s);
+        auto edited = Storage::readJson(gfile);
+        QCOMPARE(edited.value(u"icon"_s).toString(), u"group-briefcase"_s);
+        lib.reload();
+        group = lib.indexForPath(gpath);
+        QCOMPARE(group.data(Library::IconNameRole).toString(), u"group-briefcase"_s);
+        // No Icon removes the key again: the file is back byte for byte
+        QVERIFY(lib.setGroupIcon(group, QString()));
+        QCOMPARE(Storage::readJson(gfile), original);
+        QVERIFY(group.data(Library::IconNameRole).toString().isEmpty());
+
+        // folded subpages in a flattened page list
+        auto sec = lib.createSection(lib.indexForPath(lib.pathAt(book)), u"Notes"_s);
+        const QString spath = lib.pathAt(sec);
+        const QString top = lib.pathAt(lib.createPage(lib.indexForPath(spath), u"Top"_s));
+        const QString child = lib.pathAt(lib.createPage(lib.indexForPath(top), u"Child"_s));
+        lib.pathAt(lib.createPage(lib.indexForPath(child), u"Grandchild"_s));
+        lib.pathAt(lib.createPage(lib.indexForPath(spath), u"Other"_s));
+        NodeListModel pages;
+        pages.setLibrary(&lib);
+        pages.setFlatten(true);
+        pages.setParentPath(spath);
+        const int base = pages.count(); // the section's first page (if any) + our 4
+        const int topRow = pages.indexOfPath(top);
+        QVERIFY(topRow >= 0);
+        QVERIFY(pages.nested());
+        QVERIFY(pages.data(pages.index(topRow), NodeListModel::ExpandableRole).toBool());
+        QVERIFY(!pages.data(pages.index(pages.indexOfPath(child) + 1), NodeListModel::ExpandableRole).toBool()); // grandchild
+        const QString topId = pages.data(pages.index(topRow), NodeListModel::NodeIdRole).toString();
+        QCOMPARE(topId, lib.idAt(lib.indexForPath(top)));
+        QSignalSpy removed(&pages, &QAbstractItemModel::rowsRemoved);
+        pages.setCollapsedIds({topId});
+        QCOMPARE(pages.count(), base - 2);
+        QCOMPARE(removed.size(), 1); // rows removed, no reset
+        QVERIFY(pages.data(pages.index(topRow), NodeListModel::CollapsedRole).toBool());
+        QCOMPARE(pages.indexOfPath(child), -1);
+        // folding the child alone hides only the grandchild
+        const QString childId = lib.idAt(lib.indexForPath(child));
+        pages.setCollapsedIds({childId});
+        QCOMPARE(pages.count(), base - 1);
+        QVERIFY(pages.indexOfPath(child) >= 0);
+        pages.setCollapsedIds({});
+        QCOMPARE(pages.count(), base);
+    }
+
     void orderAndSubpages()
     {
         QTemporaryDir dir;

@@ -168,7 +168,7 @@ QVariant Library::data(const QModelIndex &index, int role) const
         case Notebook: return u"folder-notes"_s;
         case Section: return u"view-pim-notes"_s;
         case Page: return u"note"_s;
-        case Group: return u"folder"_s;
+        case Group: return n->icon;
         }
     }
     return {};
@@ -276,7 +276,7 @@ QByteArray Library::digestOf(const Node *top) const
     static const bool debug = qEnvironmentVariableIsSet("DORMER_DEBUG_SYNC");
     const std::function<void(const Node *)> walk = [&](const Node *n) {
         const QString line = QString::number(n->kind) + u'|' + n->id + u'|' + n->name + u'|' + n->path + u'|' + n->color
-            + u'|' + n->parentPageId + u'|' + n->created + u'|' + n->templateId + u'|' + n->daily + u'|' + n->sortMode + u'\n';
+            + u'|' + n->parentPageId + u'|' + n->created + u'|' + n->templateId + u'|' + n->daily + u'|' + n->sortMode + u'|' + n->icon + u'\n';
         h.addData(line.toUtf8());
         if (debug)
             qInfo().noquote() << "digest" << line.trimmed();
@@ -541,6 +541,7 @@ std::unique_ptr<Library::Node> Library::loadGroup(const QString &dir) const
     g->id = json.value(u"id"_s).toString();
     g->name = json.value(u"name"_s).toString(QFileInfo(dir).fileName());
     g->color = json.value(u"color"_s).toString();
+    g->icon = json.value(u"icon"_s).toString();
     loadContainerChildren(g.get(), json);
     return g;
 }
@@ -1027,6 +1028,41 @@ bool Library::setNodeColor(const QModelIndex &index, const QString &wanted)
     }
     book->color = color;
     Q_EMIT dataChanged(index, index, {ColorRole});
+    return true;
+}
+
+QString Library::groupIconAt(const QModelIndex &index) const
+{
+    const Node *n = index.model() == this ? nodeAt(index) : nullptr;
+    return n && n->kind == Group ? n->icon : QString();
+}
+
+bool Library::setGroupIcon(const QModelIndex &index, const QString &icon)
+{
+    static const QRegularExpression valid(u"^[a-z0-9-]{0,64}$"_s);
+    if (index.model() != this || !valid.match(icon).hasMatch())
+        return false;
+    Node *g = nodeAt(index);
+    if (!g || g->kind != Group)
+        return false;
+    const QString file = metaFile(g);
+    bool ok = false;
+    auto json = Storage::readJson(file, &ok);
+    if (!ok || json.value(u"id"_s).toString() != g->id) {
+        Q_EMIT errorOccurred(u"Cannot update section group: %1"_s.arg(file));
+        return false;
+    }
+    if (icon.isEmpty())
+        json.remove(u"icon"_s);
+    else
+        json.insert(u"icon"_s, icon);
+    QString error;
+    if (!Storage::writeJson(file, json, &error)) {
+        Q_EMIT errorOccurred(error);
+        return false;
+    }
+    g->icon = icon;
+    Q_EMIT dataChanged(index, index, {IconNameRole});
     return true;
 }
 

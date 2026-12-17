@@ -12,6 +12,9 @@ QQC2.Control {
     required property Library library
     property alias parentPath: listModel.parentPath
     property alias flatten: listModel.flatten
+    // Pages with subpages get a fold arrow; these page ids are folded. Toggling asks the owner to update them.
+    property alias collapsedIds: listModel.collapsedIds
+    signal foldToggled(string nodeId)
     property string heading: ""
     property string currentPath: ""
     property string addText: ""
@@ -159,6 +162,9 @@ QQC2.Control {
                     required property int kind
                     required property int depth
                     required property int index
+                    required property string nodeId
+                    required property bool expandable
+                    required property bool collapsed
 
                     width: ListView.view.width
                     highlighted: path === nav.currentPath || (nav.dndHover !== null && nav.dndHover.path === path)
@@ -170,6 +176,27 @@ QQC2.Control {
 
                     contentItem: RowLayout {
                         spacing: Kirigami.Units.smallSpacing
+                        // fold arrow for pages with subpages; the other pages keep the room so titles line up
+                        QQC2.ToolButton {
+                            id: foldButton
+                            objectName: "foldButton"
+                            visible: item.kind === Library.Page && listModel.nested
+                            enabled: item.expandable
+                            opacity: item.expandable ? 1 : 0
+                            flat: true
+                            padding: 0
+                            Layout.preferredWidth: Kirigami.Units.iconSizes.small + Kirigami.Units.smallSpacing * 2
+                            Layout.preferredHeight: Layout.preferredWidth
+                            icon.source: Icons.get(item.collapsed ? "arrow-right" : "arrow-down"); icon.color: "transparent"
+                            icon.width: Kirigami.Units.iconSizes.small
+                            icon.height: Kirigami.Units.iconSizes.small
+                            display: QQC2.AbstractButton.IconOnly
+                            text: item.collapsed ? i18n("Show subpages") : i18n("Hide subpages")
+                            onClicked: nav.foldToggled(item.nodeId)
+                            QQC2.ToolTip.text: text
+                            QQC2.ToolTip.visible: hovered && item.expandable
+                            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        }
                         Rectangle {
                             visible: item.kind === Library.Section
                             Layout.preferredWidth: Math.round(Kirigami.Units.smallSpacing * 1.75)

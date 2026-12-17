@@ -73,6 +73,7 @@ QQC2.ScrollView {
                     color: rowItem.color.length > 0 ? rowItem.color : Kirigami.Theme.highlightColor
                 }
                 Kirigami.Icon {
+                    visible: rowItem.iconName.length > 0 // section groups without a chosen icon
                     source: Icons.get(rowItem.iconName)
                     readonly property bool notebook: rowItem.kind === Library.Notebook
                     isMask: notebook && rowItem.color.length > 0

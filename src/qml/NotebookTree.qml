@@ -250,8 +250,9 @@ QQC2.Control {
                             color: row.color.length > 0 ? row.color : Kirigami.Theme.highlightColor
                         }
                         Kirigami.Icon {
-                            visible: row.kind !== Library.Section
-                            source: Icons.get(row.kind === Library.Group ? (row.open ? "folder-open" : "folder") : row.iconName)
+                            // section groups: no icon unless one was picked (right-click → Section Group Icon…)
+                            visible: row.kind !== Library.Section && row.iconName.length > 0
+                            source: Icons.get(row.iconName)
                             readonly property bool notebook: row.kind === Library.Notebook
                             isMask: notebook && row.color.length > 0
                             color: isMask ? row.color : "transparent"

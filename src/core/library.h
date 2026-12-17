@@ -92,6 +92,9 @@ public:
     Q_INVOKABLE QStringList sectionPalette() const;
     Q_INVOKABLE QString colorAt(const QModelIndex &index) const;
     Q_INVOKABLE QString defaultSectionColor(const QModelIndex &index) const;
+    // Section group icon (a bundled icon name, e.g. "group-briefcase"). Empty = no icon (the default).
+    Q_INVOKABLE bool setGroupIcon(const QModelIndex &index, const QString &icon);
+    Q_INVOKABLE QString groupIconAt(const QModelIndex &index) const;
     Q_INVOKABLE QString renameNode(const QModelIndex &index, const QString &name);
     // Moves a page (with its subpages), section or notebook into a "_trash" folder. Never deletes files.
     Q_INVOKABLE bool removeNode(const QModelIndex &index);
@@ -230,6 +233,7 @@ private:
         QString templateId; // sections: default template for new pages
         QString daily;      // pages: the date of a daily note (yyyy-MM-dd)
         QString sortMode;   // sections: "" = manual order
+        QString icon;       // groups: icon name chosen by the user ("" = none)
         QString modified;   // pages (for sorting; not part of the sync digest)
         Node *parent = nullptr;
         std::vector<std::unique_ptr<Node>> children;

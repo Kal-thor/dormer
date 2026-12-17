@@ -23,8 +23,12 @@ class NodeListModel : public QAbstractListModel
     // Notebook tree: notebooks, groups and sections (no pages) with depth; children only of expanded paths.
     Q_PROPERTY(bool structure READ structure WRITE setStructure NOTIFY structureChanged)
     Q_PROPERTY(QStringList expandedPaths READ expandedPaths WRITE setExpandedPaths NOTIFY expandedPathsChanged)
+    // Flattened pages: ids of pages whose subpages are folded away.
+    Q_PROPERTY(QStringList collapsedIds READ collapsedIds WRITE setCollapsedIds NOTIFY collapsedIdsChanged)
+    // Flattened pages: some page has subpages (the list then keeps room for the fold arrows).
+    Q_PROPERTY(bool nested READ nested NOTIFY nestedChanged)
 public:
-    enum Roles { NameRole = Qt::UserRole + 1, PathRole, KindRole, ColorRole, IconNameRole, DepthRole, ParentPathRole, ExpandableRole };
+    enum Roles { NameRole = Qt::UserRole + 1, PathRole, KindRole, ColorRole, IconNameRole, DepthRole, ParentPathRole, ExpandableRole, NodeIdRole, CollapsedRole };
 
     explicit NodeListModel(QObject *parent = nullptr);
 
@@ -43,6 +47,9 @@ public:
     void setStructure(bool on);
     QStringList expandedPaths() const { return m_expanded; }
     void setExpandedPaths(const QStringList &paths);
+    QStringList collapsedIds() const { return m_collapsed; }
+    void setCollapsedIds(const QStringList &ids);
+    bool nested() const { return m_nested; }
     Q_INVOKABLE int kindAt(int row) const;
 
     int rowCount(const QModelIndex &parent = {}) const override;
@@ -61,13 +68,16 @@ Q_SIGNALS:
     void sectionsOnlyChanged();
     void structureChanged();
     void expandedPathsChanged();
+    void collapsedIdsChanged();
+    void nestedChanged();
 
 private:
     struct Item {
-        QString name, path, color, iconName, parentPath;
+        QString name, path, color, iconName, parentPath, id;
         int kind = 0;
         int depth = 0;
         bool expandable = false;
+        bool collapsed = false;
     };
     void rebuild();
     void walk(const QModelIndex &parent, int depth);
@@ -82,5 +92,7 @@ private:
     bool m_sectionsOnly = false;
     bool m_structure = false;
     QStringList m_expanded;
+    QStringList m_collapsed;
+    bool m_nested = false;
     QVector<Item> m_items;
 };
