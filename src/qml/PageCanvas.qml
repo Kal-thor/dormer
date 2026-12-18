@@ -1359,6 +1359,25 @@ Item {
     }
     signal searchEverywhere(string term)
 
+    // OneNote's Full Page View button, at the top right of the page (F11)
+    QQC2.ToolButton {
+        id: fullPageButton
+        objectName: "fullPageButton"
+        anchors { top: flick.top; right: flick.right; topMargin: Kirigami.Units.smallSpacing
+                  rightMargin: (vbar.visible ? vbar.width : 0) + Kirigami.Units.smallSpacing }
+        z: 100
+        visible: !!canvas.app && !canvas.app.compact && canvas.document.loaded
+        focusPolicy: Qt.NoFocus
+        display: QQC2.AbstractButton.IconOnly
+        readonly property bool on: !!canvas.app && canvas.app.focusMode
+        icon.source: Icons.get(on ? "view-restore" : "view-fullscreen"); icon.color: "transparent"
+        Accessible.name: on ? i18n("Leave Full Page View") : i18n("Full Page View")
+        QQC2.ToolTip.visible: hovered
+        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+        QQC2.ToolTip.text: on ? i18n("Leave Full Page View (F11)") : i18n("Full Page View: just the page (F11)")
+        onClicked: canvas.app.focusMode = !canvas.app.focusMode
+    }
+
     Flickable {
         id: flick
         anchors { left: parent.left; right: sideExtra.left

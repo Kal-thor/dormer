@@ -512,6 +512,23 @@ Kirigami.ApplicationWindow {
     readonly property string layoutKey: settings.layout
     // Full page view: only the page, no notebooks/sections/pages (F11)
     property bool focusMode: false
+    // On desktop Full Page also hides the window header and the ribbon (OneNote-like): they slide back in over the
+    // page while the pointer is on the thin strip at the top of the window, and away again once it leaves.
+    readonly property bool fullPage: focusMode && !compact
+    property bool chromeRevealed: false
+    onFullPageChanged: chromeRevealed = false
+    function anyPopupOpen() {
+        // open menus and pickers (their popup items sit in the window overlay, next to the passive notifications)
+        const o = QQC2.Overlay.overlay
+        if (!o)
+            return false
+        for (let i = 0; i < o.children.length; ++i) {
+            const c = o.children[i]
+            if (c.visible && String(c).startsWith("QQuickPopupItem"))
+                return true
+        }
+        return false
+    }
     function toggleHistory() { history.open ? history.close() : history.show() }
     function openTrash() { trashDialog.open() }
     function newSection() { sectionDialog.open() }
@@ -519,7 +536,6 @@ Kirigami.ApplicationWindow {
     function openSettings() { root.pageStack.layers.push(Qt.createComponent("Dormer", "SettingsPage"), { app: root }) }
     function setLayout(key) { settings.layout = key }
     function resetPens() { canvas.resetPens() }
-    Shortcut { sequence: "F11"; onActivated: root.focusMode = !root.focusMode }
     Component {
         id: focusLayout
         Item {
@@ -2047,6 +2063,8 @@ Kirigami.ApplicationWindow {
     pageStack.initialPage: Kirigami.Page {
         id: mainPage
         padding: 0
+        // Full Page: no header (it comes back with the ribbon, over the page, from the strip at the top)
+        globalToolBarStyle: root.fullPage ? Kirigami.ApplicationHeaderStyle.None : root.pageStack.globalToolBar.actualStyle
         title: {
             if (root.compact)
                 return root.mobileTitles[root.mobileLevel]
@@ -2173,16 +2191,112 @@ Kirigami.ApplicationWindow {
             }
         ]
 
-        // The ribbon (owned by the canvas) sits here, across the whole window, under the notebook › section title.
-        Item {
-            id: ribbonHost
-            objectName: "ribbonHost"
+        // Full Page: OneNote's thin bar at the top of the window. Resting the pointer on it (or clicking it) brings
+        // the title and the ribbon back over the page.
+        Rectangle {
+            id: revealStrip
+            objectName: "revealStrip"
             anchors { left: parent.left; right: parent.right; top: parent.top }
-            height: canvas.ribbonOutside && canvas.ribbon.visible ? canvas.ribbon.height : 0
+            height: root.fullPage ? Math.round(Kirigami.Units.smallSpacing * 2.5) : 0
+            visible: root.fullPage
+            Kirigami.Theme.colorSet: Kirigami.Theme.Header
+            Kirigami.Theme.inherit: false
+            color: stripHover.hovered ? Qt.alpha(Kirigami.Theme.highlightColor, 0.35) : Kirigami.Theme.backgroundColor
+            Behavior on color { ColorAnimation { duration: Kirigami.Units.shortDuration } }
+            Kirigami.Separator { anchors { left: parent.left; right: parent.right; bottom: parent.bottom } }
+            // the "put your mouse here" grip
+            Row {
+                anchors.centerIn: parent
+                spacing: 3
+                Repeater {
+                    model: 3
+                    Rectangle {
+                        width: 4; height: 4; radius: 2
+                        color: stripHover.hovered ? Kirigami.Theme.highlightColor : Kirigami.Theme.disabledTextColor
+                    }
+                }
+            }
+            HoverHandler { id: stripHover; cursorShape: Qt.PointingHandCursor }
+            TapHandler { onTapped: root.chromeRevealed = true }
+            QQC2.ToolTip.visible: stripHover.hovered && !root.chromeRevealed
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            QQC2.ToolTip.text: i18n("Show the ribbon (F11 leaves Full Page)")
+        }
+        Timer {
+            id: chromeRevealTimer
+            interval: 120
+            running: root.fullPage && stripHover.hovered && !root.chromeRevealed
+            onTriggered: root.chromeRevealed = true
+        }
+        Timer {
+            id: chromeConcealTimer
+            interval: 600
+            running: root.fullPage && root.chromeRevealed && !stripHover.hovered && !chromeHover.hovered
+            repeat: true
+            onTriggered: if (!root.anyPopupOpen()) root.chromeRevealed = false
+        }
+
+        // Window chrome: in Full Page the header's title and buttons live here, over the page, with the ribbon.
+        Item {
+            id: chrome
+            objectName: "fullPageChrome"
+            anchors { left: parent.left; right: parent.right }
+            z: 50
+            height: focusHeader.height + ribbonHost.height
+            y: !root.fullPage || root.chromeRevealed ? 0 : -height
+            // (no visible binding: hidden children would report zero height; it is simply above the window)
+            Behavior on y {
+                enabled: root.fullPage
+                NumberAnimation { duration: Kirigami.Units.shortDuration; easing.type: Easing.OutCubic }
+            }
+            HoverHandler { id: chromeHover; enabled: root.fullPage }
+            QQC2.ToolBar {
+                id: focusHeader
+                objectName: "fullPageHeader"
+                anchors { left: parent.left; right: parent.right; top: parent.top }
+                visible: root.fullPage
+                height: visible ? implicitHeight : 0
+                position: QQC2.ToolBar.Header
+                Kirigami.Theme.colorSet: Kirigami.Theme.Header
+                Kirigami.Theme.inherit: false
+                contentItem: RowLayout {
+                    spacing: Kirigami.Units.smallSpacing
+                    Kirigami.Heading {
+                        Layout.leftMargin: Kirigami.Units.largeSpacing
+                        Layout.fillWidth: true
+                        level: 1
+                        elide: Text.ElideRight
+                        text: mainPage.title
+                    }
+                    Kirigami.ActionToolBar {
+                        Layout.fillWidth: true
+                        alignment: Qt.AlignRight
+                        actions: root.fullPage ? mainPage.actions : []
+                    }
+                }
+            }
+            // The ribbon (owned by the canvas) sits here, across the whole window, under the notebook › section title.
+            Item {
+                id: ribbonHost
+                objectName: "ribbonHost"
+                anchors { left: parent.left; right: parent.right; top: focusHeader.bottom }
+                height: canvas.ribbonOutside && canvas.ribbon.visible ? canvas.ribbon.height : 0
+            }
+            // a soft edge where the chrome hangs over the page
+            Rectangle {
+                anchors { left: parent.left; right: parent.right; top: parent.bottom }
+                visible: root.fullPage
+                height: Kirigami.Units.smallSpacing
+                gradient: Gradient {
+                    GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.18) }
+                    GradientStop { position: 1; color: "transparent" }
+                }
+            }
         }
         Loader {
             id: layoutLoader
-            anchors { left: parent.left; right: parent.right; top: ribbonHost.bottom; bottom: parent.bottom }
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom
+                      top: root.fullPage ? revealStrip.bottom : chrome.bottom }
             sourceComponent: root.focusMode ? focusLayout : root.compact ? phoneLayout : root.layoutComponent(settings.layout)
             onLoaded: if (item.select) item.select(root.currentIndex())
         }
@@ -2227,6 +2341,12 @@ Kirigami.ApplicationWindow {
     // Commands that the ⋮ menu no longer lists (the ribbon, right-click menus and page lists have them). They keep
     // their shortcuts and still show up in the command palette (Ctrl+P).
     property list<QtObject> menuCommands: [
+    Kirigami.Action {
+        text: root.focusMode ? i18nc("@action:button", "Leave Full Page View") : i18nc("@action:button", "Full Page View")
+        icon.source: Icons.get(root.focusMode ? "view-restore" : "view-fullscreen"); icon.color: "transparent"
+        shortcut: "F11"
+        onTriggered: root.focusMode = !root.focusMode
+    },
     Kirigami.Action {
         text: i18nc("@action:button", "New Page")
         icon.source: Icons.get("document-new"); icon.color: "transparent"

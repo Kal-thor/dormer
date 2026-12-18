@@ -1117,14 +1117,6 @@ QQC2.ToolBar {
                     enabled: bar.document && bar.document.loaded
                     onClicked: bar.pageMenuRequested(pageButton)
                 }
-                Sep {}
-                Btn {
-                    icon.source: Icons.get("view-fullscreen"); icon.color: "transparent"; text: i18n("Full Page"); tip: i18n("Hide the notebooks and pages (F11)")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    checkable: true
-                    checked: bar.app ? bar.app.focusMode : false
-                    onClicked: bar.app.focusMode = !bar.app.focusMode
-                }
             }
 
             // Table (contextual): rows, columns, selection, sort, look. Acts on the selected cells or the caret's cell.
