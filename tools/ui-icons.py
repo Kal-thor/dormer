@@ -136,6 +136,7 @@ PATHS = {
     'color-picker': 'M4 21L5 15L14 6L18 10L9 19ZM11 5L19 13|M15 7L19 3L21 5L17 9',
     'view-fullscreen': 'M3 9V3H9M15 3H21V9M21 15V21H15M9 21H3V15',
     'view-restore': 'M3 9H9V3M15 3V9H21M21 15H15V21M9 21V15H3',
+    'window-pin': 'M8 3H16M10 3V9L6 14H18L14 9V3|M12 14V22',
     'view-split-left-right': 'M2 4H22V20H2Z|M9 4V20M14 4V20',
     'sidebar-collapse-left': 'M2 4H22V20H2ZM8 4V20|M17 8L13 12L17 16',
     'sidebar-expand-left': 'M2 4H22V20H2ZM8 4V20|M13 8L17 12L13 16',

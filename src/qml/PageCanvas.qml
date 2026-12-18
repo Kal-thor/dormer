@@ -1359,7 +1359,7 @@ Item {
     }
     signal searchEverywhere(string term)
 
-    // OneNote's Notebooks button, next to Full Page: shows or hides the notebook and page panes
+    // OneNote's Notebooks button, next to Full Page: its own drop-down of notebooks, sections and pages
     QQC2.ToolButton {
         id: notebooksButton
         objectName: "notebooksButton"
@@ -1368,15 +1368,12 @@ Item {
         visible: fullPageButton.visible
         focusPolicy: Qt.NoFocus
         display: QQC2.AbstractButton.IconOnly
-        checkable: true
-        checked: !!canvas.app && canvas.app.navShown
-        onToggled: { canvas.app.toggleNav(); checked = Qt.binding(() => !!canvas.app && canvas.app.navShown) }
         icon.source: Icons.get("folder-notes"); icon.color: "transparent"
-        Accessible.name: checked ? i18n("Hide Notebooks") : i18n("Show Notebooks")
+        Accessible.name: i18n("Notebooks")
         QQC2.ToolTip.visible: hovered
         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-        QQC2.ToolTip.text: checked ? i18n("Hide the notebooks and pages (Ctrl+Shift+F11)")
-                                   : i18n("Show the notebooks and pages (Ctrl+Shift+F11)")
+        QQC2.ToolTip.text: i18n("Notebooks: pick a notebook, section and page. The pin docks them at the side (Ctrl+Shift+F11).")
+        onClicked: canvas.app.openNotebookFlyout(notebooksButton)
     }
     // OneNote's Full Page View button, at the top right of the page (F11)
     QQC2.ToolButton {

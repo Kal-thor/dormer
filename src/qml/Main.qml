@@ -531,6 +531,102 @@ Kirigami.ApplicationWindow {
     property bool fullPageNav: false
     onFocusModeChanged: { chromeRevealed = false; fullPageNav = false }
     readonly property bool navShown: focusMode ? fullPageNav : !settings.navHidden
+    // The Notebooks button's own flyout (OneNote's notebook drop-down): notebooks and sections, the section's pages
+    // beside them, and a pin that docks the regular panes instead.
+    function openNotebookFlyout(button) {
+        const o = QQC2.Overlay.overlay
+        const p = button.mapToItem(o, 0, 0)
+        notebookFlyout.x = Math.max(Kirigami.Units.smallSpacing, Math.min(p.x + button.width - notebookFlyout.width,
+                                    o.width - notebookFlyout.width - Kirigami.Units.smallSpacing))
+        notebookFlyout.y = p.y + button.height + 2
+        notebookFlyout.open()
+    }
+    QQC2.Popup {
+        id: notebookFlyout
+        objectName: "notebookFlyout"
+        parent: QQC2.Overlay.overlay
+        width: Math.min(Kirigami.Units.gridUnit * 26, root.width - Kirigami.Units.gridUnit * 2)
+        height: Math.min(Kirigami.Units.gridUnit * 30, (parent ? parent.height : root.height) - y - Kirigami.Units.gridUnit)
+        padding: 1
+        modal: false
+        focus: true
+        closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutside
+        background: Kirigami.ShadowedRectangle {
+            color: Kirigami.Theme.backgroundColor
+            radius: Kirigami.Units.cornerRadius
+            border.width: 1
+            border.color: Qt.alpha(Kirigami.Theme.textColor, 0.2)
+            shadow.size: Kirigami.Units.gridUnit
+            shadow.color: Qt.rgba(0, 0, 0, 0.3)
+            shadow.yOffset: 2
+        }
+        contentItem: ColumnLayout {
+            spacing: 0
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.margins: Kirigami.Units.smallSpacing
+                Layout.leftMargin: Kirigami.Units.largeSpacing
+                Kirigami.Heading {
+                    Layout.fillWidth: true
+                    level: 4
+                    text: i18n("Notebooks")
+                }
+                QQC2.ToolButton {
+                    objectName: "flyoutPin"
+                    display: QQC2.AbstractButton.IconOnly
+                    focusPolicy: Qt.NoFocus
+                    icon.source: Icons.get("window-pin"); icon.color: "transparent"
+                    checkable: true
+                    checked: root.navShown
+                    onToggled: { notebookFlyout.close(); if (checked !== root.navShown) root.toggleNav()
+                                 checked = Qt.binding(() => root.navShown) }
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    QQC2.ToolTip.text: root.navShown ? i18n("Unpin the notebook and page panes from the side")
+                                                     : i18n("Pin the notebook and page panes to the side")
+                }
+            }
+            Kirigami.Separator { Layout.fillWidth: true }
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                spacing: 0
+                NotebookTree {
+                    Layout.preferredWidth: Kirigami.Units.gridUnit * 12
+                    Layout.fillHeight: true
+                    library: lib
+                    dnd: dragCtl
+                    showHeading: false
+                    currentNotebookPath: root.currentNotebookPath
+                    currentSectionPath: root.currentSectionPath
+                    expandedJson: settings.panesExpanded
+                    onExpandedJsonChanged: settings.panesExpanded = expandedJson
+                    onSectionActivated: (path) => root.open(lib.indexForPath(path))
+                    onContextRequested: (path) => root.showNodeMenu(path)
+                    onAddNotebookRequested: { notebookFlyout.close(); notebookDialog.open() }
+                    onAddSectionRequested: (where) => { notebookFlyout.close(); sectionDialog.notebookPath = where; sectionDialog.open() }
+                    onAddGroupRequested: (where) => { notebookFlyout.close(); sectionDialog.notebookPath = where; sectionDialog.makeGroup = true; sectionDialog.open() }
+                }
+                Kirigami.Separator { Layout.fillHeight: true }
+                NavList {
+                    Layout.fillWidth: true
+                    Layout.fillHeight: true
+                    library: lib
+                    dnd: dragCtl
+                    heading: lib.nameAt(lib.indexForPath(root.currentSectionPath)) || i18n("Pages")
+                    parentPath: root.currentSectionPath
+                    flatten: true
+                    collapsedIds: root.collapsedPageIds
+                    onFoldToggled: (id) => root.toggleFold(id)
+                    currentPath: pageDoc.path
+                    addText: i18n("Page")
+                    onActivated: (path) => { root.open(lib.indexForPath(path)); notebookFlyout.close() }
+                    onContextRequested: (path) => root.showNodeMenu(path)
+                    onAddRequested: { notebookFlyout.close(); root.newPage(false) }
+                }
+            }
+        }
+    }
     function toggleNav() {
         if (focusMode)
             fullPageNav = !fullPageNav
