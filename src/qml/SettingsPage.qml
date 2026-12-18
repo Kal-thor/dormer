@@ -154,6 +154,14 @@ FormCard.FormCardPage {
             checked: page.s.ribbonFoldOnClick
             onToggled: page.s.ribbonFoldOnClick = checked
         }
+        FormCard.FormComboBoxDelegate {
+            text: i18n("Full Page: title and ribbon from the top strip")
+            description: i18n("Rest the pointer on the thin bar at the top in Full Page (F11). Right-click the bar to switch.")
+            model: page.app.fullPageReveals
+            textRole: "label"
+            currentIndex: page.indexOfKey(page.app.fullPageReveals, page.s.fullPageReveal)
+            onActivated: (i) => page.s.fullPageReveal = page.app.fullPageReveals[i].key
+        }
         FormCard.FormSwitchDelegate {
             text: i18n("Show names on collapsed panes")
             description: i18n("Writes the notebook and section name down the thin strip of a folded pane")

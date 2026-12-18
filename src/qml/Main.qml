@@ -148,6 +148,10 @@ Kirigami.ApplicationWindow {
         property bool railNames: false
         // clicking the ribbon tab that's already open folds its tools away
         property bool ribbonFoldOnClick: true
+        // Full Page: the title and ribbon coming back from the top strip push the page down, or float over it
+        property string fullPageReveal: "push"
+        // the notebook and page panes hidden with the Notebooks button (top right of the page)
+        property bool navHidden: false
         // collapsed sidebar panes (remembered)
         property bool tabsNotebooksCollapsed: false
         property bool panesNotebooksCollapsed: false
@@ -516,7 +520,23 @@ Kirigami.ApplicationWindow {
     // page while the pointer is on the thin strip at the top of the window, and away again once it leaves.
     readonly property bool fullPage: focusMode && !compact
     property bool chromeRevealed: false
-    onFullPageChanged: chromeRevealed = false
+    // Full Page reveal presets. Add one with a single entry (and handle its key in layoutLoader's topMargin).
+    readonly property var fullPageReveals: [
+        { key: "push", label: i18nc("@option:radio full page reveal", "Push the page down") },
+        { key: "overlay", label: i18nc("@option:radio full page reveal", "Float over the page") }
+    ]
+    readonly property bool revealPushes: settings.fullPageReveal !== "overlay"
+    // Notebooks button (next to Full Page, top right of the page): shows or hides the notebook and page panes.
+    // In Full Page they stay hidden until it is clicked, and hide again when Full Page is left and re-entered.
+    property bool fullPageNav: false
+    onFocusModeChanged: { chromeRevealed = false; fullPageNav = false }
+    readonly property bool navShown: focusMode ? fullPageNav : !settings.navHidden
+    function toggleNav() {
+        if (focusMode)
+            fullPageNav = !fullPageNav
+        else
+            settings.navHidden = !settings.navHidden
+    }
     function anyPopupOpen() {
         // open menus and pickers (their popup items sit in the window overlay, next to the passive notifications)
         const o = QQC2.Overlay.overlay
@@ -2218,6 +2238,24 @@ Kirigami.ApplicationWindow {
             }
             HoverHandler { id: stripHover; cursorShape: Qt.PointingHandCursor }
             TapHandler { onTapped: root.chromeRevealed = true }
+            TapHandler {
+                acceptedButtons: Qt.RightButton
+                acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad | PointerDevice.Stylus
+                onTapped: revealMenu.popup()
+            }
+            QQC2.Menu {
+                id: revealMenu
+                Repeater {
+                    model: root.fullPageReveals
+                    QQC2.MenuItem {
+                        required property var modelData
+                        text: modelData.label
+                        checkable: true
+                        checked: settings.fullPageReveal === modelData.key
+                        onTriggered: { settings.fullPageReveal = modelData.key; checked = Qt.binding(() => settings.fullPageReveal === modelData.key) }
+                    }
+                }
+            }
             QQC2.ToolTip.visible: stripHover.hovered && !root.chromeRevealed
             QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
             QQC2.ToolTip.text: i18n("Show the ribbon (F11 leaves Full Page)")
@@ -2285,7 +2323,7 @@ Kirigami.ApplicationWindow {
             // a soft edge where the chrome hangs over the page
             Rectangle {
                 anchors { left: parent.left; right: parent.right; top: parent.bottom }
-                visible: root.fullPage
+                visible: root.fullPage && !root.revealPushes
                 height: Kirigami.Units.smallSpacing
                 gradient: Gradient {
                     GradientStop { position: 0; color: Qt.rgba(0, 0, 0, 0.18) }
@@ -2295,9 +2333,13 @@ Kirigami.ApplicationWindow {
         }
         Loader {
             id: layoutLoader
-            anchors { left: parent.left; right: parent.right; bottom: parent.bottom
-                      top: root.fullPage ? revealStrip.bottom : chrome.bottom }
-            sourceComponent: root.focusMode ? focusLayout : root.compact ? phoneLayout : root.layoutComponent(settings.layout)
+            // under the chrome; in Full Page under the strip, and pushed down while the chrome is out (push mode)
+            anchors { left: parent.left; right: parent.right; bottom: parent.bottom; top: parent.top
+                      topMargin: !root.fullPage ? chrome.height
+                               : root.revealPushes ? Math.max(revealStrip.height, chrome.y + chrome.height)
+                               : revealStrip.height }
+            sourceComponent: root.compact ? (root.focusMode ? focusLayout : phoneLayout)
+                           : !root.navShown ? focusLayout : root.layoutComponent(settings.layout)
             onLoaded: if (item.select) item.select(root.currentIndex())
         }
 
@@ -2341,6 +2383,13 @@ Kirigami.ApplicationWindow {
     // Commands that the ⋮ menu no longer lists (the ribbon, right-click menus and page lists have them). They keep
     // their shortcuts and still show up in the command palette (Ctrl+P).
     property list<QtObject> menuCommands: [
+    Kirigami.Action {
+        text: root.navShown ? i18nc("@action:button", "Hide Notebooks") : i18nc("@action:button", "Show Notebooks")
+        icon.source: Icons.get("folder-notes"); icon.color: "transparent"
+        shortcut: "Ctrl+Shift+F11"
+        enabled: !root.compact
+        onTriggered: root.toggleNav()
+    },
     Kirigami.Action {
         text: root.focusMode ? i18nc("@action:button", "Leave Full Page View") : i18nc("@action:button", "Full Page View")
         icon.source: Icons.get(root.focusMode ? "view-restore" : "view-fullscreen"); icon.color: "transparent"
