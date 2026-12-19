@@ -15,6 +15,25 @@ QQC2.ToolBar {
     readonly property var edit: box ? box.editor : null
     readonly property bool editing: edit !== null && edit.activeFocus
     readonly property var selFont: editing ? (edit.cursorPosition, edit.text, edit.selectionEnd, box.pending, box.charState()) : null
+    // the font and size in use (for the font boxes); kept while the boxes themselves have the focus
+    readonly property var fontNow: editing ? (edit.cursorPosition, edit.text, edit.selectionStart, edit.selectionEnd, box.pending, box.fontState()) : null
+    property var lastFont: null
+    onFontNowChanged: if (fontNow) lastFont = fontNow
+    readonly property var fontShown: box && lastFont ? lastFont : null
+    // Esc in the text box closes an open font / size list first (the lists never take the focus)
+    function closeLists() {
+        for (const c of [fontCombo, sizeCombo]) {
+            if (c.listOpen) {
+                c.closeList()
+                return true
+            }
+        }
+        return false
+    }
+    function backToText() {
+        if (box)
+            box.editor.forceActiveFocus()
+    }
     readonly property int heading: editing ? (edit.cursorPosition, TextFormatter.headingAt(edit.textDocument, edit.cursorPosition)) : 0
     readonly property var paraTags: editing ? (edit.cursorPosition, edit.text, TextFormatter.tagsAt(edit.textDocument, edit.cursorPosition)) : []
     readonly property int listKind: editing ? (edit.cursorPosition, edit.text, TextFormatter.listKindAt(edit.textDocument, edit.cursorPosition)) : -1
@@ -564,16 +583,22 @@ QQC2.ToolBar {
                 }
                 Sep {}
                 FontButton {
+                    id: fontCombo
                     objectName: "ribbonFont"
                     active: bar.editing
-                    family: bar.selFont ? bar.selFont.family : ""
+                    family: bar.fontShown ? bar.fontShown.family : defaultFamily
+                    defaultFamily: bar.fontShown ? bar.fontShown.defaultFamily : Kirigami.Theme.defaultFont.family
                     onPicked: (f) => bar.styleText("family", f)
+                    onDone: bar.backToText()
                 }
                 SizeButton {
+                    id: sizeCombo
                     objectName: "ribbonFontSize"
                     active: bar.editing
-                    size: bar.selFont ? bar.selFont.size : 0
-                    onPicked: (s) => bar.styleText("size", s)
+                    size: bar.fontShown ? bar.fontShown.size : Kirigami.Theme.defaultFont.pointSize
+                    // the size the text has anyway (body or heading) is cleared rather than stored
+                    onPicked: (s) => bar.styleText("size", bar.fontShown && Math.abs(s - bar.fontShown.defaultSize) < 0.01 ? 0 : s)
+                    onDone: bar.backToText()
                 }
                 FmtButton {
                     icon.source: Icons.get("format-text-bold"); icon.color: "transparent"; text: i18n("Bold"); tip: i18n("Bold (Ctrl+B)")

@@ -107,6 +107,29 @@ Item {
                 st[k] = pending[k]
         return st
     }
+    // the font and size in use over the selection / at the caret (TextFormatter.fontState), with a pending pick
+    function fontState() {
+        const s = Math.min(edit.selectionStart, edit.selectionEnd), e = Math.max(edit.selectionStart, edit.selectionEnd)
+        let st = TextFormatter.fontState(edit.textDocument, s, e)
+        if (s === e && pendingPos === edit.cursorPosition) {
+            if (pending.family !== undefined)
+                st.family = pending.family || st.defaultFamily
+            if (pending.size !== undefined)
+                st.size = pending.size > 0 ? pending.size : st.defaultSize
+        }
+        return st
+    }
+    // Ctrl+Shift+> / Ctrl+Shift+<: every run one size up or down the list (or what's typed next)
+    function stepFontSize(dir) {
+        if (edit.selectionStart !== edit.selectionEnd) {
+            TextFormatter.stepFontSizes(edit.textDocument, edit.selectionStart, edit.selectionEnd, dir)
+            sync()
+            return
+        }
+        const st = fontState()
+        const next = TextFormatter.stepFontSize(st.size > 0 ? st.size : st.firstSize, dir)
+        setStyle("size", Math.abs(next - st.defaultSize) < 0.01 ? 0 : next)
+    }
     function toggleFont(prop) {
         setStyle(prop, !charState()[prop])
     }
@@ -547,12 +570,20 @@ Item {
         selectedTextColor: Kirigami.Theme.highlightedTextColor
 
         Keys.onEscapePressed: {
+            if (box.page.ribbon && box.page.ribbon.closeLists())
+                return
             if (wikiPopup.opened) {
                 box.wikiDismissed = box.wikiStart
                 wikiPopup.close()
             } else {
                 box.forceActiveFocus()
             }
+        }
+        // Ctrl+Shift+< is also Settings (StandardKey.Preferences): while typing it shrinks the text, as in OneNote
+        Keys.onShortcutOverride: (event) => {
+            if ((event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier) && !(event.modifiers & Qt.AltModifier)
+                    && [Qt.Key_Less, Qt.Key_Greater, Qt.Key_Comma, Qt.Key_Period].indexOf(event.key) >= 0)
+                event.accepted = true
         }
         Keys.onPressed: (event) => {
             const ctrl = event.modifiers & Qt.ControlModifier
@@ -598,7 +629,9 @@ Item {
                 }
             }
             let handled = true
-            if (!alt && event.key === Qt.Key_B) box.toggleFont("bold")
+            if (!alt && shift && (event.key === Qt.Key_Greater || event.key === Qt.Key_Period)) box.stepFontSize(1)
+            else if (!alt && shift && (event.key === Qt.Key_Less || event.key === Qt.Key_Comma)) box.stepFontSize(-1)
+            else if (!alt && event.key === Qt.Key_B) box.toggleFont("bold")
             else if (!alt && event.key === Qt.Key_I) box.toggleFont("italic")
             else if (!alt && !shift && event.key === Qt.Key_U) box.toggleFont("underline")
             else if (!alt && !shift && event.key === Qt.Key_L) box.setAlign("left")

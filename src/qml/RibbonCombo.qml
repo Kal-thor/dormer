@@ -1,0 +1,229 @@
+// SPDX-License-Identifier: GPL-3.0-or-later
+// OneNote-style ribbon combo box (the font and font size boxes): an editable field showing the value at the caret,
+// plus an arrow that drops down a list. The arrow and the list never take focus, so the text box keeps its
+// selection. Clicking into the field does take it: type (with inline completion through `complete`), Up/Down walk the
+// list, Enter or Tab applies (`entered`), Esc goes back to the text (`done`).
+import QtQuick
+import Dormer
+import QtQuick.Controls as QQC2
+import QtQuick.Layouts
+import org.kde.kirigami as Kirigami
+
+QQC2.Control {
+    id: combo
+    property string value: ""            // shown while the field isn't being typed in
+    property bool active: true
+    property alias model: list.model     // ListModel of { label, family, section }
+    property bool showSections: false
+    property real popupWidth: width
+    property int popupRows: 14
+    property int searchFrom: 0           // typing scrolls the list to the first match at or after this row
+    property var complete: null          // function(typed) -> completed text, or ""
+    property var currentRow: null        // function() -> row to highlight when the list opens
+    property var beforeOpen: null        // function(): refill the model
+    property string tip: ""              // the command palette's name for it
+    property string tipText: tip
+    property url iconSource: ""
+    signal entered(string text)          // typed, then Enter / Tab
+    signal chosen(int row)               // clicked in the list
+    signal done()                        // nothing to apply: back to the text box
+
+    // the command palette lists ribbon buttons (checkable + clicked + icon); running this one opens the list
+    readonly property bool checkable: false
+    readonly property string text: ""
+    readonly property QtObject icon: QtObject { property url source: combo.iconSource }
+    signal clicked()
+    onClicked: {
+        armed = true
+        field.forceActiveFocus()
+        openList()
+    }
+
+    readonly property bool typing: field.activeFocus
+    // set on the press that moves the focus into the field: the text box loses it first, and `active` (= the text
+    // box has the focus) going false before field.activeFocus reports true would disable the field mid-click
+    property bool armed: false
+    enabled: active || armed || typing || popup.visible
+    padding: 0
+    implicitHeight: field.implicitHeight
+    Layout.alignment: Qt.AlignVCenter
+    hoverEnabled: true
+    QQC2.ToolTip.text: tipText
+    QQC2.ToolTip.visible: hovered && !popup.visible && !typing
+    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+
+    readonly property bool listOpen: popup.visible
+    function closeList() { popup.close() }
+    function openList() {
+        if (beforeOpen)
+            beforeOpen()
+        list.currentIndex = currentRow ? currentRow() : -1
+        popup.open()
+        if (list.currentIndex >= 0)
+            list.positionViewAtIndex(list.currentIndex, ListView.Center)
+    }
+    function pick(row) {
+        popup.close()
+        chosen(row)
+    }
+    function typedPart() {
+        return field.selectionEnd === field.text.length && field.selectionStart < field.selectionEnd
+            ? field.text.substring(0, field.selectionStart) : field.text
+    }
+    function follow() {
+        if (!popup.visible)
+            return
+        const t = typedPart().trim().toLowerCase()
+        if (!t)
+            return
+        for (let i = searchFrom; i < list.count; ++i) {
+            if (list.model.get(i).label.toLowerCase().startsWith(t)) {
+                list.currentIndex = i
+                list.positionViewAtIndex(i, ListView.Beginning)
+                return
+            }
+        }
+    }
+    function walk(by) {
+        if (!popup.visible) {
+            openList()
+            return
+        }
+        if (list.count === 0)
+            return
+        list.currentIndex = Math.max(0, Math.min(list.count - 1, list.currentIndex < 0 ? 0 : list.currentIndex + by))
+        list.positionViewAtIndex(list.currentIndex, ListView.Contain)
+        field.text = list.model.get(list.currentIndex).label
+        field.selectAll()
+    }
+
+    contentItem: QQC2.TextField {
+        id: field
+        rightPadding: arrow.width + Kirigami.Units.smallSpacing
+        selectByMouse: true
+        property bool noComplete: false
+        Accessible.name: combo.tip
+        onPressed: combo.armed = true
+        // a long name shows from its start, not its end
+        onTextChanged: if (!activeFocus) cursorPosition = 0
+        onActiveFocusChanged: {
+            if (activeFocus)
+                Qt.callLater(field.selectAll)
+            else
+                combo.armed = false
+        }
+        Keys.onPressed: (event) => {
+            noComplete = event.key === Qt.Key_Backspace || event.key === Qt.Key_Delete
+            const plain = !(event.modifiers & (Qt.ControlModifier | Qt.ShiftModifier))
+            if ((event.key === Qt.Key_Down || event.key === Qt.Key_Up) && (plain || event.modifiers & Qt.AltModifier)) {
+                if (event.modifiers & Qt.AltModifier)
+                    popup.visible ? popup.close() : combo.openList()
+                else
+                    combo.walk(event.key === Qt.Key_Down ? 1 : -1)
+                event.accepted = true
+            } else if ((event.key === Qt.Key_PageDown || event.key === Qt.Key_PageUp) && popup.visible) {
+                combo.walk((event.key === Qt.Key_PageDown ? 1 : -1) * (combo.popupRows - 1))
+                event.accepted = true
+            } else if (event.key === Qt.Key_Return || event.key === Qt.Key_Enter || event.key === Qt.Key_Tab) {
+                const t = field.text.trim()
+                popup.close()
+                if (t.length > 0)
+                    combo.entered(t)
+                else
+                    combo.done()
+                event.accepted = true
+            } else if (event.key === Qt.Key_Escape) {
+                if (popup.visible) {
+                    popup.close()
+                } else {
+                    field.text = combo.value
+                    combo.done()
+                }
+                event.accepted = true
+            }
+        }
+        onTextEdited: {
+            const t = text
+            if (!noComplete && combo.complete && cursorPosition === t.length && t.length > 0) {
+                const full = combo.complete(t)
+                if (full && full.length > t.length && full.toLowerCase().startsWith(t.toLowerCase())) {
+                    text = full
+                    select(text.length, t.length) // the completed tail is selected; typing on replaces it
+                }
+            }
+            combo.follow()
+        }
+    }
+    // the value at the caret, except while the user is typing a new one
+    Binding {
+        target: field
+        property: "text"
+        value: combo.value
+        when: !field.activeFocus
+        restoreMode: Binding.RestoreNone
+    }
+
+    MouseArea {
+        id: arrow
+        z: 1
+        anchors.right: parent.right
+        anchors.top: parent.top
+        anchors.bottom: parent.bottom
+        anchors.margins: 1
+        width: Kirigami.Units.gridUnit
+        hoverEnabled: true
+        cursorShape: Qt.ArrowCursor
+        onPressed: popup.visible ? popup.close() : combo.openList()
+        Rectangle {
+            anchors.fill: parent
+            radius: Kirigami.Units.cornerRadius / 2
+            color: Kirigami.Theme.hoverColor
+            opacity: arrow.containsMouse || popup.visible ? 0.35 : 0
+        }
+        Kirigami.Icon {
+            anchors.centerIn: parent
+            source: Icons.get("arrow-down")
+            implicitWidth: Kirigami.Units.iconSizes.small / 2 + 2
+            implicitHeight: implicitWidth
+            opacity: combo.enabled ? 1 : 0.5
+        }
+    }
+
+    QQC2.Popup {
+        id: popup
+        y: combo.height
+        width: combo.popupWidth
+        height: Math.min(list.contentHeight, Kirigami.Units.gridUnit * 1.6 * combo.popupRows) + topPadding + bottomPadding
+        focus: false
+        margins: Kirigami.Units.smallSpacing // stays inside the window
+        padding: 1
+        closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutsideParent
+        contentItem: ListView {
+            id: list
+            clip: true
+            highlightMoveDuration: 0
+            boundsBehavior: Flickable.StopAtBounds
+            QQC2.ScrollBar.vertical: QQC2.ScrollBar { id: vbar }
+            section.property: combo.showSections ? "section" : ""
+            section.delegate: Kirigami.ListSectionHeader {
+                required property string section
+                width: ListView.view.width - (vbar.visible ? vbar.width : 0)
+                text: section
+            }
+            delegate: QQC2.ItemDelegate {
+                required property int index
+                required property string label
+                required property string family
+                width: ListView.view.width - (vbar.visible ? vbar.width : 0)
+                // one row height for every font (some fonts have very tall line spacing)
+                implicitHeight: Kirigami.Units.gridUnit * 1.6
+                clip: true
+                focusPolicy: Qt.NoFocus
+                highlighted: ListView.isCurrentItem
+                text: label
+                font.family: family || Kirigami.Theme.defaultFont.family
+                onClicked: combo.pick(index)
+            }
+        }
+    }
+}

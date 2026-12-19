@@ -29,6 +29,16 @@ public:
     Q_INVOKABLE QVariantMap charStateAt(QQuickTextDocument *doc, int pos) const;
     // prop: "bold", "italic", "strikeout" (bool), or a style of core/styledtext.h: "underline" (bool),
     // "color" / "highlight" ("#rrggbb", "" clears), "family" ("" clears), "size" (points, 0 clears).
+    // OneNote-style font boxes: the font actually used over [start, end) (or at the caret when start == end):
+    // {family, size (points, headings included), firstSize, defaultFamily, defaultSize}. family is "" / size 0 when
+    // the selection mixes several; defaultSize is what the text there has with no size of its own (0 if that differs).
+    Q_INVOKABLE QVariantMap fontState(QQuickTextDocument *doc, int start, int end) const;
+    // The font size list (OneNote's: 8 … 72) and Ctrl+Shift+> / < stepping through it (+/-10 past 72, 1 below 8).
+    Q_INVOKABLE QVariantList fontSizes() const;
+    Q_INVOKABLE double stepFontSize(double size, int direction) const;
+    // Grows or shrinks every run in [start, end) by one step of its own size. A size that lands on the text's
+    // default is cleared rather than stored.
+    Q_INVOKABLE void stepFontSizes(QQuickTextDocument *doc, int start, int end, int direction);
     Q_INVOKABLE void setCharProperty(QQuickTextDocument *doc, int start, int end, const QString &prop, const QVariant &value);
     // paragraph alignment of the blocks in [start, end]: "left", "center", "right"
     Q_INVOKABLE void setAlignment(QQuickTextDocument *doc, int start, int end, const QString &align);

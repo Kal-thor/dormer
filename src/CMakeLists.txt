@@ -63,6 +63,7 @@ qt_add_qml_module(dormer
         qml/LinksPanel.qml
         qml/ColorSplitButton.qml
         qml/FontButton.qml
+        qml/RibbonCombo.qml
         qml/SizeButton.qml
         qml/TagsDialog.qml
         qml/TemplatePicker.qml

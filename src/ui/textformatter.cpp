@@ -3,6 +3,7 @@
 #include "tags.h"
 #include "styledtext.h"
 #include <QFont>
+#include <cmath>
 #include <QClipboard>
 #include <QGuiApplication>
 #include <QMimeData>
@@ -167,6 +168,127 @@ QVariantMap TextFormatter::charStateAt(QQuickTextDocument *qdoc, int pos) const
             {QStringLiteral("family"), st.value(QStringLiteral("family")).toString()},
             {QStringLiteral("size"), st.value(QStringLiteral("size")).toDouble()},
             {QStringLiteral("align"), StyledText::alignmentAt(d, pos)}};
+}
+
+namespace {
+const QList<double> kFontSizes{8, 9, 10, 10.5, 11, 12, 14, 16, 18, 20, 22, 24, 26, 28, 36, 48, 72};
+
+// Qt draws FontSizeAdjustment (headings) at these factors of the base size (-2 … +4, as in its HTML import)
+double adjustFactor(const QTextCharFormat &f)
+{
+    static const double factors[] = {0.7, 0.8, 1.0, 1.2, 1.5, 2.0, 2.4};
+    if (!f.hasProperty(QTextFormat::FontSizeAdjustment))
+        return 1.0;
+    return factors[std::clamp(f.intProperty(QTextFormat::FontSizeAdjustment), -2, 4) + 2];
+}
+
+struct EffFont { QString family; double size, def; };
+EffFont effective(const QTextDocument *d, const QTextCharFormat &f)
+{
+    const QFont base = d->defaultFont();
+    const QVariantMap st = StyledText::styleOf(f);
+    EffFont e;
+    e.family = st.value(QStringLiteral("family")).toString();
+    if (e.family.isEmpty())
+        e.family = base.family();
+    e.def = std::round(base.pointSizeF() * adjustFactor(f) * 10) / 10;
+    e.size = st.value(QStringLiteral("size")).toDouble();
+    if (e.size <= 0)
+        e.size = e.def;
+    return e;
+}
+} // namespace
+
+QVariantMap TextFormatter::fontState(QQuickTextDocument *qdoc, int start, int end) const
+{
+    QTextDocument *d = docOf(qdoc);
+    if (!d)
+        return {};
+    const int max = std::max(0, d->characterCount() - 1);
+    const int lo = std::clamp(std::min(start, end), 0, max), hi = std::clamp(std::max(start, end), 0, max);
+    QList<EffFont> runs;
+    if (lo < hi) {
+        for (QTextBlock b = d->findBlock(lo); b.isValid() && b.position() < hi; b = b.next()) {
+            if (b.length() <= 1 && b.position() + 1 < hi)
+                continue; // empty paragraphs in the middle carry no visible text
+            for (auto it = b.begin(); !it.atEnd(); ++it) {
+                const QTextFragment fr = it.fragment();
+                if (fr.position() + fr.length() > lo && fr.position() < hi)
+                    runs << effective(d, fr.charFormat());
+            }
+        }
+    }
+    if (runs.isEmpty()) {
+        QTextCursor c(d);
+        c.setPosition(lo);
+        runs << effective(d, c.charFormat());
+    }
+    EffFont out = runs.first();
+    double def = out.def;
+    for (const EffFont &r : std::as_const(runs)) {
+        if (r.family != out.family)
+            out.family.clear();
+        if (!qFuzzyCompare(r.size, out.size))
+            out.size = 0;
+        if (!qFuzzyCompare(r.def, def))
+            def = 0;
+    }
+    return {{QStringLiteral("family"), out.family},
+            {QStringLiteral("size"), out.size},
+            {QStringLiteral("firstSize"), runs.first().size},
+            {QStringLiteral("defaultFamily"), d->defaultFont().family()},
+            {QStringLiteral("defaultSize"), def}};
+}
+
+QVariantList TextFormatter::fontSizes() const
+{
+    QVariantList out;
+    for (double s : kFontSizes)
+        out << s;
+    return out;
+}
+
+double TextFormatter::stepFontSize(double size, int direction) const
+{
+    if (direction > 0) {
+        for (double s : kFontSizes)
+            if (s > size + 0.01)
+                return s;
+        return std::min(400.0, std::floor(size / 10 + 1) * 10);
+    }
+    if (size > kFontSizes.last() + 0.01)
+        return std::max(kFontSizes.last(), std::ceil(size / 10 - 1) * 10);
+    for (auto it = kFontSizes.crbegin(); it != kFontSizes.crend(); ++it)
+        if (*it < size - 0.01)
+            return *it;
+    return std::max(1.0, std::ceil(size) - 1);
+}
+
+void TextFormatter::stepFontSizes(QQuickTextDocument *qdoc, int start, int end, int direction)
+{
+    QTextDocument *d = docOf(qdoc);
+    if (!d || start == end)
+        return;
+    const int max = std::max(0, d->characterCount() - 1);
+    const int lo = std::clamp(std::min(start, end), 0, max), hi = std::clamp(std::max(start, end), 0, max);
+    struct Piece { int from, to; double size; };
+    QList<Piece> pieces;
+    for (QTextBlock b = d->findBlock(lo); b.isValid() && b.position() < hi; b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fr = it.fragment();
+            const int a = std::max(lo, fr.position()), z = std::min(hi, fr.position() + fr.length());
+            if (a >= z)
+                continue;
+            const EffFont e = effective(d, fr.charFormat());
+            const double next = stepFontSize(e.size, direction);
+            pieces << Piece{a, z, qFuzzyCompare(next, e.def) ? 0.0 : next};
+        }
+    }
+    QTextCursor c(d);
+    c.beginEditBlock();
+    for (const Piece &p : std::as_const(pieces))
+        StyledText::setStyle(d, p.from, p.to, QStringLiteral("size"), p.size);
+    c.endEditBlock();
 }
 
 void TextFormatter::setAlignment(QQuickTextDocument *qdoc, int start, int end, const QString &align)
