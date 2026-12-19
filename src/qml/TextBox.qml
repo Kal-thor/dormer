@@ -107,6 +107,18 @@ Item {
                 st[k] = pending[k]
         return st
     }
+    // OneNote-like: an empty box disappears when you click away, but not while you pick its font or size first
+    // (the ribbon's font boxes take the focus; the ribbon calls this again when they let it go)
+    function dropIfEmpty() {
+        // decided a moment later: the font box getting the focus reports it only after this box lost it
+        Qt.callLater(() => {
+            if (loading || edit.length > 0 || edit.activeFocus || box.activeFocus || markdown.trim().length > 0)
+                return
+            if (page.ribbon && page.ribbon.fontBoxBusy)
+                return
+            page.document.removeObject(objId)
+        })
+    }
     // the font and size in use over the selection / at the caret (TextFormatter.fontState), with a pending pick
     function fontState() {
         const s = Math.min(edit.selectionStart, edit.selectionEnd), e = Math.max(edit.selectionStart, edit.selectionEnd)
@@ -164,6 +176,9 @@ Item {
     }
     function applyPending() {
         if (pendingPos < 0 || applying)
+            return
+        // a textChanged with nothing typed (the editor gets the focus back from a ribbon font box): keep waiting
+        if (edit.length === lengthAtPending)
             return
         if (edit.cursorPosition > pendingPos) {
             applying = true
@@ -675,11 +690,8 @@ Item {
             if (activeFocus) {
                 box.page.activeBox = box
                 box.page.activeTable = null
-            } else if (!box.loading && edit.length === 0 && !box.activeFocus && box.markdown.trim().length === 0) {
-                // OneNote-like: an empty box disappears when you click away
-                const doc = box.page.document
-                const id = box.objId
-                Qt.callLater(() => doc.removeObject(id))
+            } else {
+                box.dropIfEmpty()
             }
         }
         // Links: Ctrl+click opens; the pointer shows a hand over links.

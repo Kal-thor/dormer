@@ -20,6 +20,9 @@ QQC2.ToolBar {
     property var lastFont: null
     onFontNowChanged: if (fontNow) lastFont = fontNow
     readonly property var fontShown: box && lastFont ? lastFont : null
+    // a font box has (or is about to take) the focus: the text box it styles stays, even while empty
+    readonly property bool fontBoxBusy: fontCombo.typing || fontCombo.armed || sizeCombo.typing || sizeCombo.armed
+    onFontBoxBusyChanged: if (!fontBoxBusy && box && box.dropIfEmpty) box.dropIfEmpty()
     // Esc in the text box closes an open font / size list first (the lists never take the focus)
     function closeLists() {
         for (const c of [fontCombo, sizeCombo]) {

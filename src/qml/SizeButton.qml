@@ -19,7 +19,7 @@ RibbonCombo {
     tipText: i18n("Font Size (Ctrl+Shift+> bigger, Ctrl+Shift+< smaller)")
     iconSource: Icons.get("preferences-desktop-font")
     value: size > 0 ? label(size) : ""
-    implicitWidth: Kirigami.Units.gridUnit * 3.6
+    implicitWidth: Kirigami.Units.gridUnit * 4
     Layout.preferredWidth: implicitWidth
     popupWidth: Math.max(width, Kirigami.Units.gridUnit * 4)
     popupRows: 12

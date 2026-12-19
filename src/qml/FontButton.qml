@@ -17,8 +17,13 @@ RibbonCombo {
     tip: i18n("Font")
     iconSource: Icons.get("preferences-desktop-font")
     value: family
-    implicitWidth: Kirigami.Units.gridUnit * 9
+    // the name is drawn in its own font (OneNote-like); while typing, in the font it completes to, if installed
+    fieldFamily: typing ? (installed.indexOf(typedFont) >= 0 ? typedFont : "") : family
+    property string typedFont: ""
+    onTypingChanged: typedFont = ""
+    implicitWidth: Kirigami.Units.gridUnit * 10
     Layout.preferredWidth: implicitWidth
+    Layout.rightMargin: Kirigami.Units.smallSpacing
     popupWidth: Kirigami.Units.gridUnit * 16
     popupRows: 18
     showSections: true
@@ -66,6 +71,7 @@ RibbonCombo {
         const l = t.toLowerCase()
         return [defaultFamily].concat(prefs.recentFonts, installed).find(f => f.toLowerCase().startsWith(l)) || ""
     }
+    onEdited: (t) => typedFont = canonical(t)
     onEntered: (t) => choose(canonical(t))
     onChosen: (row) => choose(rows.get(row).family)
 }

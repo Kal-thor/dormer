@@ -27,6 +27,7 @@ QQC2.Control {
     signal entered(string text)          // typed, then Enter / Tab
     signal chosen(int row)               // clicked in the list
     signal done()                        // nothing to apply: back to the text box
+    signal edited(string text)           // the field's text changed while typing (after completion)
 
     // the command palette lists ribbon buttons (checkable + clicked + icon); running this one opens the list
     readonly property bool checkable: false
@@ -45,7 +46,10 @@ QQC2.Control {
     property bool armed: false
     enabled: active || armed || typing || popup.visible
     padding: 0
-    implicitHeight: field.implicitHeight
+    // a fixed height that fits the ribbon row; the desktop TextField's own padding would clip the text there
+    implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.7)
+    Layout.preferredHeight: implicitHeight
+    property string fieldFamily: ""      // the field's text is drawn in this font ("" = the theme's)
     Layout.alignment: Qt.AlignVCenter
     hoverEnabled: true
     QQC2.ToolTip.text: tipText
@@ -95,11 +99,18 @@ QQC2.Control {
         list.positionViewAtIndex(list.currentIndex, ListView.Contain)
         field.text = list.model.get(list.currentIndex).label
         field.selectAll()
+        edited(field.text)
     }
 
     contentItem: QQC2.TextField {
         id: field
+        leftPadding: Kirigami.Units.smallSpacing * 2
         rightPadding: arrow.width + Kirigami.Units.smallSpacing
+        topPadding: 0
+        bottomPadding: 0
+        verticalAlignment: TextInput.AlignVCenter
+        font.family: combo.fieldFamily || Kirigami.Theme.defaultFont.family
+        font.pointSize: Kirigami.Theme.defaultFont.pointSize
         selectByMouse: true
         property bool noComplete: false
         Accessible.name: combo.tip
@@ -152,6 +163,7 @@ QQC2.Control {
                 }
             }
             combo.follow()
+            combo.edited(text)
         }
     }
     // the value at the caret, except while the user is typing a new one
