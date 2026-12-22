@@ -109,6 +109,16 @@ QQC2.Control {
         topPadding: 0
         bottomPadding: 0
         verticalAlignment: TextInput.AlignVCenter
+        // a box with a visible edge in every style and on every background (Fusion's field is borderless on cards)
+        background: Rectangle {
+            Kirigami.Theme.colorSet: Kirigami.Theme.View
+            Kirigami.Theme.inherit: false
+            radius: Kirigami.Units.cornerRadius / 2
+            color: Kirigami.Theme.backgroundColor
+            border.width: 1
+            border.color: field.activeFocus || popup.visible ? Kirigami.Theme.highlightColor
+                        : combo.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.45) : Qt.alpha(Kirigami.Theme.textColor, 0.22)
+        }
         font.family: combo.fieldFamily || Kirigami.Theme.defaultFont.family
         font.pointSize: Kirigami.Theme.defaultFont.pointSize
         selectByMouse: true

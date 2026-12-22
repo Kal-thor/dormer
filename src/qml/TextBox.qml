@@ -579,7 +579,9 @@ Item {
         textFormat: TextEdit.RichText
         selectByMouse: true
         persistentSelection: true
-        font: Kirigami.Theme.defaultFont
+        // Settings ▸ Text: the default font (stored text only names a font or size that differs from it)
+        font.family: box.page.app ? box.page.app.noteFamily : Kirigami.Theme.defaultFont.family
+        font.pointSize: box.page.app ? box.page.app.noteSize : Kirigami.Theme.defaultFont.pointSize
         color: box.onPrintout ? "#1f1f1f" : Kirigami.Theme.textColor
         selectionColor: Kirigami.Theme.highlightColor
         selectedTextColor: Kirigami.Theme.highlightedTextColor

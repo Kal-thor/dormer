@@ -184,7 +184,12 @@ Kirigami.ApplicationWindow {
         property real tidyHintMB: 20
         property int autoTidyDays: 0
         property string tidyDismissed: "{}"
+        // the font and size of text that has none of its own (text boxes, tables); "" / 0 = the system's
+        property string textFamily: ""
+        property real textSize: 0
     }
+    readonly property string noteFamily: settings.textFamily || Kirigami.Theme.defaultFont.family
+    readonly property real noteSize: settings.textSize > 0 ? settings.textSize : Kirigami.Theme.defaultFont.pointSize
 
     Library {
         id: lib
@@ -1605,9 +1610,12 @@ Kirigami.ApplicationWindow {
         property int kind: Library.Notebook
         // presets: one entry each; the section list starts with the colours new sections get
         readonly property var bookPresets: ["#ed6064", "#ed8b36", "#dbac28", "#54b76d",
-                                            "#20b4ab", "#449deb", "#9875e9", "#e361aa"]
+                                            "#20b4ab", "#449deb", "#9875e9", "#e361aa",
+                                            // primaries
+                                            "#E02424", "#F57C00", "#FFCC00", "#2EA043", "#00A3E0", "#1F4FD8", "#6A1B9A", "#D81B60"]
         readonly property var sectionPresets: lib.sectionPalette().concat(
-            ["#D64541", "#F5C518", "#8BC34A", "#1ABC9C", "#3F51B5", "#FF8A65", "#8D6E63", "#6C7A89", "#455A64"])
+            ["#D64541", "#F5C518", "#8BC34A", "#1ABC9C", "#3F51B5", "#FF8A65", "#8D6E63", "#6C7A89", "#455A64",
+             "#E02424", "#F57C00", "#FFCC00", "#2EA043", "#00A3E0", "#1F4FD8", "#6A1B9A", "#D81B60"])
         function pick(p) {
             path = p
             const idx = lib.indexForPath(p)

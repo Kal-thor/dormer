@@ -170,6 +170,42 @@ FormCard.FormCardPage {
         }
     }
 
+    FormCard.FormHeader { title: i18nc("@title:group", "Text") }
+    FormCard.FormCard {
+        FormCard.FormTextDelegate {
+            text: i18n("Default font")
+            description: i18n("For text without a font of its own")
+            trailing: FontButton {
+                objectName: "settingsFont"
+                family: page.app.noteFamily
+                onPicked: (f) => page.s.textFamily = f   // "" = the system font
+            }
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormTextDelegate {
+            text: i18n("Default size")
+            description: i18n("Headings grow with it")
+            trailing: SizeButton {
+                objectName: "settingsFontSize"
+                size: page.app.noteSize
+                onPicked: (sz) => page.s.textSize = Math.abs(sz - Kirigami.Theme.defaultFont.pointSize) < 0.01 ? 0 : sz
+            }
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormTextDelegate {
+            text: i18n("The quick brown fox jumps over the lazy dog")
+            textItem.font.family: page.app.noteFamily
+            textItem.font.pointSize: page.app.noteSize
+            description: i18n("Text you've given its own font or size keeps it. Applies on this device.")
+        }
+        FormCard.FormButtonDelegate {
+            visible: page.s.textFamily !== "" || page.s.textSize > 0
+            text: i18n("Use the System Font")
+            description: Kirigami.Theme.defaultFont.family + ", " + Kirigami.Theme.defaultFont.pointSize + " pt"
+            onClicked: { page.s.textFamily = ""; page.s.textSize = 0 }
+        }
+    }
+
     FormCard.FormHeader { title: i18nc("@title:group", "Pens") }
     FormCard.FormCard {
         FormCard.FormTextDelegate {

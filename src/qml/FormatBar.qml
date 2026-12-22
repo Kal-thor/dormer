@@ -690,7 +690,8 @@ QQC2.ToolBar {
                     objectName: "ribbonFont"
                     active: bar.editing
                     family: bar.fontShown ? bar.fontShown.family : defaultFamily
-                    defaultFamily: bar.fontShown ? bar.fontShown.defaultFamily : Kirigami.Theme.defaultFont.family
+                    defaultFamily: bar.fontShown ? bar.fontShown.defaultFamily
+                                                 : bar.canvas && bar.canvas.app ? bar.canvas.app.noteFamily : Kirigami.Theme.defaultFont.family
                     onPicked: (f) => bar.styleText("family", f)
                     onDone: bar.backToText()
                 }
@@ -698,7 +699,8 @@ QQC2.ToolBar {
                     id: sizeCombo
                     objectName: "ribbonFontSize"
                     active: bar.editing
-                    size: bar.fontShown ? bar.fontShown.size : Kirigami.Theme.defaultFont.pointSize
+                    size: bar.fontShown ? bar.fontShown.size
+                                        : bar.canvas && bar.canvas.app ? bar.canvas.app.noteSize : Kirigami.Theme.defaultFont.pointSize
                     // the size the text has anyway (body or heading) is cleared rather than stored
                     onPicked: (s) => bar.styleText("size", bar.fontShown && Math.abs(s - bar.fontShown.defaultSize) < 0.01 ? 0 : s)
                     onDone: bar.backToText()

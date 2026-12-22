@@ -242,8 +242,10 @@ Item {
     }
 
     // ---- column widths ----
-    TextMetrics { id: metrics; font: Kirigami.Theme.defaultFont }
-    TextMetrics { id: boldMetrics; font.family: Kirigami.Theme.defaultFont.family; font.pointSize: Kirigami.Theme.defaultFont.pointSize; font.bold: true }
+    readonly property string noteFamily: page.app ? page.app.noteFamily : Kirigami.Theme.defaultFont.family
+    readonly property real noteSize: page.app ? page.app.noteSize : Kirigami.Theme.defaultFont.pointSize
+    TextMetrics { id: metrics; font.family: table.noteFamily; font.pointSize: table.noteSize }
+    TextMetrics { id: boldMetrics; font.family: table.noteFamily; font.pointSize: table.noteSize; font.bold: true }
     // `cells` is only what the table was built from: typing doesn't update it (that would rebuild the cells), so
     // read the current text from the page
     function textAt(r, c) { return String(page.document.cellText(objId, r, c)) }
@@ -485,8 +487,8 @@ Item {
                                        : table.alignOf(cell.c) === "right" ? TextEdit.AlignRight : TextEdit.AlignLeft
                     selectByMouse: true
                     persistentSelection: true
-                    font.family: Kirigami.Theme.defaultFont.family
-                    font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                    font.family: table.noteFamily
+                    font.pointSize: table.noteSize
                     font.bold: cell.isHeader
                     color: Kirigami.Theme.textColor
                     selectionColor: Kirigami.Theme.highlightColor
