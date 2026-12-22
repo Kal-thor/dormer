@@ -152,6 +152,8 @@ Kirigami.ApplicationWindow {
         property string fullPageReveal: "push"
         // the notebook and page panes hidden with the Notebooks button (top right of the page)
         property bool navHidden: false
+        // Full Page's floating Draw toolbar left open (OneNote keeps it until closed)
+        property bool fullPageDraw: false
         // collapsed sidebar panes (remembered)
         property bool tabsNotebooksCollapsed: false
         property bool panesNotebooksCollapsed: false
@@ -531,6 +533,8 @@ Kirigami.ApplicationWindow {
     property bool fullPageNav: false
     onFocusModeChanged: { chromeRevealed = false; fullPageNav = false }
     readonly property bool navShown: focusMode ? fullPageNav : !settings.navHidden
+    readonly property bool drawBarShown: fullPage && settings.fullPageDraw
+    function setDrawBar(on) { settings.fullPageDraw = on }
     // The Notebooks button's own flyout (OneNote's notebook drop-down): notebooks and sections, the section's pages
     // beside them, and a pin that docks the regular panes instead.
     function openNotebookFlyout(button) {

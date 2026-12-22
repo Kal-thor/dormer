@@ -441,6 +441,106 @@ QQC2.ToolBar {
         Layout.rightMargin: Kirigami.Units.smallSpacing
     }
 
+    // ---- Full Page's floating Draw toolbar (OneNote-like): undo, Select, Lasso, the eraser and pens, close ----
+    // It lives on the page (floatingHost, given by the canvas), so it stays while the ribbon is tucked away.
+    property Item floatingHost: null
+    property bool floatingShown: false
+    signal floatingCloseRequested()
+    function undoAny() { editing ? edit.undo() : inCell ? tbl.undoStep(false) : document.undo() }
+    function redoAny() { editing ? edit.redo() : inCell ? tbl.undoStep(true) : document.redo() }
+    Rectangle {
+        id: floatingDraw
+        objectName: "floatingDraw"
+        parent: bar.floatingHost
+        visible: bar.floatingShown && parent !== null && !!bar.document && bar.document.loaded && !(bar.canvas && bar.canvas.readOnly)
+        z: 1
+        y: Kirigami.Units.smallSpacing
+        readonly property real room: parent ? parent.width - 2 * parent.reserved : 0
+        width: Math.max(Kirigami.Units.gridUnit * 8, Math.min(drawRow.implicitWidth + 2 * padding, room))
+        // centred on the page, but pushed left rather than under the corner buttons when the page is narrow
+        x: parent ? Math.max(Kirigami.Units.smallSpacing, Math.min((parent.width - width) / 2, parent.width - parent.reserved - width)) : 0
+        height: drawRow.implicitHeight + 2 * padding
+        readonly property real padding: 4
+        radius: Kirigami.Units.cornerRadius + 2
+        Kirigami.Theme.inherit: false
+        Kirigami.Theme.colorSet: Kirigami.Theme.Header
+        color: Kirigami.Theme.backgroundColor
+        border.width: 1
+        border.color: Qt.alpha(Kirigami.Theme.textColor, 0.35)
+        // a press on the bar's padding must not reach the page under it
+        MouseArea { anchors.fill: parent; acceptedButtons: Qt.AllButtons; onWheel: (w) => w.accepted = false }
+        Flickable {
+            anchors { fill: parent; margins: floatingDraw.padding }
+            clip: true
+            contentWidth: drawRow.implicitWidth
+            contentHeight: height
+            flickableDirection: Flickable.HorizontalFlick
+            boundsBehavior: Flickable.StopAtBounds
+            RowLayout {
+                id: drawRow
+                height: parent.height
+                spacing: 0
+                Btn {
+                    objectName: "floatUndo"
+                    icon.source: Icons.get("edit-undo"); icon.color: "transparent"
+                    text: i18n("Undo"); tip: i18n("Undo (Ctrl+Z)")
+                    enabled: bar.editing ? bar.edit.canUndo : (bar.document && bar.document.canUndo)
+                    onClicked: bar.undoAny()
+                }
+                QQC2.ToolButton {
+                    id: undoMore
+                    focusPolicy: Qt.NoFocus
+                    implicitWidth: Kirigami.Units.iconSizes.small + 6
+                    contentItem: Item {
+                        implicitWidth: Kirigami.Units.iconSizes.small - 4
+                        implicitHeight: implicitWidth
+                        Kirigami.Icon { anchors.centerIn: parent; width: parent.implicitWidth; height: width; source: Icons.get("arrow-down") }
+                    }
+                    onClicked: undoMenu.popup(undoMore, 0, undoMore.height)
+                    QQC2.ToolTip.text: i18n("Redo")
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    QQC2.Menu {
+                        id: undoMenu
+                        QQC2.MenuItem {
+                            text: i18n("Redo")
+                            icon.source: Icons.get("edit-redo"); icon.color: "transparent"
+                            enabled: bar.editing ? bar.edit.canRedo : (bar.document && bar.document.canRedo)
+                            onTriggered: bar.redoAny()
+                        }
+                    }
+                }
+                Sep {}
+                ToolChoice {
+                    key: "none"
+                    objectName: "floatSelect"
+                    display: QQC2.AbstractButton.IconOnly
+                    icon.source: Icons.get("edit-select-text"); icon.color: "transparent"
+                    text: i18n("Select or Type"); tip: i18n("Select objects or type text (Esc)")
+                }
+                ToolChoice {
+                    key: "lasso"
+                    display: QQC2.AbstractButton.IconOnly
+                    icon.source: Icons.get("edit-select-lasso"); icon.color: "transparent"
+                    text: i18n("Lasso"); tip: i18n("Lasso select (Ctrl+Alt+S)")
+                }
+                Item { implicitWidth: Kirigami.Units.smallSpacing }
+                EraserButton { objectName: "floatEraser" }
+                Repeater {
+                    model: bar.pens
+                    PenButton {}
+                }
+                Item { implicitWidth: Kirigami.Units.smallSpacing }
+                Btn {
+                    objectName: "floatClose"
+                    icon.source: Icons.get("dialog-close"); icon.color: "transparent"
+                    text: i18n("Close"); tip: i18n("Close the Draw toolbar and go back to typing")
+                    onClicked: { bar.toolPicked("none"); bar.floatingCloseRequested() }
+                }
+            }
+        }
+    }
+
     contentItem: ColumnLayout {
         spacing: 0
 

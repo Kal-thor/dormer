@@ -1239,6 +1239,9 @@ Item {
         onInsertPrintoutRequested: printoutDialog.open()
         canvas: canvas
         app: canvas.app
+        floatingHost: floatHost
+        floatingShown: !!canvas.app && canvas.app.drawBarShown
+        onFloatingCloseRequested: canvas.app.setDrawBar(false)
         onInsertTableRequested: (button) => tablePicker.popup(button, 0, button.height)
         // fully hidden (its arrow) only on desktop; the phone's bottom bar has its own Hide the Tools
         visible: canvas.document.loaded && !canvas.readOnly && !(canvas.ribbonOutside && hidden)
@@ -1359,39 +1362,106 @@ Item {
     }
     signal searchEverywhere(string term)
 
-    // OneNote's Notebooks button, next to Full Page: its own drop-down of notebooks, sections and pages
-    QQC2.ToolButton {
-        id: notebooksButton
-        objectName: "notebooksButton"
-        anchors { top: fullPageButton.top; right: fullPageButton.left }
-        z: 100
-        visible: fullPageButton.visible
+    // The page's top-right buttons, as in OneNote: in Full Page the notebook drop-down and the floating Draw toolbar's
+    // switch, then Full Page itself (always there on desktop).
+    component CornerButton: QQC2.ToolButton {
+        id: cb
+        property bool framed: true
+        property string tip
         focusPolicy: Qt.NoFocus
-        display: QQC2.AbstractButton.IconOnly
-        icon.source: Icons.get("folder-notes"); icon.color: "transparent"
-        Accessible.name: i18n("Notebooks")
-        QQC2.ToolTip.visible: hovered
+        implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.9)
+        // our own icon: the desktop style paints the icon in its background, which this replaces
+        contentItem: Item {
+            implicitWidth: Kirigami.Units.iconSizes.smallMedium
+            implicitHeight: Kirigami.Units.iconSizes.smallMedium
+            Kirigami.Icon {
+                anchors.centerIn: parent
+                width: Kirigami.Units.iconSizes.smallMedium
+                height: width
+                source: cb.icon.source
+            }
+        }
+        background: Rectangle {
+            radius: Kirigami.Units.cornerRadius
+            color: cb.checked ? Qt.alpha(Kirigami.Theme.highlightColor, 0.25)
+                 : cb.down ? Qt.alpha(Kirigami.Theme.textColor, 0.15)
+                 : cb.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.08) : "transparent"
+            border.width: cb.framed || cb.checked ? 1 : 0
+            border.color: cb.checked ? Kirigami.Theme.highlightColor : Qt.alpha(Kirigami.Theme.textColor, 0.3)
+        }
+        QQC2.ToolTip.visible: hovered && tip.length > 0
         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-        QQC2.ToolTip.text: i18n("Notebooks: pick a notebook, section and page. The pin docks them at the side (Ctrl+Shift+F11).")
-        onClicked: canvas.app.openNotebookFlyout(notebooksButton)
+        QQC2.ToolTip.text: tip
     }
-    // OneNote's Full Page View button, at the top right of the page (F11)
-    QQC2.ToolButton {
-        id: fullPageButton
-        objectName: "fullPageButton"
+    Row {
+        id: cornerButtons
+        objectName: "cornerButtons"
         anchors { top: flick.top; right: flick.right; topMargin: Kirigami.Units.smallSpacing
                   rightMargin: (vbar.visible ? vbar.width : 0) + Kirigami.Units.smallSpacing }
         z: 100
+        spacing: Kirigami.Units.smallSpacing
         visible: !!canvas.app && !canvas.app.compact && canvas.document.loaded
-        focusPolicy: Qt.NoFocus
-        display: QQC2.AbstractButton.IconOnly
-        readonly property bool on: !!canvas.app && canvas.app.focusMode
-        icon.source: Icons.get(on ? "view-restore" : "view-fullscreen"); icon.color: "transparent"
-        Accessible.name: on ? i18n("Leave Full Page View") : i18n("Full Page View")
-        QQC2.ToolTip.visible: hovered
-        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-        QQC2.ToolTip.text: on ? i18n("Leave Full Page View (F11)") : i18n("Full Page View: just the page (F11)")
-        onClicked: canvas.app.focusMode = !canvas.app.focusMode
+        readonly property bool full: !!canvas.app && canvas.app.fullPage
+        CornerButton {
+            id: notebooksButton
+            objectName: "notebooksButton"
+            visible: cornerButtons.full
+            readonly property var book: canvas.app ? lib.indexForPath(canvas.app.currentNotebookPath) : null
+            readonly property string bookColor: book && book.valid ? lib.colorAt(book) : ""
+            readonly property string bookIcon: book && book.valid ? (lib.iconNameAt(book) || "folder-notes") : "folder-notes"
+            readonly property string coverUrl: book && book.valid ? Icons.cover(bookIcon, bookColor, lib.coverOnlyAt(book)) : ""
+            Accessible.name: i18n("Notebooks")
+            tip: i18n("Notebooks: pick a notebook, section and page. The pin docks them at the side (Ctrl+Shift+F11).")
+            contentItem: RowLayout {
+                spacing: 2
+                Kirigami.Icon {
+                    source: notebooksButton.coverUrl || Icons.get(notebooksButton.bookIcon)
+                    isMask: notebooksButton.bookColor.length > 0 && !notebooksButton.coverUrl
+                    color: isMask ? notebooksButton.bookColor : "transparent"
+                    Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
+                    Layout.preferredHeight: Layout.preferredWidth
+                }
+                Kirigami.Icon {
+                    source: Icons.get("arrow-down")
+                    Layout.preferredWidth: Kirigami.Units.iconSizes.small - 4
+                    Layout.preferredHeight: Layout.preferredWidth
+                }
+            }
+            onClicked: canvas.app.openNotebookFlyout(notebooksButton)
+        }
+        CornerButton {
+            id: drawBarButton
+            objectName: "drawBarButton"
+            visible: cornerButtons.full && !canvas.readOnly
+            implicitWidth: implicitHeight
+            display: QQC2.AbstractButton.IconOnly
+            icon.source: Icons.get("draw-pen-tip"); icon.color: "transparent"
+            checkable: true
+            checked: !!canvas.app && canvas.app.drawBarShown
+            onToggled: { canvas.app.setDrawBar(checked); checked = Qt.binding(() => !!canvas.app && canvas.app.drawBarShown) }
+            Accessible.name: i18n("Draw")
+            tip: checked ? i18n("Hide the Draw toolbar") : i18n("Draw: pens, eraser and lasso over the page")
+        }
+        CornerButton {
+            id: fullPageButton
+            objectName: "fullPageButton"
+            framed: false
+            implicitWidth: implicitHeight
+            display: QQC2.AbstractButton.IconOnly
+            readonly property bool on: !!canvas.app && canvas.app.focusMode
+            icon.source: Icons.get(on ? "view-restore" : "view-fullscreen"); icon.color: "transparent"
+            Accessible.name: on ? i18n("Leave Full Page View") : i18n("Full Page View")
+            tip: on ? i18n("Leave Full Page View (F11)") : i18n("Full Page View: just the page (F11)")
+            onClicked: canvas.app.focusMode = !canvas.app.focusMode
+        }
+    }
+    // where the ribbon puts its floating Draw toolbar (Full Page): over the top of the page, clear of the corner buttons
+    Item {
+        id: floatHost
+        objectName: "floatHost"
+        anchors { fill: flick; rightMargin: vbar.visible ? vbar.width : 0 }
+        z: 99
+        readonly property real reserved: cornerButtons.width + Kirigami.Units.largeSpacing * 2
     }
 
     Flickable {
