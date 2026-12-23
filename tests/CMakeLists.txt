@@ -23,7 +23,7 @@ set_tests_properties(tst_markdown PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscr
 
 # the ribbon's font boxes (TextFormatter on a real TextEdit document)
 find_package(Qt6 REQUIRED COMPONENTS Quick)
-add_executable(tst_fonts tst_fonts.cpp ${CMAKE_SOURCE_DIR}/src/ui/textformatter.cpp ${CORE_DIR}/tags.cpp ${CORE_DIR}/styledtext.cpp)
+add_executable(tst_fonts tst_fonts.cpp ${CMAKE_SOURCE_DIR}/src/ui/textformatter.cpp ${CMAKE_SOURCE_DIR}/src/ui/fontcatalog.cpp ${CORE_DIR}/tags.cpp ${CORE_DIR}/styledtext.cpp)
 target_include_directories(tst_fonts PRIVATE ${CORE_DIR} ${CMAKE_SOURCE_DIR}/src/ui)
 target_link_libraries(tst_fonts PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Test)
 add_test(NAME tst_fonts COMMAND tst_fonts)

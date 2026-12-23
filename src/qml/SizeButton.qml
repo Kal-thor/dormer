@@ -27,7 +27,7 @@ RibbonCombo {
     model: ListModel { id: rows }
     Component.onCompleted: {
         for (const s of sizes)
-            rows.append({ label: label(s), family: "", section: "" })
+            rows.append({ label: label(s), family: "", section: "", sample: "", sampleFamily: "" })
     }
     currentRow: function() {
         for (let i = 0; i < sizes.length; ++i)

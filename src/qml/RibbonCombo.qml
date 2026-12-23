@@ -13,7 +13,7 @@ QQC2.Control {
     id: combo
     property string value: ""            // shown while the field isn't being typed in
     property bool active: true
-    property alias model: list.model     // ListModel of { label, family, section }
+    property alias model: list.model     // ListModel of { label, family, section, sample, sampleFamily }
     property bool showSections: false
     property real popupWidth: width
     property int popupRows: 14
@@ -233,17 +233,49 @@ QQC2.Control {
                 text: section
             }
             delegate: QQC2.ItemDelegate {
+                id: row
                 required property int index
                 required property string label
-                required property string family
+                required property string family       // the label is drawn in it ("" = the UI font)
+                required property string sample       // shown on the right, in sampleFamily (a script or symbols)
+                required property string sampleFamily
                 width: ListView.view.width - (vbar.visible ? vbar.width : 0)
                 // one row height for every font (some fonts have very tall line spacing)
                 implicitHeight: Kirigami.Units.gridUnit * 1.6
+                height: implicitHeight
+                topPadding: 0
+                bottomPadding: 0
                 clip: true
                 focusPolicy: Qt.NoFocus
                 highlighted: ListView.isCurrentItem
                 text: label
-                font.family: family || Kirigami.Theme.defaultFont.family
+                Accessible.name: label
+                readonly property color ink: highlighted ? Kirigami.Theme.highlightedTextColor : Kirigami.Theme.textColor
+                contentItem: RowLayout {
+                    spacing: Kirigami.Units.largeSpacing
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        Layout.fillHeight: true
+                        verticalAlignment: Text.AlignVCenter
+                        text: row.label
+                        elide: Text.ElideRight
+                        color: row.ink
+                        font.family: row.family || Kirigami.Theme.defaultFont.family
+                        font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                    }
+                    QQC2.Label {
+                        visible: row.sample.length > 0
+                        Layout.fillHeight: true
+                        verticalAlignment: Text.AlignVCenter
+                        Layout.maximumWidth: Kirigami.Units.gridUnit * 6
+                        text: row.sample
+                        elide: Text.ElideRight
+                        color: row.ink
+                        opacity: 0.75
+                        font.family: row.sampleFamily || Kirigami.Theme.defaultFont.family
+                        font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                    }
+                }
                 onClicked: combo.pick(index)
             }
         }

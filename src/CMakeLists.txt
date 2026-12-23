@@ -82,6 +82,7 @@ qt_add_qml_module(dormer
         ${DORMER_CORE_SOURCES}
         ui/textbridge.cpp ui/textbridge.h
         ui/textformatter.cpp ui/textformatter.h
+        ui/fontcatalog.cpp ui/fontcatalog.h
         ui/pagepattern.cpp ui/pagepattern.h
         ui/inkcanvas.cpp ui/inkcanvas.h
         ui/penicon.cpp ui/penicon.h

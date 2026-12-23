@@ -9,6 +9,9 @@
 #include <QQmlEngine>
 #include "styledtext.h"
 #include "textformatter.h"
+#include "fontcatalog.h"
+#include <QElapsedTimer>
+#include <QFontDatabase>
 
 using namespace Qt::StringLiterals;
 
@@ -78,6 +81,43 @@ private Q_SLOTS:
         QCOMPARE(tf.stepFontSize(8, -1), 7.0);
         QCOMPARE(tf.stepFontSize(1, -1), 1.0);
         QCOMPARE(tf.fontSizes().size(), 17);
+    }
+
+    // the font list: script fonts that copy (or lack) Latin letters go to the second group
+    void catalog()
+    {
+        FontCatalog cat;
+        QElapsedTimer t;
+        t.start();
+        const QVariantList all = cat.fonts();
+        const qint64 ms = t.elapsed();
+        QVERIFY(!all.isEmpty());
+        QHash<QString, QVariantMap> by;
+        int other = 0;
+        for (const QVariant &v : all) {
+            const QVariantMap m = v.toMap();
+            by[m.value(u"family"_s).toString()] = m;
+            other += m.value(u"group"_s) == u"other"_s;
+        }
+        qInfo("%lld fonts, %d in the second group, %lld ms", qsizetype(all.size()), other, ms);
+        if (qEnvironmentVariableIsSet("DORMER_FONT_DUMP"))
+            for (const QVariant &v : all) {
+                const QVariantMap m = v.toMap();
+                qInfo("%s | %s | latin %d | %s", qPrintable(m.value(u"group"_s).toString()), qPrintable(m.value(u"family"_s).toString()),
+                      m.value(u"ownLatin"_s).toBool(), qPrintable(m.value(u"sample"_s).toString()));
+            }
+        const QStringList fams = QFontDatabase::families();
+        if (fams.contains(u"Noto Sans"_s)) {
+            QCOMPARE(by[u"Noto Sans"_s].value(u"group"_s).toString(), u"main"_s);
+            QVERIFY(by[u"Noto Sans"_s].value(u"ownLatin"_s).toBool());
+        }
+        if (fams.contains(u"Noto Sans Arabic"_s)) {
+            QCOMPARE(by[u"Noto Sans Arabic"_s].value(u"group"_s).toString(), u"other"_s);
+            QVERIFY(!by[u"Noto Sans Arabic"_s].value(u"sample"_s).toString().isEmpty());
+        }
+        if (fams.contains(u"DejaVu Serif"_s))
+            QCOMPARE(by[u"DejaVu Serif"_s].value(u"group"_s).toString(), u"main"_s);
+        QVERIFY(cat.fonts().size() == all.size()); // cached
     }
 
     void stepRunsSeparately()

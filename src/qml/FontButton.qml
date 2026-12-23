@@ -1,7 +1,9 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ribbon font box, like OneNote's: shows the font at the caret (blank when the selection mixes fonts). Type a name
-// (it completes as you type) and press Enter, or open the list: the default font, recently used fonts, then every
-// installed font, each drawn in itself. Picking the default font stores nothing, so the text follows the app's font.
+// (it completes as you type) and press Enter, or open the list: the default font, recently used fonts, all fonts
+// (each name drawn in itself), then fonts for other languages and symbols, named in the UI font with a sample in their
+// own script beside them (FontCatalog), since their names would otherwise all look alike. Picking the default font
+// stores nothing, so the text follows the app's font.
 import QtQuick
 import Dormer
 import QtQuick.Layouts
@@ -17,14 +19,16 @@ RibbonCombo {
     tip: i18n("Font")
     iconSource: Icons.get("preferences-desktop-font")
     value: family
-    // the name is drawn in its own font (OneNote-like); while typing, in the font it completes to, if installed
-    fieldFamily: typing ? (installed.indexOf(typedFont) >= 0 ? typedFont : "") : family
+    // the name is drawn in its own font (OneNote-like) when that font has Latin letters; while typing, in the font
+    // it completes to
+    readonly property string shownFont: typing ? typedFont : family
+    fieldFamily: drawable(shownFont) ? shownFont : ""
     property string typedFont: ""
     onTypingChanged: typedFont = ""
     implicitWidth: Kirigami.Units.gridUnit * 10
     Layout.preferredWidth: implicitWidth
     Layout.rightMargin: Kirigami.Units.smallSpacing
-    popupWidth: Kirigami.Units.gridUnit * 16
+    popupWidth: Kirigami.Units.gridUnit * 18
     popupRows: 18
     showSections: true
 
@@ -34,6 +38,27 @@ RibbonCombo {
         property var recentFonts: []
     }
     readonly property var installed: Qt.fontFamilies()
+    // family -> { group, ownLatin, sample }, filled the first time the list opens or a name is typed
+    property var catalog: ({})
+    function loadCatalog() {
+        if (Object.keys(catalog).length > 0)
+            return
+        let c = {}
+        for (const f of FontCatalog.fonts())
+            c[f.family] = f
+        catalog = c
+    }
+    function drawable(f) {
+        if (!f || installed.indexOf(f) < 0)
+            return false
+        const c = catalog[f]
+        return c === undefined || c.ownLatin
+    }
+    function row(f, section) {
+        const c = catalog[f]
+        const own = c === undefined || c.ownLatin
+        return { label: f, family: own ? f : "", section: section, sample: c ? c.sample : "", sampleFamily: f }
+    }
     function remember(f) {
         if (!f || f === defaultFamily)
             return
@@ -51,19 +76,25 @@ RibbonCombo {
 
     model: ListModel { id: rows }
     beforeOpen: function() {
+        loadCatalog()
         rows.clear()
-        rows.append({ label: defaultFamily, family: defaultFamily, section: i18n("Default Font") })
+        rows.append(row(defaultFamily, i18n("Default Font")))
         for (const f of prefs.recentFonts)
-            rows.append({ label: f, family: f, section: i18n("Recently Used Fonts") })
+            rows.append(row(f, i18n("Recently Used Fonts")))
         searchFrom = rows.count
-        for (const f of installed)
-            rows.append({ label: f, family: f, section: i18n("All Fonts") })
+        const all = FontCatalog.fonts()
+        for (const f of all)
+            if (f.group === "main")
+                rows.append(row(f.family, i18n("All Fonts")))
+        for (const f of all)
+            if (f.group !== "main")
+                rows.append(row(f.family, i18n("Other Languages and Symbols")))
     }
     currentRow: function() {
         if (!family)
             return -1
         for (let i = searchFrom; i < rows.count; ++i)
-            if (rows.get(i).family === family)
+            if (rows.get(i).label === family)
                 return i
         return family === defaultFamily ? 0 : -1
     }
@@ -71,7 +102,7 @@ RibbonCombo {
         const l = t.toLowerCase()
         return [defaultFamily].concat(prefs.recentFonts, installed).find(f => f.toLowerCase().startsWith(l)) || ""
     }
-    onEdited: (t) => typedFont = canonical(t)
+    onEdited: (t) => { loadCatalog(); typedFont = canonical(t) }
     onEntered: (t) => choose(canonical(t))
-    onChosen: (row) => choose(rows.get(row).family)
+    onChosen: (r) => choose(rows.get(r).label)
 }
