@@ -177,6 +177,7 @@ FormCard.FormCardPage {
             description: i18n("For text without a font of its own")
             trailing: FontButton {
                 objectName: "settingsFont"
+                showOther: page.s.showOtherFonts
                 family: page.app.noteFamily
                 onPicked: (f) => page.s.textFamily = f   // "" = the system font
             }
@@ -190,6 +191,13 @@ FormCard.FormCardPage {
                 size: page.app.noteSize
                 onPicked: (sz) => page.s.textSize = Math.abs(sz - Kirigami.Theme.defaultFont.pointSize) < 0.01 ? 0 : sz
             }
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormSwitchDelegate {
+            text: i18n("List fonts for other languages and symbols")
+            description: i18n("Arabic, Chinese, Thai… and symbol fonts at the end of the font list. Typing a font's full name still finds it.")
+            checked: page.s.showOtherFonts
+            onToggled: page.s.showOtherFonts = checked
         }
         FormCard.FormDelegateSeparator {}
         FormCard.FormTextDelegate {

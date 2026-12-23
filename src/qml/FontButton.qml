@@ -15,6 +15,7 @@ RibbonCombo {
     property string family: ""          // in use at the caret / over the selection; "" = several
     property string defaultFamily: Kirigami.Theme.defaultFont.family
     signal picked(string family)        // "" = the default font
+    property bool showOther: true       // list fonts for other languages and symbols (Settings ▸ Text)
 
     tip: i18n("Font")
     iconSource: Icons.get("preferences-desktop-font")
@@ -86,9 +87,10 @@ RibbonCombo {
         for (const f of all)
             if (f.group === "main")
                 rows.append(row(f.family, i18n("All Fonts")))
-        for (const f of all)
-            if (f.group !== "main")
-                rows.append(row(f.family, i18n("Other Languages and Symbols")))
+        if (showOther)
+            for (const f of all)
+                if (f.group !== "main")
+                    rows.append(row(f.family, i18n("Other Languages and Symbols")))
     }
     currentRow: function() {
         if (!family)
@@ -98,9 +100,12 @@ RibbonCombo {
                 return i
         return family === defaultFamily ? 0 : -1
     }
+    // completes over the fonts the list shows (a hidden font is still taken when its whole name is typed)
     complete: function(t) {
         const l = t.toLowerCase()
-        return [defaultFamily].concat(prefs.recentFonts, installed).find(f => f.toLowerCase().startsWith(l)) || ""
+        loadCatalog()
+        const listed = installed.filter(f => showOther || !catalog[f] || catalog[f].group === "main")
+        return [defaultFamily].concat(prefs.recentFonts, listed).find(f => f.toLowerCase().startsWith(l)) || ""
     }
     onEdited: (t) => { loadCatalog(); typedFont = canonical(t) }
     onEntered: (t) => choose(canonical(t))

@@ -692,6 +692,7 @@ QQC2.ToolBar {
                     family: bar.fontShown ? bar.fontShown.family : defaultFamily
                     defaultFamily: bar.fontShown ? bar.fontShown.defaultFamily
                                                  : bar.canvas && bar.canvas.app ? bar.canvas.app.noteFamily : Kirigami.Theme.defaultFont.family
+                    showOther: bar.canvas && bar.canvas.app ? bar.canvas.app.appSettings.showOtherFonts : true
                     onPicked: (f) => bar.styleText("family", f)
                     onDone: bar.backToText()
                 }

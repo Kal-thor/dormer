@@ -187,6 +187,8 @@ Kirigami.ApplicationWindow {
         // the font and size of text that has none of its own (text boxes, tables); "" / 0 = the system's
         property string textFamily: ""
         property real textSize: 0
+        // the font list's second group (fonts for other scripts, symbols); typing a name still finds them
+        property bool showOtherFonts: true
     }
     readonly property string noteFamily: settings.textFamily || Kirigami.Theme.defaultFont.family
     readonly property real noteSize: settings.textSize > 0 ? settings.textSize : Kirigami.Theme.defaultFont.pointSize
