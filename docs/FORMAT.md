@@ -84,6 +84,8 @@ the sorted order into `pages`, so readers that ignore `sort` see the same order.
 ```
 - `background` (optional) is the page's own look: `{"pattern": "plain|ruled|grid|dots", "spacing": 28,
   "paper": "theme|paper|white|night|custom", "paperColor": "#rrggbb"}`. If it's missing, the app default applies.
+- `titleStyle` (optional) is the title's own font: `{"family": "Noto Serif", "size": 24}` (either key optional; size in
+  points). Without it the title uses the app's title font (a reader setting, not stored).
 - `daily` (optional) marks a daily note: its date, `"yyyy-MM-dd"`. The title is free; the date is what finds the note.
 - `trash` (only on pages inside `_trash/`) is `{"from": "<section folder>", "at": "<iso time>"}` and is used by restore.
   `notebook.json` and `section.json` get `trash: {at}` when they are trashed.

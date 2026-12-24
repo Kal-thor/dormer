@@ -189,9 +189,15 @@ Kirigami.ApplicationWindow {
         property real textSize: 0
         // the font list's second group (fonts for other scripts, symbols); typing a name still finds them
         property bool showOtherFonts: true
+        // page titles without a font of their own: "" = the default font above, 0 = 1.9 × the system size
+        property string titleFontFamily: ""
+        property real titleFontSize: 0
     }
     readonly property string noteFamily: settings.textFamily || Kirigami.Theme.defaultFont.family
     readonly property real noteSize: settings.textSize > 0 ? settings.textSize : Kirigami.Theme.defaultFont.pointSize
+    readonly property string titleFamily: settings.titleFontFamily || noteFamily
+    readonly property real defaultTitleSize: Math.round(Kirigami.Theme.defaultFont.pointSize * 1.9)
+    readonly property real titleSize: settings.titleFontSize > 0 ? settings.titleFontSize : defaultTitleSize
 
     Library {
         id: lib

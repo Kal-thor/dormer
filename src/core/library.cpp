@@ -1731,6 +1731,8 @@ QModelIndex Library::createFromTemplate(const QModelIndex &parent, const QString
     QJsonObject keys = extra;
     if (made.contains(u"background"_s))
         keys.insert(u"background"_s, made.value(u"background"_s));
+    if (made.contains(u"titleStyle"_s))
+        keys.insert(u"titleStyle"_s, made.value(u"titleStyle"_s));
     const QModelIndex idx = createPageWith(parent, made.value(u"title"_s).toString(), made.value(u"objects"_s).toArray(), keys);
     if (idx.isValid() && !file.isEmpty()) {
         const QString path = nodeAt(idx)->path;
@@ -1774,6 +1776,8 @@ QString Library::saveAsTemplate(const QString &pagePath, const QString &name, co
     tpl.insert(u"objects"_s, page.value(u"objects"_s).toArray());
     if (page.contains(u"background"_s))
         tpl.insert(u"background"_s, page.value(u"background"_s));
+    if (page.contains(u"titleStyle"_s))
+        tpl.insert(u"titleStyle"_s, page.value(u"titleStyle"_s));
     tpl.insert(u"template"_s, QJsonObject{{u"name"_s, display}});
     const QString file = dir.filePath(Storage::pageFileName(display, id));
     QString err;

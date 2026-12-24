@@ -960,6 +960,25 @@ Item {
         onActivated: canvas.gotoMatch(-1)
     }
 
+    // the title's font: the page's own (document.titleStyle), else Settings ▸ Text's title font
+    readonly property string defaultTitleFamily: app ? app.titleFamily : Kirigami.Theme.defaultFont.family
+    readonly property real defaultTitleSize: app ? app.titleSize : Math.round(Kirigami.Theme.defaultFont.pointSize * 1.9)
+    readonly property string titleFamily: (document && document.titleStyle.family) || defaultTitleFamily
+    readonly property real titleSize: document && document.titleStyle.size > 0 ? document.titleStyle.size : defaultTitleSize
+    readonly property alias titleField: titleInput
+    // prop "family" / "size"; "" / 0 goes back to the default
+    function setTitleStyle(prop, value) {
+        let s = Object.assign({}, document.titleStyle)
+        if (value)
+            s[prop] = value
+        else
+            delete s[prop]
+        document.titleStyle = s
+    }
+    function stepTitleSize(dir) {
+        const next = TextFormatter.stepFontSize(titleSize, dir)
+        setTitleStyle("size", Math.abs(next - defaultTitleSize) < 0.01 ? 0 : next)
+    }
     function focusTitle() {
         titleInput.forceActiveFocus()
         titleInput.selectAll()
@@ -1553,7 +1572,8 @@ Item {
                     renderType: canvas.pageTextRender
                     Layout.fillWidth: true
                     text: canvas.document.title
-                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.9
+                    font.family: canvas.titleFamily
+                    font.pointSize: canvas.titleSize
                     color: Kirigami.Theme.textColor
                     selectionColor: Kirigami.Theme.highlightColor
                     selectedTextColor: Kirigami.Theme.highlightedTextColor
@@ -1562,6 +1582,24 @@ Item {
                     onTextEdited: canvas.document.title = text
                     Keys.onReturnPressed: pageArea.forceActiveFocus()
                     Keys.onEnterPressed: pageArea.forceActiveFocus()
+                    Keys.onEscapePressed: (event) => { event.accepted = formatBar.closeLists() }
+                    // Ctrl+Shift+> / < : the title one size up or down (as in text boxes; not Settings)
+                    Keys.onShortcutOverride: (event) => {
+                        if ((event.modifiers & Qt.ControlModifier) && (event.modifiers & Qt.ShiftModifier)
+                                && [Qt.Key_Less, Qt.Key_Greater, Qt.Key_Comma, Qt.Key_Period].indexOf(event.key) >= 0)
+                            event.accepted = true
+                    }
+                    Keys.onPressed: (event) => {
+                        if (!(event.modifiers & Qt.ControlModifier) || !(event.modifiers & Qt.ShiftModifier) || canvas.readOnly)
+                            return
+                        if (event.key === Qt.Key_Greater || event.key === Qt.Key_Period) {
+                            canvas.stepTitleSize(1)
+                            event.accepted = true
+                        } else if (event.key === Qt.Key_Less || event.key === Qt.Key_Comma) {
+                            canvas.stepTitleSize(-1)
+                            event.accepted = true
+                        }
+                    }
 
                     QQC2.Label {
                         anchors.fill: parent

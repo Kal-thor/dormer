@@ -129,6 +129,7 @@ void PageDocument::load()
     Q_EMIT strokesChanged();
     Q_EMIT titleChanged();
     Q_EMIT backgroundChanged();
+    Q_EMIT titleStyleChanged();
     setMissing(false);
     if (m_loaded && !m_readOnly) {
         rememberBase();
@@ -139,6 +140,28 @@ void PageDocument::load()
     }
     watchFiles();
     Q_EMIT loadedChanged();
+}
+
+QVariantMap PageDocument::titleStyle() const
+{
+    return m_raw.value(u"titleStyle"_s).toObject().toVariantMap();
+}
+
+void PageDocument::setTitleStyle(const QVariantMap &style)
+{
+    QVariantMap s;
+    if (!style.value(u"family"_s).toString().isEmpty())
+        s.insert(u"family"_s, style.value(u"family"_s).toString());
+    if (style.value(u"size"_s).toDouble() > 0)
+        s.insert(u"size"_s, style.value(u"size"_s).toDouble());
+    if (!m_loaded || m_readOnly || s == titleStyle())
+        return;
+    if (s.isEmpty())
+        m_raw.remove(u"titleStyle"_s);
+    else
+        m_raw.insert(u"titleStyle"_s, QJsonObject::fromVariantMap(s));
+    Q_EMIT titleStyleChanged();
+    markDirty();
 }
 
 QVariantMap PageDocument::background() const
@@ -2111,6 +2134,12 @@ bool PageDocument::restoreVersion(const QString &snapshotFile)
     else
         m_raw.remove(u"background"_s);
     Q_EMIT backgroundChanged();
+    const QJsonValue ts = page.value(u"titleStyle"_s);
+    if (ts.isObject())
+        m_raw.insert(u"titleStyle"_s, ts);
+    else
+        m_raw.remove(u"titleStyle"_s);
+    Q_EMIT titleStyleChanged();
     m_title = page.value(u"title"_s).toString(m_title);
     Q_EMIT titleChanged();
     updateExtent();
@@ -2471,6 +2500,7 @@ void PageDocument::applyJson(const QJsonObject &page, const QJsonArray &ink)
         Q_EMIT titleChanged();
     }
     Q_EMIT backgroundChanged();
+    Q_EMIT titleStyleChanged();
     updateExtent();
 }
 

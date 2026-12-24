@@ -172,6 +172,8 @@ QJsonObject Templates::instantiate(const QJsonObject &tpl, Context ctx)
     QJsonObject out{{u"title"_s, title}, {u"objects"_s, objects}};
     if (tpl.contains(u"background"_s))
         out.insert(u"background"_s, tpl.value(u"background"_s));
+    if (tpl.contains(u"titleStyle"_s))
+        out.insert(u"titleStyle"_s, tpl.value(u"titleStyle"_s));
     return out;
 }
 

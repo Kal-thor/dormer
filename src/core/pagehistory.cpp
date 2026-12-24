@@ -30,6 +30,7 @@ QByteArray contentKey(const QJsonObject &page, const QJsonArray &ink)
     k.insert(u"title"_s, page.value(u"title"_s));
     k.insert(u"objects"_s, page.value(u"objects"_s));
     k.insert(u"background"_s, page.value(u"background"_s));
+    k.insert(u"titleStyle"_s, page.value(u"titleStyle"_s));
     k.insert(u"ink"_s, ink);
     return QJsonDocument(k).toJson(QJsonDocument::Compact);
 }

@@ -193,6 +193,27 @@ FormCard.FormCardPage {
             }
         }
         FormCard.FormDelegateSeparator {}
+        FormCard.FormTextDelegate {
+            text: i18n("Page title font")
+            description: i18n("A page can still have its own: click its title, then use the font boxes")
+            trailing: FontButton {
+                objectName: "settingsTitleFont"
+                showOther: page.s.showOtherFonts
+                family: page.app.titleFamily
+                defaultFamily: page.app.noteFamily       // the default font: titles follow it
+                onPicked: (f) => page.s.titleFontFamily = f
+            }
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormTextDelegate {
+            text: i18n("Page title size")
+            trailing: SizeButton {
+                objectName: "settingsTitleFontSize"
+                size: page.app.titleSize
+                onPicked: (sz) => page.s.titleFontSize = Math.abs(sz - page.app.defaultTitleSize) < 0.01 ? 0 : sz
+            }
+        }
+        FormCard.FormDelegateSeparator {}
         FormCard.FormSwitchDelegate {
             text: i18n("List fonts for other languages and symbols")
             description: i18n("Arabic, Chinese, Thai… and symbol fonts at the end of the font list. Typing a font's full name still finds it.")
@@ -207,10 +228,10 @@ FormCard.FormCardPage {
             description: i18n("Text you've given its own font or size keeps it. Applies on this device.")
         }
         FormCard.FormButtonDelegate {
-            visible: page.s.textFamily !== "" || page.s.textSize > 0
+            visible: page.s.textFamily !== "" || page.s.textSize > 0 || page.s.titleFontFamily !== "" || page.s.titleFontSize > 0
             text: i18n("Use the System Font")
             description: Kirigami.Theme.defaultFont.family + ", " + Kirigami.Theme.defaultFont.pointSize + " pt"
-            onClicked: { page.s.textFamily = ""; page.s.textSize = 0 }
+            onClicked: { page.s.textFamily = ""; page.s.textSize = 0; page.s.titleFontFamily = ""; page.s.titleFontSize = 0 }
         }
     }
 

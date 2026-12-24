@@ -39,6 +39,8 @@ class PageDocument : public QAbstractListModel
     Q_PROPERTY(int autosaveDelay READ autosaveDelay WRITE setAutosaveDelay NOTIFY autosaveDelayChanged)
     // Per-page look: {pattern, spacing, paper, paperColor}. Empty = use the app default.
     Q_PROPERTY(QVariantMap background READ background WRITE setBackground NOTIFY backgroundChanged)
+    // the title's own font: {family, size (points)}, either optional; empty = Settings ▸ Text's title font
+    Q_PROPERTY(QVariantMap titleStyle READ titleStyle WRITE setTitleStyle NOTIFY titleStyleChanged)
     Q_PROPERTY(bool canUndo READ canUndo NOTIFY undoStateChanged)
     Q_PROPERTY(bool canRedo READ canRedo NOTIFY undoStateChanged)
     // Read-only documents (history previews) never save.
@@ -108,6 +110,8 @@ public:
     int autosaveDelay() const { return m_timer.interval(); }
     QVariantMap background() const;
     void setBackground(const QVariantMap &background);
+    QVariantMap titleStyle() const;
+    void setTitleStyle(const QVariantMap &style);
     void setAutosaveDelay(int ms);
 
     int rowCount(const QModelIndex &parent = {}) const override;
@@ -296,6 +300,7 @@ Q_SIGNALS:
     void autosaveDelayChanged();
     void undoStateChanged();
     void backgroundChanged();
+    void titleStyleChanged();
     void strokesChanged();
     void readOnlyChanged();
     void historyChanged();

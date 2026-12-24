@@ -19,7 +19,24 @@ QQC2.ToolBar {
     readonly property var fontNow: editing ? (edit.cursorPosition, edit.text, edit.selectionStart, edit.selectionEnd, box.pending, box.fontState()) : null
     property var lastFont: null
     onFontNowChanged: if (fontNow) lastFont = fontNow
-    readonly property var fontShown: box && lastFont ? lastFont : null
+    // the page title takes the font boxes too (its own font and size, stored with the page)
+    readonly property var titleField: canvas ? canvas.titleField : null
+    readonly property bool titleEditing: titleField !== null && titleField !== undefined && titleField.activeFocus
+    // what the font boxes style: "box" (a text box) or "title"; kept while the boxes have the focus
+    property string fontTarget: "box"
+    onEditingChanged: if (editing) fontTarget = "box"
+    onTitleEditingChanged: if (titleEditing) fontTarget = "title"
+    readonly property bool fontForTitle: fontTarget === "title" && canvas !== null && (titleEditing || fontBoxBusy)
+    readonly property var fontShown: fontForTitle
+        ? { family: canvas.titleFamily, size: canvas.titleSize, defaultFamily: canvas.defaultTitleFamily, defaultSize: canvas.defaultTitleSize }
+        : box && lastFont ? lastFont : null
+    function styleFont(prop, value) {
+        if (fontForTitle) {
+            canvas.setTitleStyle(prop, value)
+            backToText() // (text boxes take the focus back in styleText)
+        } else
+            styleText(prop, value)
+    }
     // a font box has (or is about to take) the focus: the text box it styles stays, even while empty
     readonly property bool fontBoxBusy: fontCombo.typing || fontCombo.armed || sizeCombo.typing || sizeCombo.armed
     onFontBoxBusyChanged: if (!fontBoxBusy && box && box.dropIfEmpty) box.dropIfEmpty()
@@ -34,7 +51,9 @@ QQC2.ToolBar {
         return false
     }
     function backToText() {
-        if (box)
+        if (fontTarget === "title" && titleField)
+            titleField.forceActiveFocus()
+        else if (box)
             box.editor.forceActiveFocus()
     }
     readonly property int heading: editing ? (edit.cursorPosition, TextFormatter.headingAt(edit.textDocument, edit.cursorPosition)) : 0
@@ -688,22 +707,22 @@ QQC2.ToolBar {
                 FontButton {
                     id: fontCombo
                     objectName: "ribbonFont"
-                    active: bar.editing
+                    active: bar.editing || bar.titleEditing || bar.fontBoxBusy
                     family: bar.fontShown ? bar.fontShown.family : defaultFamily
                     defaultFamily: bar.fontShown ? bar.fontShown.defaultFamily
                                                  : bar.canvas && bar.canvas.app ? bar.canvas.app.noteFamily : Kirigami.Theme.defaultFont.family
                     showOther: bar.canvas && bar.canvas.app ? bar.canvas.app.appSettings.showOtherFonts : true
-                    onPicked: (f) => bar.styleText("family", f)
+                    onPicked: (f) => bar.styleFont("family", f)
                     onDone: bar.backToText()
                 }
                 SizeButton {
                     id: sizeCombo
                     objectName: "ribbonFontSize"
-                    active: bar.editing
+                    active: bar.editing || bar.titleEditing || bar.fontBoxBusy
                     size: bar.fontShown ? bar.fontShown.size
                                         : bar.canvas && bar.canvas.app ? bar.canvas.app.noteSize : Kirigami.Theme.defaultFont.pointSize
                     // the size the text has anyway (body or heading) is cleared rather than stored
-                    onPicked: (s) => bar.styleText("size", bar.fontShown && Math.abs(s - bar.fontShown.defaultSize) < 0.01 ? 0 : s)
+                    onPicked: (s) => bar.styleFont("size", bar.fontShown && Math.abs(s - bar.fontShown.defaultSize) < 0.01 ? 0 : s)
                     onDone: bar.backToText()
                 }
                 FmtButton {
