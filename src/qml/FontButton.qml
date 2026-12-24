@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 // Ribbon font box, like OneNote's: shows the font at the caret (blank when the selection mixes fonts). Type a name
-// (it completes as you type) and press Enter, or open the list: the default font, recently used fonts, all fonts
+// (it completes as you type) and press Enter, or open the list: the default font, favourites (the star on a row),
+// recently used fonts, all fonts
 // (each name drawn in itself), then fonts for other languages and symbols, named in the UI font with a sample in their
 // own script beside them (FontCatalog), since their names would otherwise all look alike. Picking the default font
 // stores nothing, so the text follows the app's font.
@@ -16,6 +17,7 @@ RibbonCombo {
     property string defaultFamily: Kirigami.Theme.defaultFont.family
     signal picked(string family)        // "" = the default font
     property bool showOther: true       // list fonts for other languages and symbols (Settings ▸ Text)
+    starrable: true
 
     tip: i18n("Font")
     iconSource: Icons.get("preferences-desktop-font")
@@ -36,7 +38,24 @@ RibbonCombo {
     Settings {
         id: prefs
         category: "TextStyle"
-        property var recentFonts: []
+        // recentFonts, favoriteFonts (starred in the list, kept at its top in the order starred): read and written
+        // through value() / setValue(), fresh each time, since the ribbon's and Settings' font boxes each have
+        // their own Settings object
+    }
+    // kept as JSON text: a JS array handed to setValue() is saved as an unreadable QJSValue
+    function stored(key) {
+        const v = prefs.value(key, "")
+        if (!v)
+            return []
+        if (typeof v === "string") {
+            if (v.startsWith("["))
+                try { return JSON.parse(v).map(String) } catch (e) { return [] }
+            return [v]
+        }
+        try { return Array.from(v).map(String) } catch (e) { return [] } // the older string-list form
+    }
+    function store(key, list) {
+        prefs.setValue(key, JSON.stringify(list))
     }
     readonly property var installed: Qt.fontFamilies()
     // family -> { group, ownLatin, sample }, filled the first time the list opens or a name is typed
@@ -58,12 +77,40 @@ RibbonCombo {
     function row(f, section) {
         const c = catalog[f]
         const own = c === undefined || c.ownLatin
-        return { label: f, family: own ? f : "", section: section, sample: c ? c.sample : "", sampleFamily: f }
+        return { label: f, family: own ? f : "", section: section, sample: c ? c.sample : "", sampleFamily: f,
+                 starred: favorites.indexOf(f) >= 0 }
     }
     function remember(f) {
         if (!f || f === defaultFamily)
             return
-        prefs.recentFonts = [f].concat(prefs.recentFonts.filter(x => x !== f)).slice(0, 6)
+        store("recentFonts", [f].concat(stored("recentFonts").filter(x => x !== f)).slice(0, 6))
+    }
+    property var favorites: []
+    // star / unstar the font on a row: the Favourite Fonts group at the top gains or loses it while the list stays open
+    onStarToggled: (r) => {
+        const f = rows.get(r).label
+        const on = favorites.indexOf(f) < 0
+        favorites = on ? favorites.concat([f]) : favorites.filter(x => x !== f)
+        store("favoriteFonts", favorites)
+        for (let i = 0; i < rows.count; ++i)
+            if (rows.get(i).label === f)
+                rows.setProperty(i, "starred", on)
+        const favSection = i18n("Favourite Fonts")
+        if (on) {
+            let at = 1
+            while (at < rows.count && rows.get(at).section === favSection)
+                ++at
+            insertRow(at, row(f, favSection))
+            searchFrom += 1
+        } else {
+            for (let i = 0; i < rows.count; ++i) {
+                if (rows.get(i).section === favSection && rows.get(i).label === f) {
+                    removeRow(i)
+                    searchFrom -= 1
+                    break
+                }
+            }
+        }
     }
     function choose(f) {
         remember(f)
@@ -78,9 +125,12 @@ RibbonCombo {
     model: ListModel { id: rows }
     beforeOpen: function() {
         loadCatalog()
+        favorites = stored("favoriteFonts")
         rows.clear()
         rows.append(row(defaultFamily, i18n("Default Font")))
-        for (const f of prefs.recentFonts)
+        for (const f of favorites)
+            rows.append(row(f, i18n("Favourite Fonts")))
+        for (const f of stored("recentFonts"))
             rows.append(row(f, i18n("Recently Used Fonts")))
         searchFrom = rows.count
         const all = FontCatalog.fonts()
@@ -105,7 +155,8 @@ RibbonCombo {
         const l = t.toLowerCase()
         loadCatalog()
         const listed = installed.filter(f => showOther || !catalog[f] || catalog[f].group === "main")
-        return [defaultFamily].concat(prefs.recentFonts, listed).find(f => f.toLowerCase().startsWith(l)) || ""
+        return [defaultFamily].concat(stored("favoriteFonts"), stored("recentFonts"), listed)
+                .find(f => f.toLowerCase().startsWith(l)) || ""
     }
     onEdited: (t) => { loadCatalog(); typedFont = canonical(t) }
     onEntered: (t) => choose(canonical(t))

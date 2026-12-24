@@ -13,7 +13,7 @@ QQC2.Control {
     id: combo
     property string value: ""            // shown while the field isn't being typed in
     property bool active: true
-    property alias model: list.model     // ListModel of { label, family, section, sample, sampleFamily }
+    property alias model: list.model     // ListModel of { label, family, section, sample, sampleFamily, starred }
     property bool showSections: false
     property real popupWidth: width
     property int popupRows: 14
@@ -28,6 +28,27 @@ QQC2.Control {
     signal chosen(int row)               // clicked in the list
     signal done()                        // nothing to apply: back to the text box
     signal edited(string text)           // the field's text changed while typing (after completion)
+    property bool starrable: false       // rows get a star (role `starred`) that emits starToggled, without picking
+    signal starToggled(int row)
+    // add / take away a row above the ones in view without the list jumping (the list stays open)
+    function insertRow(row, data) {
+        const top = list.indexAt(0, list.contentY + 1)
+        list.model.insert(row, data)
+        if (list.currentIndex >= row)
+            list.currentIndex += 1
+        if (popup.visible && top >= 0 && row <= top)
+            list.contentY += Kirigami.Units.gridUnit * 1.6
+    }
+    function removeRow(row) {
+        const top = list.indexAt(0, list.contentY + 1)
+        list.model.remove(row)
+        if (list.currentIndex > row)
+            list.currentIndex -= 1
+        else if (list.currentIndex === row)
+            list.currentIndex = -1
+        if (popup.visible && row < top)
+            list.contentY -= Kirigami.Units.gridUnit * 1.6
+    }
 
     // the command palette lists ribbon buttons (checkable + clicked + icon); running this one opens the list
     readonly property bool checkable: false
@@ -239,6 +260,7 @@ QQC2.Control {
                 required property string family       // the label is drawn in it ("" = the UI font)
                 required property string sample       // shown on the right, in sampleFamily (a script or symbols)
                 required property string sampleFamily
+                required property bool starred
                 width: ListView.view.width - (vbar.visible ? vbar.width : 0)
                 // one row height for every font (some fonts have very tall line spacing)
                 implicitHeight: Kirigami.Units.gridUnit * 1.6
@@ -274,6 +296,29 @@ QQC2.Control {
                         opacity: 0.75
                         font.family: row.sampleFamily || Kirigami.Theme.defaultFont.family
                         font.pointSize: Kirigami.Theme.defaultFont.pointSize
+                    }
+                    // favourite: a filled star stays; an empty one shows while the pointer is on the row
+                    QQC2.ToolButton {
+                        id: star
+                        visible: combo.starrable
+                        Layout.preferredWidth: Kirigami.Units.gridUnit * 1.3
+                        Layout.preferredHeight: Kirigami.Units.gridUnit * 1.3
+                        focusPolicy: Qt.NoFocus
+                        padding: 0
+                        opacity: row.starred || row.hovered || star.hovered ? 1 : 0
+                        contentItem: QQC2.Label {
+                            text: row.starred ? "\u2605" : "\u2606"
+                            horizontalAlignment: Text.AlignHCenter
+                            verticalAlignment: Text.AlignVCenter
+                            font.family: Kirigami.Theme.defaultFont.family
+                            font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.15
+                            color: row.starred ? Kirigami.Theme.neutralTextColor : row.ink
+                        }
+                        Accessible.name: row.starred ? i18n("Remove from Favourites") : i18n("Add to Favourites")
+                        QQC2.ToolTip.text: Accessible.name
+                        QQC2.ToolTip.visible: star.hovered
+                        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                        onClicked: combo.starToggled(row.index)
                     }
                 }
                 onClicked: combo.pick(index)
