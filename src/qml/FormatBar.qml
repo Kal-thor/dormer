@@ -531,7 +531,10 @@ QQC2.ToolBar {
     // a ribbon button with a drop-down arrow (OneNote's "Styles ▾"); with a menu it opens under the button
     component DropBtn: QQC2.ToolButton {
         id: db
-        property string tip: text
+        // not `text`: the desktop style's background would paint it (and the icon) a second time under ours
+        property string label
+        property string tip: label
+        Accessible.name: label
         property var menu: null
         property string iconName
         property bool showText: true
@@ -548,7 +551,7 @@ QQC2.ToolBar {
             }
             QQC2.Label {
                 visible: db.showText && !bar.compact
-                text: db.text
+                text: db.label
                 opacity: db.enabled ? 1 : 0.5
             }
             Kirigami.Icon {
@@ -1134,7 +1137,7 @@ QQC2.ToolBar {
                 DropBtn {
                     objectName: "ribbonLineSpacing"
                     iconName: "format-line-spacing"; showText: false
-                    text: i18n("Paragraph Line Spacing"); tip: i18n("Paragraph line spacing")
+                    label: i18n("Paragraph Line Spacing"); tip: i18n("Paragraph line spacing")
                     enabled: bar.editing || (menu && menu.visible)
                     menu: QQC2.Menu {
                         Repeater {
@@ -1213,7 +1216,7 @@ QQC2.ToolBar {
                 DropBtn {
                     objectName: "ribbonStyles"
                     iconName: "format-styles"
-                    text: i18n("Styles"); tip: i18n("Paragraph styles: headings, normal text (Ctrl+Alt+0 … 3)")
+                    label: i18n("Styles"); tip: i18n("Paragraph styles: headings, normal text (Ctrl+Alt+0 … 3)")
                     enabled: bar.editing || (menu && menu.visible)
                     menu: QQC2.Menu {
                         Repeater {
@@ -1270,7 +1273,7 @@ QQC2.ToolBar {
                 DropBtn {
                     objectName: "ribbonTranscribe"
                     iconName: "transcribe"
-                    text: i18n("Transcribe"); tip: i18n("Transcribe: turn a recording into text on the page")
+                    label: i18n("Transcribe"); tip: i18n("Transcribe: turn a recording into text on the page")
                     enabled: bar.pageOpen && bar.canvas.transcribeAvailable
                     menu: transcribeMenu
                 }
@@ -1282,7 +1285,7 @@ QQC2.ToolBar {
                     id: tableButton
                     objectName: "ribbonTable"
                     iconName: "insert-table"
-                    text: i18n("Table"); tip: i18n("Insert table… (Tab moves between cells)")
+                    label: i18n("Table"); tip: i18n("Insert table… (Tab moves between cells)")
                     enabled: bar.pageOpen
                     onClicked: bar.insertTableRequested(tableButton)
                 }
@@ -1326,7 +1329,7 @@ QQC2.ToolBar {
                 DropBtn {
                     objectName: "ribbonPictures"
                     iconName: "insert-image"
-                    text: i18n("Pictures"); tip: i18n("Insert pictures (or paste with Ctrl+V, or drop files on the page)")
+                    label: i18n("Pictures"); tip: i18n("Insert pictures (or paste with Ctrl+V, or drop files on the page)")
                     enabled: bar.pageOpen
                     menu: QQC2.Menu {
                         QQC2.MenuItem { text: i18n("From File…"); icon.source: Icons.get("document-open"); icon.color: "transparent"; onTriggered: bar.insertImageRequested() }
@@ -1338,7 +1341,7 @@ QQC2.ToolBar {
                 DropBtn {
                     objectName: "ribbonTemplate"
                     iconName: "page-templates"
-                    text: i18n("Page Templates"); tip: i18n("New pages from templates, and daily notes")
+                    label: i18n("Page Templates"); tip: i18n("New pages from templates, and daily notes")
                     menu: QQC2.Menu {
                         QQC2.MenuItem { text: i18n("Page Templates…   (Ctrl+Alt+N)"); icon.source: Icons.get("document-new-from-template"); icon.color: "transparent"; onTriggered: bar.app.newPageFromTemplate(false) }
                         QQC2.MenuItem { text: i18n("Save Current Page as a Template…"); icon.source: Icons.get("document-save-as-template"); icon.color: "transparent"; enabled: bar.pageOpen; onTriggered: bar.app.askSaveTemplate(bar.app.currentPath) }
@@ -1379,14 +1382,14 @@ QQC2.ToolBar {
                     id: symbolButton
                     objectName: "ribbonSymbol"
                     iconName: "insert-symbol"
-                    text: i18n("Symbol"); tip: i18n("Insert a symbol")
+                    label: i18n("Symbol"); tip: i18n("Insert a symbol")
                     enabled: bar.pageOpen
                     onClicked: symbolPopup.open()
                 }
                 DropBtn {
                     objectName: "ribbonEquation"
                     iconName: "insert-equation"
-                    text: i18n("Equation"); tip: i18n("Insert a common equation, or type one with ^ and _ for powers and indexes")
+                    label: i18n("Equation"); tip: i18n("Insert a common equation, or type one with ^ and _ for powers and indexes")
                     enabled: bar.pageOpen
                     menu: QQC2.Menu {
                         Repeater {
@@ -1408,7 +1411,7 @@ QQC2.ToolBar {
                 Sep {}
                 DropBtn {
                     iconName: "transcribe"
-                    text: i18n("Transcribe"); tip: i18n("Transcribe: turn a recording into text on the page")
+                    label: i18n("Transcribe"); tip: i18n("Transcribe: turn a recording into text on the page")
                     enabled: bar.pageOpen && bar.canvas.transcribeAvailable
                     menu: transcribeMenu
                 }
@@ -1539,7 +1542,7 @@ QQC2.ToolBar {
                     id: fmtBgButton
                     objectName: "ribbonFormatBackground"
                     iconName: "format-background"
-                    text: i18n("Format Background"); tip: i18n("Page background: rule lines, page colour")
+                    label: i18n("Format Background"); tip: i18n("Page background: rule lines, page colour")
                     enabled: bar.pageOpen
                     onClicked: bar.pageMenuRequested(fmtBgButton)
                 }
@@ -1549,7 +1552,7 @@ QQC2.ToolBar {
                     objectName: "ribbonShapes"
                     readonly property var current: bar.canvas ? bar.canvas.shapes.find(s => s.key === bar.canvas.shape) || null : null
                     iconName: current ? current.icon : "draw-shapes"; showText: false
-                    text: current ? current.label : i18n("Shapes")
+                    label: current ? current.label : i18n("Shapes")
                     tip: i18n("Shapes: lines, arrows, rectangles, ellipses… drawn with the pen in hand (Shift keeps them square, lines at 15° steps)")
                     checkable: true
                     checked: current !== null
@@ -1628,7 +1631,7 @@ QQC2.ToolBar {
                 DropBtn {
                     objectName: "ribbonPenMode"
                     iconName: "pen-mode"; showText: false
-                    text: i18n("Pen Mode"); tip: i18n("Pen Mode: what a pen or finger does on the page")
+                    label: i18n("Pen Mode"); tip: i18n("Pen Mode: what a pen or finger does on the page")
                     menu: QQC2.Menu {
                         QQC2.MenuItem {
                             text: i18n("Fingers Draw Too")
@@ -1693,7 +1696,7 @@ QQC2.ToolBar {
                 DropBtn {
                     objectName: "ribbonPageVersions"
                     iconName: "page-versions"
-                    text: i18n("Page Versions"); tip: i18n("Older versions of this page (Ctrl+Shift+H)")
+                    label: i18n("Page Versions"); tip: i18n("Older versions of this page (Ctrl+Shift+H)")
                     enabled: bar.document && bar.document.loaded
                     checkable: true
                     checked: bar.app ? bar.app.historyOpen : false
@@ -1721,7 +1724,7 @@ QQC2.ToolBar {
                 DropBtn {
                     objectName: "ribbonRecycleBin"
                     iconName: "notebook-recycle-bin"
-                    text: i18n("Notebook Recycle Bin"); tip: i18n("Deleted pages, sections and notebooks")
+                    label: i18n("Notebook Recycle Bin"); tip: i18n("Deleted pages, sections and notebooks")
                     menu: QQC2.Menu {
                         QQC2.MenuItem { text: i18n("Notebook Recycle Bin…"); icon.source: Icons.get("user-trash"); icon.color: "transparent"; onTriggered: bar.app.openTrash() }
                         QQC2.MenuItem { objectName: "ribbonTidy"; text: i18n("Tidy Notebook…"); icon.source: Icons.get("edit-clear-all"); icon.color: "transparent"; onTriggered: bar.app.askTidy(bar.app.currentNotebookPath) }
@@ -1732,7 +1735,7 @@ QQC2.ToolBar {
                     id: recentButton
                     objectName: "ribbonRecentEdits"
                     iconName: "recent-edits"
-                    text: i18n("Recent Edits"); tip: i18n("Pages changed recently")
+                    label: i18n("Recent Edits"); tip: i18n("Pages changed recently")
                     menu: QQC2.Menu {
                         Repeater {
                             model: [
@@ -1768,7 +1771,7 @@ QQC2.ToolBar {
                 Sep {}
                 DropBtn {
                     iconName: "mark-read"
-                    text: i18n("Mark as Read"); tip: i18n("Mark as Read: not built yet (unread changes from other devices)")
+                    label: i18n("Mark as Read"); tip: i18n("Mark as Read: not built yet (unread changes from other devices)")
                     enabled: false
                 }
                 Btn {
@@ -1823,7 +1826,7 @@ QQC2.ToolBar {
                 DropBtn {
                     objectName: "ribbonTranslate"
                     iconName: "translate"
-                    text: i18n("Translate"); tip: i18n("Translate the selection or the page (opens in your browser)")
+                    label: i18n("Translate"); tip: i18n("Translate the selection or the page (opens in your browser)")
                     enabled: bar.pageOpen
                     menu: QQC2.Menu {
                         QQC2.MenuItem {
@@ -1841,7 +1844,7 @@ QQC2.ToolBar {
                     id: languageButton
                     objectName: "ribbonSpellingLanguage"
                     iconName: "languages"
-                    text: i18n("Language"); tip: {
+                    label: i18n("Language"); tip: {
                         const l = Spelling.languages.find(x => x.code === Spelling.language)
                         return i18n("Proofing language: %1", l ? l.name : Spelling.language)
                     }
@@ -1915,7 +1918,7 @@ QQC2.ToolBar {
                 DropBtn {
                     objectName: "ribbonTabsLayout"
                     iconName: "tabs-layout"
-                    text: i18n("Tabs Layout"); tip: i18n("How notebooks, sections and pages are laid out")
+                    label: i18n("Tabs Layout"); tip: i18n("How notebooks, sections and pages are laid out")
                     menu: QQC2.Menu {
                         Repeater {
                             model: bar.app ? bar.app.layouts : []
@@ -1994,7 +1997,7 @@ QQC2.ToolBar {
                 DropBtn {
                     objectName: "ribbonRuleLines"
                     iconName: "rule-lines"
-                    text: i18n("Rule Lines"); tip: i18n("Rule lines or grid on the page")
+                    label: i18n("Rule Lines"); tip: i18n("Rule lines or grid on the page")
                     enabled: bar.pageOpen
                     menu: QQC2.Menu {
                         Repeater {
@@ -2024,7 +2027,7 @@ QQC2.ToolBar {
                 DropBtn {
                     objectName: "ribbonPageColor"
                     iconName: "page-color"
-                    text: i18n("Page Color"); tip: i18n("The page's paper colour")
+                    label: i18n("Page Color"); tip: i18n("The page's paper colour")
                     enabled: bar.pageOpen
                     menu: QQC2.Menu {
                         Repeater {
