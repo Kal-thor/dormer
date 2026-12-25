@@ -57,6 +57,8 @@ InkCanvas::InkCanvas(QQuickItem *parent)
     m_holdTimer.setSingleShot(true);
     m_holdTimer.setInterval(550);
     connect(&m_holdTimer, &QTimer::timeout, this, &InkCanvas::holdTimeout);
+    m_replayTimer.setInterval(16);
+    connect(&m_replayTimer, &QTimer::timeout, this, &InkCanvas::replayTick);
     updateInput();
 }
 
@@ -64,6 +66,7 @@ void InkCanvas::setDocument(PageDocument *doc)
 {
     if (m_doc == doc)
         return;
+    stopReplay();
     if (m_doc)
         disconnect(m_doc, nullptr, this, nullptr);
     m_doc = doc;
@@ -71,6 +74,7 @@ void InkCanvas::setDocument(PageDocument *doc)
     ++m_tilesGeneration;
     if (m_doc)
         connect(m_doc, &PageDocument::strokesChanged, this, [this] {
+            stopReplay(); // undo or a sync changed the ink under the replay
             // undo, sync or erase can remove selected strokes: keep only the ones still there
             QStringList keep;
             for (const auto &s : m_doc->strokes())
@@ -186,6 +190,10 @@ void InkCanvas::paintOverlay(QPainter *p)
     if (!m_doc)
         return;
     p->setRenderHint(QPainter::Antialiasing, true);
+    if (m_replaying) {
+        paintReplay(p);
+        return;
+    }
     p->translate(-m_offset);
     p->scale(m_zoom, m_zoom);
     const bool sel = !m_selected.isEmpty();
@@ -287,7 +295,7 @@ void InkCanvas::paintOverlay(QPainter *p)
 // ---- rendering: tiles in the scene graph, the overlay on top ----
 bool InkCanvas::overlayHasContent() const
 {
-    return m_active || hasSelection() || !m_laser.isEmpty() || m_drag != Drag::None
+    return m_replaying || m_active || hasSelection() || !m_laser.isEmpty() || m_drag != Drag::None
         || (m_eraserRing && m_tool == QLatin1String("eraser") && !m_eraseWholeStrokes);
 }
 
@@ -400,6 +408,12 @@ QSGNode *InkCanvas::updatePaintNode(QSGNode *old, UpdatePaintNodeData *)
         root->generation = m_tilesGeneration;
     }
     const qreal s = m_tiles.scale();
+    if (m_replaying) { // the overlay redraws the ink; the textures come back when the replay ends
+        for (auto it = root->entries.begin(); it != root->entries.end(); ++it)
+            root->drop(it);
+        root->entries.clear();
+        return root;
+    }
     if (s <= 0 || !window())
         return root;
     // tile space → item: exact when the tiles were painted at this zoom, stretched while a zoom settles
@@ -831,7 +845,7 @@ void InkCanvas::eraseTo(const QPointF &pos, bool first)
 // ---- input ----
 void InkCanvas::begin(const QPointF &viewPos, qreal pressure, qint64 time, const QString &device)
 {
-    if (!m_doc || !m_doc->isLoaded() || m_tool == QLatin1String("none"))
+    if (!m_doc || !m_doc->isLoaded() || m_tool == QLatin1String("none") || m_replaying)
         return;
     m_active = true;
     m_lastDevice = device;
@@ -970,7 +984,7 @@ void InkCanvas::boxSelect(const QRectF &pageRect, bool done)
 // and moves it. Anything else isn't ours.
 bool InkCanvas::startSelectDrag(const QPointF &viewPos)
 {
-    if (!m_doc || !m_doc->isLoaded())
+    if (!m_doc || !m_doc->isLoaded() || m_replaying)
         return false;
     const QPointF pos = toPage(viewPos);
     Hit hit = hitSelection(viewPos);
@@ -1158,6 +1172,8 @@ void InkCanvas::finish()
     } else if (m_doc && m_current.pointCount() > 0) {
         const bool shape = !m_drawShape.isEmpty() && m_drawShape == m_shape;
         m_current.shape = m_drawShape;
+        // Ink to Shape: a freehand line, box, ellipse or triangle becomes the clean shape
+        const bool recognised = m_drawShape.isEmpty() && m_inkToShape && InkShape::toShape(m_current);
         // a shape needs some size: a click with a shape tool draws nothing
         QPolygonF outline;
         for (int i = 0; i < m_current.pointCount(); ++i)
@@ -1167,6 +1183,8 @@ void InkCanvas::finish()
             m_doc->addStroke(m_current);
             if (shape)
                 Q_EMIT shapeDrawn();
+            if (recognised)
+                Q_EMIT shapeRecognised(m_current.shape);
         }
     }
     m_drawShape.clear();
@@ -1183,7 +1201,7 @@ bool InkCanvas::event(QEvent *e)
 
 void InkCanvas::penBegin(const QPointF &pos, qreal pressure, bool eraserEnd)
 {
-    if (m_tool == QLatin1String("none"))
+    if (m_tool == QLatin1String("none") || m_replaying)
         return;
     m_tabletActive = true;
     // Flipping the pen erases for this stroke only; the chosen tool comes back on release.
@@ -1218,6 +1236,17 @@ void InkCanvas::mousePressEvent(QMouseEvent *e)
 {
     if (m_tabletActive) {
         e->accept(); // mouse synthesised from the pen: swallow it, the pen path already draws
+        return;
+    }
+    if (!m_touchDraws && e->device() && e->device()->type() == QInputDevice::DeviceType::TouchScreen) {
+        e->ignore(); // a finger in "only the pen draws": the page scrolls instead
+        return;
+    }
+    if (m_replaying) { // a drawing tool's clicks are swallowed; with Type they still reach the page
+        if (m_tool == QLatin1String("none"))
+            e->ignore();
+        else
+            e->accept();
         return;
     }
     if (m_tool == QLatin1String("none")) {
@@ -1324,6 +1353,15 @@ void InkCanvas::touchEvent(QTouchEvent *e)
         e->ignore();
         return;
     }
+    if (m_replaying) {
+        e->accept();
+        return;
+    }
+    // Pen Mode "only the pen draws": fingers go through to the page underneath, which scrolls
+    if (!m_touchDraws) {
+        e->ignore();
+        return;
+    }
     // the fingers are ours until they lift: Kirigami's ColumnView would otherwise take a sideways move as a swipe
     // between columns, and Flickables as a scroll
     setKeepTouchGrab(e->type() != QEvent::TouchEnd && e->type() != QEvent::TouchCancel);
@@ -1367,4 +1405,119 @@ void InkCanvas::touchEvent(QTouchEvent *e)
     default: break;
     }
     e->accept();
+}
+
+// ---- ink replay ----
+void InkCanvas::startReplay(qreal durationSec)
+{
+    if (!m_doc || !m_doc->isLoaded())
+        return;
+    if (m_replaying)
+        stopReplay();
+    if (m_active)
+        finish();
+    m_replayStrokes = m_doc->strokes();
+    if (m_replayStrokes.isEmpty())
+        return;
+    clearSelection();
+    m_replayPlan = InkReplayPlan::build(m_replayStrokes, durationSec);
+    m_replayCache = QImage();
+    m_replayCached = 0;
+    m_replaying = true;
+    m_replayClock.start();
+    m_replayTimer.start();
+    refresh();
+    Q_EMIT replayingChanged();
+    Q_EMIT replayProgressChanged();
+}
+
+void InkCanvas::stopReplay()
+{
+    if (!m_replaying)
+        return;
+    m_replaying = false;
+    m_replayTimer.stop();
+    m_replayStrokes.clear();
+    m_replayPlan = {};
+    m_replayCache = QImage();
+    m_replayCached = 0;
+    refresh(); // the tiles come back
+    Q_EMIT replayingChanged();
+    Q_EMIT replayProgressChanged();
+    Q_EMIT replayFinished();
+}
+
+qreal InkCanvas::replayTime() const
+{
+    return m_replaying ? m_replayClock.elapsed() / 1000.0 : 0;
+}
+
+qreal InkCanvas::replayProgress() const
+{
+    if (!m_replaying)
+        return 0;
+    const qreal d = m_replayPlan.duration();
+    return d > 0 ? std::clamp(replayTime() / d, 0.0, 1.0) : 1.0;
+}
+
+void InkCanvas::replayTick()
+{
+    if (!m_replaying)
+        return;
+    if (replayTime() >= m_replayPlan.duration()) {
+        stopReplay();
+        return;
+    }
+    updateOverlay();
+    Q_EMIT replayProgressChanged();
+}
+
+void InkCanvas::paintReplay(QPainter *p)
+{
+    const qreal t = replayTime();
+    const int done = m_replayPlan.completedAt(t);
+    // finished strokes are painted once into a view-sized image; it starts over when the view moves or zooms
+    const qreal dpr = devicePixelRatio();
+    const QSize px = (QSizeF(width(), height()) * dpr).toSize();
+    if (m_replayCache.size() != px || !qFuzzyCompare(m_replayCache.devicePixelRatio(), dpr) || m_replayCacheOffset != m_offset
+        || !qFuzzyCompare(m_replayCacheZoom, m_zoom)) {
+        m_replayCache = QImage(px.expandedTo(QSize(1, 1)), QImage::Format_ARGB32_Premultiplied);
+        m_replayCache.setDevicePixelRatio(dpr);
+        m_replayCache.fill(Qt::transparent);
+        m_replayCached = 0;
+        m_replayCacheOffset = m_offset;
+        m_replayCacheZoom = m_zoom;
+    }
+    const QRectF view(m_offset / m_zoom, QSizeF(width(), height()) / m_zoom);
+    if (m_replayCached < done) {
+        QPainter cp(&m_replayCache);
+        cp.setRenderHint(QPainter::Antialiasing, true);
+        cp.translate(-m_offset);
+        cp.scale(m_zoom, m_zoom);
+        for (; m_replayCached < done; ++m_replayCached) {
+            const PageDocument::Stroke &s = m_replayStrokes.at(m_replayPlan.strokeAt(m_replayCached));
+            if (!s.bounds.intersects(view))
+                continue;
+            cp.save();
+            paintStroke(&cp, s);
+            cp.restore();
+        }
+    }
+    p->drawImage(QPointF(0, 0), m_replayCache);
+    // the stroke being drawn now: its first points only
+    p->translate(-m_offset);
+    p->scale(m_zoom, m_zoom);
+    const QVector<int> counts = m_replayPlan.visibleCounts(t);
+    for (int k = done; k < m_replayPlan.strokeCount() && m_replayPlan.startOf(k) <= t; ++k) {
+        const int index = m_replayPlan.strokeAt(k);
+        const int n = counts.value(index);
+        if (n <= 0)
+            continue;
+        PageDocument::Stroke part = m_replayStrokes.at(index);
+        part.pts.resize(std::min<qsizetype>(part.pts.size(), qsizetype(n) * 4));
+        part.updateBounds();
+        p->save();
+        paintStroke(p, part);
+        p->restore();
+    }
 }

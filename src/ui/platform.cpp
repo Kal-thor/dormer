@@ -1,7 +1,16 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "platform.h"
 
+#include <QDateTime>
+#include <QDir>
+#include <QFileInfo>
 #include <QGuiApplication>
+#include <QStandardPaths>
+#include <QTemporaryFile>
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+#include <QProcess>
+#define DORMER_HAVE_PROCESS 1
+#endif
 
 #if defined(Q_OS_ANDROID)
 #include <QJniObject>
@@ -93,5 +102,77 @@ void Platform::requestStorageAccess()
         m_lastAccess = hasStorageAccess();
         Q_EMIT storageAccessChanged();
     });
+#endif
+}
+
+bool Platform::screenClipAvailable() const
+{
+#if defined(Q_OS_LINUX) && !defined(Q_OS_ANDROID)
+    return !QStandardPaths::findExecutable(u"spectacle"_s).isEmpty();
+#else
+    return false;
+#endif
+}
+
+void Platform::screenClip()
+{
+#ifndef DORMER_HAVE_PROCESS
+    Q_EMIT screenClipFailed();
+#else
+    if (!screenClipAvailable()) {
+        Q_EMIT screenClipFailed();
+        return;
+    }
+    const QString file = QDir::temp().filePath(u"dormer-clip-%1.png"_s.arg(QDateTime::currentMSecsSinceEpoch()));
+    auto *p = new QProcess(this);
+    connect(p, &QProcess::finished, this, [this, p, file](int, QProcess::ExitStatus) {
+        p->deleteLater();
+        if (QFileInfo(file).size() > 0)
+            Q_EMIT screenClipped(file);
+        else
+            Q_EMIT screenClipFailed();
+    });
+    // -r region, -b background (no Spectacle window), -n no notification, -o the file
+    p->start(u"spectacle"_s, {u"-r"_s, u"-b"_s, u"-n"_s, u"-o"_s, file});
+#endif
+}
+
+bool Platform::setKeepAbove(const QString &caption, bool on)
+{
+#ifdef DORMER_HAVE_PROCESS
+    if (QGuiApplication::platformName() != u"wayland"_s)
+        return false;
+    const QString qdbus = !QStandardPaths::findExecutable(u"qdbus6"_s).isEmpty() ? u"qdbus6"_s : u"qdbus"_s;
+    if (QStandardPaths::findExecutable(qdbus).isEmpty())
+        return false;
+    QTemporaryFile script(QDir::temp().filePath(u"dormer-keepabove-XXXXXX.js"_s));
+    script.setAutoRemove(false);
+    if (!script.open())
+        return false;
+    QString cap = caption;
+    cap.replace(u'\\', u"\\\\"_s).replace(u'"', u"\\\""_s);
+    script.write(uR"(for (const w of workspace.windowList()) {
+    if (w.resourceClass == "dormer" || w.resourceClass == "io.github.kal_thor.dormer" || w.caption == "%1")
+        w.keepAbove = %2;
+})"_s.arg(cap, on ? u"true"_s : u"false"_s).toUtf8());
+    script.close();
+    const QString name = u"dormer-keepabove"_s;
+    QProcess::execute(qdbus, {u"org.kde.KWin"_s, u"/Scripting"_s, u"org.kde.kwin.Scripting.unloadScript"_s, name});
+    QProcess load;
+    load.start(qdbus, {u"org.kde.KWin"_s, u"/Scripting"_s, u"org.kde.kwin.Scripting.loadScript"_s, script.fileName(), name});
+    load.waitForFinished(3000);
+    const QString id = QString::fromUtf8(load.readAllStandardOutput()).trimmed();
+    bool ok = false;
+    id.toInt(&ok);
+    if (ok) {
+        QProcess::execute(qdbus, {u"org.kde.KWin"_s, u"/Scripting/Script"_s + id, u"org.kde.kwin.Script.run"_s});
+        QProcess::execute(qdbus, {u"org.kde.KWin"_s, u"/Scripting"_s, u"org.kde.kwin.Scripting.unloadScript"_s, name});
+    }
+    QFile::remove(script.fileName());
+    return ok;
+#else
+    Q_UNUSED(caption)
+    Q_UNUSED(on)
+    return false;
 #endif
 }

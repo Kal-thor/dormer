@@ -196,6 +196,9 @@ public:
     // [{id, kind, name, nameHtml (matches in bold), where, path, recent}]. Pages in `recentIds` rank higher; an empty
     // query lists those recent pages (most recent first).
     Q_INVOKABLE QVariantList quickFind(const QString &query, const QStringList &recentIds = {}, int limit = 50) const;
+    // Recent Edits: pages (not in the trash, not templates) whose page or ink file changed in the last `days` days
+    // (days <= 0: all pages), newest first: [{path, id, title, notebook, section, where, modified (ms since the epoch)}]
+    Q_INVOKABLE QVariantList recentPages(int days = 7) const;
     // Every section in library order: [{id, name, where ("Notebook › Group › Section"), path}]
     Q_INVOKABLE QVariantList sectionList() const;
 

@@ -60,5 +60,11 @@ public:
     // Adds `emoji` to every paragraph lacking it, or removes it if all have it. Returns true when added.
     Q_INVOKABLE bool toggleTag(QQuickTextDocument *doc, int start, int end, const QString &emoji);
     Q_INVOKABLE QStringList tagsAt(QQuickTextDocument *doc, int pos) const;
+    // Line spacing (1.0 single … 3.0), indent (lists nest, plain paragraphs step in), Clear Formatting
+    Q_INVOKABLE void setLineSpacing(QQuickTextDocument *doc, int start, int end, double spacing);
+    Q_INVOKABLE double lineSpacingAt(QQuickTextDocument *doc, int pos) const;
+    Q_INVOKABLE int indentAt(QQuickTextDocument *doc, int pos) const;
+    Q_INVOKABLE void changeIndent(QQuickTextDocument *doc, int start, int end, int delta);
+    Q_INVOKABLE void clearFormatting(QQuickTextDocument *doc, int start, int end);
     Q_INVOKABLE void clearTags(QQuickTextDocument *doc, int start, int end);
 };

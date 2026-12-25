@@ -49,6 +49,50 @@ private Q_SLOTS:
         QCOMPARE(st.value(u"defaultSize"_s).toDouble(), 20.0);
     }
 
+    // OneNote ribbon extras: sub/superscript, line spacing, indent and Clear Formatting survive a save and reload
+    void ribbonParagraphTools()
+    {
+        TextFormatter tf;
+        StyledText::setMarkdown(doc(), u"H2O and x2\n\nsecond para\n\n- one\n- two\n- three"_s);
+        tf.setCharProperty(qdoc(), 1, 2, u"valign"_s, u"sub"_s);
+        const int x2 = posOf(u"x2"_s);
+        tf.setCharProperty(qdoc(), x2 + 1, x2 + 2, u"valign"_s, u"super"_s);
+        QCOMPARE(tf.charStateAt(qdoc(), 2).value(u"valign"_s).toString(), u"sub"_s);
+        const int sec = posOf(u"second"_s);
+        tf.setLineSpacing(qdoc(), sec, sec, 1.5);
+        tf.changeIndent(qdoc(), sec, sec, 1);
+        tf.changeIndent(qdoc(), sec, sec, 1);
+        QCOMPARE(tf.indentAt(qdoc(), sec), 2);
+        const int two = posOf(u"two"_s);
+        tf.changeIndent(qdoc(), two, two, 1);
+        QCOMPARE(tf.indentAt(qdoc(), two), 2);
+        const QString md = StyledText::toMarkdown(doc());
+        QVERIFY2(md.contains(u"vertical-align:sub"_s) && md.contains(u"vertical-align:super"_s), qPrintable(md));
+        QVERIFY2(md.contains(u"<!--spacing:1.5--><!--indent:2-->"_s), qPrintable(md));
+        QVERIFY2(md.contains(u"\n  * two"_s), qPrintable(md)); // nested, with the level-2 bullet
+        QVERIFY2(!md.contains(u"    second"_s), qPrintable(md)); // not an indented code block
+        // reload: everything comes back, and it writes the same again
+        StyledText::setMarkdown(doc(), md);
+        QCOMPARE(tf.charStateAt(qdoc(), 2).value(u"valign"_s).toString(), u"sub"_s);
+        QCOMPARE(tf.lineSpacingAt(qdoc(), posOf(u"second"_s)), 1.5);
+        QCOMPARE(tf.indentAt(qdoc(), posOf(u"second"_s)), 2);
+        QCOMPARE(tf.indentAt(qdoc(), posOf(u"two"_s)), 2);
+        QCOMPARE(StyledText::toMarkdown(doc()), md);
+        // outdent back, then Clear Formatting
+        tf.changeIndent(qdoc(), posOf(u"two"_s), posOf(u"two"_s), -1);
+        QCOMPARE(tf.indentAt(qdoc(), posOf(u"two"_s)), 1);
+        QVERIFY2(StyledText::toMarkdown(doc()).contains(u"- one\n- two\n- three"_s), qPrintable(StyledText::toMarkdown(doc())));
+        tf.setCharProperty(qdoc(), 0, 3, u"bold"_s, true);
+        tf.setCharProperty(qdoc(), 0, 3, u"color"_s, u"#d93b3b"_s);
+        tf.clearFormatting(qdoc(), 0, 10);
+        QVERIFY(!tf.charStateAt(qdoc(), 1).value(u"bold"_s).toBool());
+        QCOMPARE(tf.charStateAt(qdoc(), 2).value(u"valign"_s).toString(), QString());
+        QVERIFY2(StyledText::toMarkdown(doc()).startsWith(u"H2O and x"_s), qPrintable(StyledText::toMarkdown(doc())));
+        // headings 4-6 (Styles menu)
+        tf.setHeading(qdoc(), 0, 0, 5);
+        QVERIFY2(StyledText::toMarkdown(doc()).startsWith(u"##### "_s), qPrintable(StyledText::toMarkdown(doc())));
+    }
+
     void mixedSelection()
     {
         TextFormatter tf;

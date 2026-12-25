@@ -1,6 +1,6 @@
 set(CORE_DIR ${CMAKE_SOURCE_DIR}/src/core)
 add_executable(tst_storage tst_storage.cpp
-    ${CORE_DIR}/ulid.cpp ${CORE_DIR}/storage.cpp ${CORE_DIR}/library.cpp ${CORE_DIR}/pagedocument.cpp ${CORE_DIR}/searchindex.cpp ${CORE_DIR}/pagehistory.cpp ${CORE_DIR}/syncmerge.cpp ${CORE_DIR}/nodelistmodel.cpp ${CORE_DIR}/tags.cpp ${CORE_DIR}/templates.cpp ${CORE_DIR}/fuzzy.cpp ${CORE_DIR}/links.cpp ${CORE_DIR}/styledtext.cpp ${CORE_DIR}/printout.cpp ${CORE_DIR}/inkstyle.cpp ${CORE_DIR}/inktiles.cpp)
+    ${CORE_DIR}/ulid.cpp ${CORE_DIR}/storage.cpp ${CORE_DIR}/library.cpp ${CORE_DIR}/pagedocument.cpp ${CORE_DIR}/searchindex.cpp ${CORE_DIR}/pagehistory.cpp ${CORE_DIR}/syncmerge.cpp ${CORE_DIR}/nodelistmodel.cpp ${CORE_DIR}/tags.cpp ${CORE_DIR}/templates.cpp ${CORE_DIR}/fuzzy.cpp ${CORE_DIR}/links.cpp ${CORE_DIR}/styledtext.cpp ${CORE_DIR}/printout.cpp ${CORE_DIR}/inkstyle.cpp ${CORE_DIR}/inktiles.cpp ${CORE_DIR}/inkshape.cpp)
 target_include_directories(tst_storage PRIVATE ${CORE_DIR})
 target_link_libraries(tst_storage PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Sql Qt6::Test)
 add_test(NAME tst_storage COMMAND tst_storage)
@@ -36,4 +36,20 @@ if(TARGET Qt6::Pdf)
         target_link_libraries(${t} PRIVATE Qt6::Pdf)
         target_compile_definitions(${t} PRIVATE HAVE_QTPDF)
     endforeach()
+endif()
+
+# media (Recorder / Transcriber / ReadAloud): only when Qt Multimedia is there
+find_package(Qt6 QUIET COMPONENTS Multimedia TextToSpeech)
+if(TARGET Qt6::Multimedia)
+    add_executable(tst_media tst_media.cpp ${CMAKE_SOURCE_DIR}/src/ui/media.cpp ${CMAKE_SOURCE_DIR}/src/ui/media.h)
+    target_include_directories(tst_media PRIVATE ${CMAKE_SOURCE_DIR}/src/ui)
+    target_link_libraries(tst_media PRIVATE Qt6::Gui Qt6::Qml Qt6::Quick Qt6::Multimedia Qt6::Test)
+    target_compile_definitions(tst_media PRIVATE HAVE_MULTIMEDIA DORMER_SOURCE_DIR="${CMAKE_SOURCE_DIR}")
+    if(TARGET Qt6::TextToSpeech)
+        target_link_libraries(tst_media PRIVATE Qt6::TextToSpeech)
+        target_compile_definitions(tst_media PRIVATE HAVE_TTS)
+    endif()
+    add_test(NAME tst_media COMMAND tst_media)
+    # real devices: the offscreen platform still reaches PipeWire / V4L2
+    set_tests_properties(tst_media PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen" TIMEOUT 600)
 endif()

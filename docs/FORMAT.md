@@ -175,12 +175,15 @@ Font colour, highlight, underline, font, size and paragraph alignment are stored
 tags that most Markdown tools (Obsidian, Typora, many previewers) show as intended, and that read as plain text
 anywhere else:
 
-- `<span style="color:#d93b3b; background-color:#ffe14d; text-decoration:underline; font-family:'Noto Serif'; font-size:14pt">…</span>`
-  (only the properties that are set, always in this order)
+- `<span style="color:#d93b3b; background-color:#ffe14d; text-decoration:underline; font-family:'Noto Serif'; font-size:14pt; vertical-align:sub">…</span>`
+  (only the properties that are set, always in this order; `vertical-align` is `sub` or `super` for subscript and
+  superscript)
 - `<u>…</u>` when underline is the only style, `<mark style="background-color:#ffe14d">…</mark>` when a highlight is
   (a plain `<mark>` reads as yellow)
 - a paragraph ending in `<!--align:center-->` (or `right`, `justify`) is aligned that way; a comment, so it's
-  invisible elsewhere
+  invisible elsewhere. The same way, `<!--spacing:1.5-->` sets its line spacing (1 = single, up to 3) and
+  `<!--indent:2-->` indents a plain paragraph that many steps (list items indent as nested Markdown lists instead).
+  Several can follow each other, always in the order align, spacing, indent.
 
 Only these exact forms are read back; any other HTML stays literal text. Colours are `#rrggbb`, sizes in points.
 Example: `Buy <mark style="background-color:#7ce38b">oat milk</mark> **today**<!--align:center-->`

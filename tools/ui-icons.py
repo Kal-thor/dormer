@@ -158,6 +158,70 @@ PATHS = {
     'object-rotate-left': 'M8 10H20V21H8Z|M16 6Q6 0 3 11M2 6L3 11L7 8',
     'games-config-background': 'M3 3H21V21H3Z|M9 3V21M15 3V21M3 9H21M3 15H21',
     'image-missing': 'M3 5H21V19H3Z|M8 8L16 16M8 16L16 8',
+    'media-playback-start': '!M7 4L20 12L7 20Z',
+    'media-playback-pause': '!M6 4H10V20H6ZM14 4H18V20H14Z',
+    'media-playback-stop': '!M5 5H19V19H5Z',
+    # ribbon: Home
+    'format-painter': 'M3 3H17V9H3Z M17 6H21V12H11V15|!M9 15H13V22H9Z',
+    'format-text-subscript': 'M3 5L13 17M13 5L3 17|M15 15Q15 13 17.5 13Q20 13 20 15Q20 16.5 15 21H21',
+    'format-text-superscript': 'M3 8L13 20M13 8L3 20|M15 5Q15 3 17.5 3Q20 3 20 5Q20 6.5 15 11H21',
+    'format-clear': 'M2 19L7.5 4H9.5L15 19M4.5 13H12.5|M16 14L22 20M22 14L16 20',
+    'format-line-spacing': 'M11 5H21M11 10H21M11 14H21M11 19H21|M5 4V20M2 7L5 4L8 7M2 17L5 20L8 17',
+    'format-styles': 'M2 18L7 4H9L14 18M4.5 13H11.5|M14 22L15 19L20 14L22 16L17 21Z',
+    'mail-send': 'M2 3H18V13H2Z M2 3L10 9L18 3|M11 19H21M18 16L21 19L18 22',
+    'meeting-details': CAL + '|M7 14H17M7 17.5H13',
+    'dictate': 'M9 6A3 3 0 0 1 15 6V11A3 3 0 0 1 9 11Z|M5 11Q5 18 12 18Q19 18 19 11M12 18V22M8 22H16',
+    'transcribe': 'M2 11V13M5 8V16M8 5V19M11 9V15|M14 7H22M14 12H22M14 17H19',
+    'insert-space': 'M2 12H22|M12 9V2M9 5L12 2L15 5M12 15V22M9 19L12 22L15 19',
+    'screen-clipping': ('M2 7V2H7M17 2H22V7M22 17V22H17M7 22H2V17'
+                        '|M10.8 16A1.8 1.8 0 1 1 7.2 16A1.8 1.8 0 1 1 10.8 16'
+                        'M16.8 16A1.8 1.8 0 1 1 13.2 16A1.8 1.8 0 1 1 16.8 16M10.2 14.6L16 6M13.8 14.6L8 6'),
+    # ribbon: Insert
+    'insert-symbol': 'M9 20V17Q4 14.5 4 10A8 8 0 0 1 20 10Q20 14.5 15 17V20|M3 20H9M15 20H21',
+    'insert-equation': 'M8 6Q8 16 5 20M15 6V17Q15 20 19 20|M3 6H21',
+    'media-record-audio': 'M13 10V14M16 6V18M19 9V15|!M10 12A4 4 0 1 1 2 12A4 4 0 1 1 10 12Z',
+    'media-record-video': 'M2 6H15V18H2Z|M15 10L22 6V18L15 14',
+    'online-video': 'M2 4H22V17H2Z M12 17V21M7 21H17|!M10 7.5L15.5 10.5L10 13.5Z',
+    # ribbon: Draw
+    'tool-pan': ('M7 13V6Q7 4.5 8.5 4.5Q10 4.5 10 6V11M10 5Q10 3 11.5 3Q13 3 13 5V11'
+                 'M13 6Q13 4.5 14.5 4.5Q16 4.5 16 6V12M16 8Q16 6.5 17.5 6.5Q19 6.5 19 8V15'
+                 'Q19 21 13 21H11Q8 21 6 18L3 13Q2.5 11.5 4 11Q5 10.6 7 13'),
+    'ruler': 'M3 15L15 3L21 9L9 21Z|M6 12L8 14M9 9L11.5 11.5M12 6L14 8',
+    'ink-to-shape': 'M2 15C3 5 6 5 6 12S9 17 10 9|M14 7H22V17H14Z',
+    'ink-to-text': 'M2 15C3 5 6 5 6 12S9 17 10 9|M13 6H22M17.5 6V18',
+    'ink-to-math': 'M2 15C3 5 6 5 6 12S9 17 10 9|M12 13L14 12L16 18L19 5H22',
+    'ink-replay': 'M20 12A8 8 0 1 1 17.7 6.3M18 2V6.5H13.5|!M10 8.5L15.5 12L10 15.5Z',
+    'pen-mode': 'M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12Z|M7 17L8 13.5L14.5 7L17 9.5L10.5 16Z',
+    # ribbon: History / Review
+    'recent-edits': 'M10 21H4V3H14L20 9V10M14 3V9H20|M22 16A6 6 0 1 1 10 16A6 6 0 1 1 22 16M16 13V16L18 17.5',
+    'find-by-author': ('M11 7A3.5 3.5 0 1 1 4 7A3.5 3.5 0 1 1 11 7M2 20Q2 13 7.5 13Q10 13 11 14'
+                       '|M20 15A3.5 3.5 0 1 1 13 15A3.5 3.5 0 1 1 20 15M19 17.5L22 21'),
+    'hide-authors': 'M16 8A4 4 0 1 1 8 8A4 4 0 1 1 16 8M4 21Q4 14 12 14Q20 14 20 21|M3 3L21 21',
+    'mark-read': 'M11 18H2V5H20V12M2 5L11 11.5L20 5|M13 17L16 20L22 13',
+    'next-unread': 'M10 21H4V3H14L19 8V12M14 3V8H19|M12 17H22M18 13L22 17L18 21',
+    'thesaurus': 'M12 6Q8 3 3 4V19Q8 18 12 21Q16 18 21 19V4Q16 3 12 6ZM12 6V21|M6 8.5H9M6 12H9M15 8.5H18M15 12H18',
+    'check-accessibility': ('M10.8 4A1.8 1.8 0 1 1 7.2 4A1.8 1.8 0 1 1 10.8 4M2 8.5L9 10L16 8.5M9 10V14L6 21M9 14L12 21'
+                            '|M14 17L17 20L22 13'),
+    'translate': 'M2 2H13V13H2Z M4.5 10.5L7.5 4.5L10.5 10.5M5.7 8.5H9.3|M16 9H22V22H9V16M15.5 14L20 20M17.75 17L15 20',
+    'password': 'M4 10H20V21H4Z M7.5 10V7A4.5 4.5 0 0 1 16.5 7V10|M12 14V17',
+    'linked-notes': ('M9 21H4V3H14L20 9V11M14 3V9H20'
+                     '|M14.5 14H12.5A2.5 2.5 0 0 0 12.5 19H14.5M17.5 14H19.5A2.5 2.5 0 0 1 19.5 19H17.5M13.5 16.5H18.5'),
+    # ribbon: View
+    'dock-desktop': 'M2 4H22V20H2Z|!M15 4H22V20H15Z',
+    'normal-view': 'M2 4H22V20H2Z|!M2 4H8V20H2Z',
+    'tabs-layout': 'M2 3H22V21H2ZM2 8H22M14 3V8|!M2 3H8V8H2Z',
+    'immersive-reader': 'M8.5 6Q5.5 4 2 5V19Q5.5 18 8.5 20Q11.5 18 15 19V5Q11.5 4 8.5 6ZM8.5 6V20'
+                        '|M17.5 9.5Q19 12 17.5 14.5M20 7Q22.5 12 20 17',
+    'page-width': PAGE + '|M7 15H17M9.5 12.5L7 15L9.5 17.5M14.5 12.5L17 15L14.5 17.5',
+    'rule-lines': 'M4 3H20V21H4Z|M4 8H20M4 12.5H20M4 17H20',
+    'page-color': PAGE + '|!M12 11Q16 15 16 17A4 4 0 0 1 8 17Q8 15 12 11Z',
+    'paper-size': 'M4 3H15L20 8V21H4Z|M8 17L15 10M8 13V17H12M11 10H15V14',
+    'hide-page-title': 'M3 3H21V21H3Z M7 14H17M7 18H14|M7 8H12M15.5 6L19.5 10M19.5 6L15.5 10',
+    'switch-background': ('M16 12A4 4 0 1 1 8 12A4 4 0 1 1 16 12Z|M12 2V5M12 19V22M2 12H5M19 12H22'
+                          'M4.9 4.9L7 7M17 17L19.1 19.1M4.9 19.1L7 17M17 7L19.1 4.9'),
+    'new-docked-window': 'M2 4H22V20H2ZM15 4V20|M8.5 8V16M4.5 12H12.5',
+    'new-window': 'M2 4H22V20H2ZM2 8H22|M12 10.5V17.5M8.5 14H15.5',
+    'quick-note': 'M3 3H21V21H9L3 15Z M3 15H9V21|M11 15L12 12L18.5 5.5L20.5 7.5L14 14Z',
 }
 
 for align, short in [('left', 'M3 10H15'), ('right', 'M9 10H21'), ('center', 'M6 10H18')]:
@@ -177,6 +241,9 @@ ALIASES = {
     'arrow-down': 'go-down', 'arrow-up': 'go-up', 'arrow-right': 'go-next',
     'object-rotate-right': 'object-rotate-left', 'document-open': 'folder-open',
     'system-file-manager': 'folder',
+    'always-on-top': 'window-pin', 'notebook-recycle-bin': 'edit-delete',
+    'page-versions': 'view-history', 'format-background': 'games-config-background',
+    'page-templates': 'document-new-from-template', 'date-time': 'view-calendar-time-spent',
 }
 STYLES = [('chisel', 'miter', 'square', 1.8), ('ink', 'round', 'round', 2),
           ('block', 'bevel', 'square', 2.65)]

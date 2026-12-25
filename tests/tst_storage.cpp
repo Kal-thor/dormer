@@ -13,7 +13,9 @@
 #include "ulid.h"
 #include "inkstyle.h"
 #include "inktiles.h"
+#include "inkshape.h"
 #include <QPainter>
+#include <QPainterPath>
 
 #include <QBuffer>
 #include <QDir>
@@ -34,6 +36,49 @@
 #include <QTextDocument>
 
 using namespace Qt::StringLiterals;
+
+// a ULID whose time part is `ms` (random part fixed)
+static QString ulidAt(qint64 ms)
+{
+    static const char alphabet[] = "0123456789ABCDEFGHJKMNPQRSTVWXYZ";
+    QString out(26, u'0');
+    for (int i = 9; i >= 0; --i) {
+        out[i] = QLatin1Char(alphabet[ms & 31]);
+        ms >>= 5;
+    }
+    for (int i = 10; i < 26; ++i)
+        out[i] = u'A';
+    return out;
+}
+
+// hand-drawn-looking points round a closed polygon (corners[0] repeated at the end): 50 per edge, with a small deterministic wobble
+static QVector<QPointF> wobbly(const QVector<QPointF> &corners, qreal amp = 1.8, qreal startAt = 0.5, qreal overshoot = 0.15)
+{
+    QVector<QPointF> out;
+    const int edges = int(corners.size()) - 1;
+    int k = 0;
+    // start part-way along the first edge, go round, then overshoot onto the first edge again
+    for (qreal e = startAt; e <= edges + startAt + overshoot + 1e-9; e += 0.02) {
+        const int ei = int(std::floor(e)) % edges;
+        const qreal fr = e - std::floor(e);
+        const QPointF p = corners[ei] + (corners[ei + 1] - corners[ei]) * fr;
+        out << p + QPointF(amp * std::sin(k * 0.7) + 0.6 * amp * std::sin(k * 1.9), amp * std::cos(k * 0.9) + 0.5 * amp * std::sin(k * 2.3));
+        ++k;
+    }
+    return out;
+}
+
+static QVector<QPointF> wobblyEllipse(QPointF c, qreal rx, qreal ry, qreal startDeg, qreal sweepDeg, qreal amp = 1.8)
+{
+    QVector<QPointF> out;
+    int k = 0;
+    for (qreal a = startDeg; a <= startDeg + sweepDeg; a += 4) {
+        const qreal r = qDegreesToRadians(a);
+        out << c + QPointF(rx * std::cos(r), ry * std::sin(r)) + QPointF(amp * std::sin(k * 0.8), amp * std::cos(k * 1.3));
+        ++k;
+    }
+    return out;
+}
 
 // A small valid PDF: `pages` US-letter pages, each saying "Printout page <n> zebra".
 static QByteArray tinyPdf(int pages)
@@ -2665,6 +2710,322 @@ private Q_SLOTS:
         QCOMPARE(idx.tagged(p2).size(), 0);                    // one page
         QCOMPARE(idx.tagged(lib.pathAt(sec)).size(), 5);       // a section
         QCOMPARE(idx.tagged().first().toMap().value(u"title"_s).toString(), u"Plans"_s);
+    }
+
+    void insertSpace()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QString path = lib.pathAt(lib.createPage(lib.createSection(lib.createNotebook(u"N"_s), u"S"_s), u"Space"_s));
+        const auto strokeAt = [](qreal y, const QString &id) {
+            PageDocument::Stroke s;
+            s.id = id;
+            s.tool = u"pen"_s;
+            s.color = QColor(u"#202020"_s);
+            s.width = 2;
+            s.pts = {50, float(y), 0.5f, 0, 150, float(y + 10), 0.5f, 20};
+            return s;
+        };
+        QString above, straddle, below, inkAbove, inkBelow;
+        {
+            PageDocument doc;
+            doc.setPath(path);
+            above = doc.addTextBox(10, 50);
+            doc.setMarkdown(above, u"above"_s);
+            straddle = doc.addTextBox(10, 180); // starts above the line, reaches past it: stays
+            doc.setMarkdown(straddle, u"straddles"_s);
+            below = doc.addTextBox(10, 300);
+            doc.setMarkdown(below, u"below"_s);
+            inkAbove = Ulid::generate();
+            inkBelow = Ulid::generate();
+            doc.addStroke(strokeAt(100, inkAbove));
+            doc.addStroke(strokeAt(260, inkBelow));
+            QVERIFY(doc.save());
+            const auto yOf = [&](const QString &id) { return doc.data(doc.index(doc.rowOf(id)), PageDocument::PosYRole).toDouble(); };
+            const auto inkTop = [&](const QString &id) {
+                for (const auto &s : doc.strokes())
+                    if (s.id == id)
+                        return qreal(s.pts[1]);
+                return qreal(-1);
+            };
+            QSignalSpy ink(&doc, &PageDocument::strokesChanged);
+            QSignalSpy data(&doc, &QAbstractItemModel::dataChanged);
+            // nothing below → nothing moves, no undo step
+            const bool couldUndo = doc.canUndo();
+            QCOMPARE(doc.insertSpace(5000, 40), 0.0);
+            QCOMPARE(doc.canUndo(), couldUndo);
+            QCOMPARE(doc.spaceLimit(5000), 0.0);
+
+            QCOMPARE(doc.insertSpace(200, 80), 80.0);
+            QCOMPARE(yOf(above), 50.0);
+            QCOMPARE(yOf(straddle), 180.0);
+            QCOMPARE(yOf(below), 380.0);
+            QCOMPARE(inkTop(inkAbove), 100.0);
+            QCOMPARE(inkTop(inkBelow), 340.0);
+            QCOMPARE(ink.count(), 1);
+            QCOMPARE(data.count(), 1); // only the box below
+            QVERIFY(doc.isDirty());
+            // one undo step puts everything back
+            doc.undo();
+            QCOMPARE(yOf(below), 300.0);
+            QCOMPARE(inkTop(inkBelow), 260.0);
+            doc.redo();
+            QCOMPARE(yOf(below), 380.0);
+            // removing space: clamped so the highest thing below the line stops at it (stroke bounds include its width)
+            const qreal limit = doc.spaceLimit(200);
+            QVERIFY(limit > 130 && limit < 140); // the stroke's top edge at 340 - (2 × 0.6 + 1)
+            QCOMPARE(doc.insertSpace(200, -500), -limit);
+            QCOMPARE(doc.spaceLimit(200), 0.0);
+            QVERIFY(std::abs(yOf(below) - (380 - limit)) < 1e-6);
+            QCOMPARE(yOf(straddle), 180.0);
+            QCOMPARE(doc.insertSpace(200, -10), 0.0); // nothing left to take out
+            doc.undo();
+            QCOMPARE(yOf(below), 380.0);
+            QVERIFY(doc.save());
+        }
+        // file round trip
+        PageDocument again;
+        again.setPath(path);
+        QCOMPARE(again.data(again.index(again.rowOf(below)), PageDocument::PosYRole).toDouble(), 380.0);
+        QCOMPARE(again.data(again.index(again.rowOf(above)), PageDocument::PosYRole).toDouble(), 50.0);
+        for (const auto &s : again.strokes())
+            QCOMPARE(s.pts[1], s.id == inkBelow ? 340.0f : 100.0f);
+    }
+
+    void inkToShape()
+    {
+        const auto fit = [](const QVector<QPointF> &pts) { return InkShape::recognise(pts); };
+        const auto box = [](const QVector<QPointF> &pts) { return QPolygonF(pts).boundingRect(); };
+        // a wobbly rectangle, started mid-edge with a little overshoot
+        const QVector<QPointF> rectCorners{{100, 100}, {320, 100}, {320, 230}, {100, 230}, {100, 100}};
+        InkShape::Fit f = fit(wobbly(rectCorners));
+        QCOMPARE(f.shape, u"rectangle"_s);
+        QCOMPARE(f.points.size(), 5);
+        QRectF b = box(f.points);
+        QVERIFY2(std::abs(b.left() - 100) < 5 && std::abs(b.right() - 320) < 5 && std::abs(b.top() - 100) < 5
+                     && std::abs(b.bottom() - 230) < 5, qPrintable(u"%1 %2 %3 %4"_s.arg(b.left()).arg(b.top()).arg(b.right()).arg(b.bottom())));
+        QCOMPARE(f.points.first(), f.points.last());
+        // started at a corner, no overshoot
+        QCOMPARE(fit(wobbly(rectCorners, 1.5, 0, 0)).shape, u"rectangle"_s);
+        // rounded corners and a slow, larger wobble (how hands really draw boxes)
+        {
+            QPainterPath rr;
+            rr.addRoundedRect(QRectF(60, 400, 260, 150), 22, 22);
+            QVector<QPointF> pts;
+            for (int i = 0; i <= 160; ++i) {
+                const qreal f = std::fmod(0.3 + i / 150.0, 1.0);
+                pts << rr.pointAtPercent(f) + QPointF(4 * std::sin(i * 0.15) + 0.8 * std::sin(i * 2.1), 3.5 * std::cos(i * 0.12));
+            }
+            f = fit(pts);
+            QCOMPARE(f.shape, u"rectangle"_s);
+            b = box(f.points);
+            QVERIFY(std::abs(b.left() - 60) < 10 && std::abs(b.bottom() - 550) < 10);
+        }
+        // a mouse-drawn box: few points per side
+        QCOMPARE(fit(wobbly(rectCorners, 1.0, 0.3, 0.1).mid(0, 9999)).shape, u"rectangle"_s);
+        // nearly square → a square
+        f = fit(wobbly({{100, 100}, {260, 100}, {260, 250}, {100, 250}, {100, 100}}));
+        QCOMPARE(f.shape, u"rectangle"_s);
+        b = box(f.points);
+        QVERIFY(std::abs(b.width() - b.height()) < 0.01);
+        // a turned rectangle stays turned
+        QVector<QPointF> turned;
+        const QTransform rot = QTransform().translate(200, 200).rotate(25).translate(-200, -200);
+        for (const QPointF &p : rectCorners)
+            turned << rot.map(p);
+        f = fit(wobbly(turned));
+        QCOMPARE(f.shape, u"rectangle"_s);
+        QVERIFY(std::abs(f.points[0].y() - f.points[1].y()) > 20); // its top edge isn't level
+        // a wobbly circle with a small gap where the ends meet → a circle
+        f = fit(wobblyEllipse({400, 300}, 80, 77, 30, 345));
+        QCOMPARE(f.shape, u"ellipse"_s);
+        b = box(f.points);
+        QVERIFY(std::abs(b.width() - b.height()) < 0.01 * b.width()); // (sampled points: not exactly the box)
+        QVERIFY(std::abs(b.center().x() - 400) < 4 && std::abs(b.center().y() - 300) < 4 && std::abs(b.width() - 160) < 8);
+        // an ellipse stays an ellipse (not snapped round)
+        f = fit(wobblyEllipse({400, 300}, 130, 60, -90, 370));
+        QCOMPARE(f.shape, u"ellipse"_s);
+        b = box(f.points);
+        QVERIFY(b.width() > 240 && b.height() < 130);
+        // an uneven triangle keeps its corners; an upright one becomes the Shapes triangle
+        f = fit(wobbly({{200, 100}, {320, 290}, {80, 260}, {200, 100}}));
+        QCOMPARE(f.shape, u"triangle"_s);
+        QCOMPARE(f.points.size(), 4);
+        bool nearCorner = false;
+        for (const QPointF &p : std::as_const(f.points))
+            nearCorner = nearCorner || QLineF(p, QPointF(320, 290)).length() < 12;
+        QVERIFY(nearCorner);
+        f = fit(wobbly({{200, 100}, {300, 280}, {100, 282}, {200, 100}}));
+        QCOMPARE(f.shape, u"triangle"_s);
+        QCOMPARE(f.points, InkStyle::shapePoints(u"triangle"_s, box(f.points).topLeft(), box(f.points).bottomRight(), false, 1));
+        // a slightly wavy line; nearly level snaps level
+        QVector<QPointF> line;
+        for (int i = 0; i <= 60; ++i)
+            line << QPointF(10 + i * 5, 10 + i * 1.4 + 1.5 * std::sin(i * 0.9));
+        f = fit(line);
+        QCOMPARE(f.shape, u"line"_s);
+        QCOMPARE(f.points.size(), 2);
+        line.clear();
+        for (int i = 0; i <= 60; ++i)
+            line << QPointF(10 + i * 5, 50 + i * 0.12 + 1.2 * std::sin(i * 0.9));
+        f = fit(line);
+        QCOMPARE(f.shape, u"line"_s);
+        QCOMPARE(f.points[0].y(), f.points[1].y());
+        // writing and scribbles are left alone
+        QVector<QPointF> word; // cursive loops
+        for (qreal s = 0; s < 60; s += 0.25)
+            word << QPointF(20 + s * 4 + 14 * std::sin(s * 0.9), 100 + 18 * std::cos(s * 1.3));
+        QVERIFY(fit(word).shape.isEmpty());
+        QVector<QPointF> star; // closed, but five points
+        for (int i = 0; i <= 10; ++i) {
+            const qreal a = qDegreesToRadians(-90 + i * 36.0), r = i % 2 ? 40 : 100;
+            star << QPointF(300 + r * std::cos(a), 300 + r * std::sin(a));
+        }
+        QVERIFY(fit(wobbly(star, 1.0, 0, 0)).shape.isEmpty());
+        QVector<QPointF> twice = wobblyEllipse({200, 200}, 60, 60, 0, 720); // gone round twice
+        QVERIFY(fit(twice).shape.isEmpty());
+        QVector<QPointF> zigzag;
+        for (int i = 0; i < 12; ++i)
+            zigzag << QPointF(100 + i * 20, i % 2 ? 100 : 160);
+        QVERIFY(fit(zigzag).shape.isEmpty());
+        QVERIFY(fit({{0, 0}, {3, 3}, {5, 1}}).shape.isEmpty()); // too small
+
+        // toShape: the stroke keeps its look, gets the shape key and the outline
+        PageDocument::Stroke s;
+        s.tool = u"pencil"_s;
+        s.color = QColor(u"#aa3300"_s);
+        s.width = 3;
+        float tm = 0;
+        for (const QPointF &p : wobbly(rectCorners))
+            s.pts << float(p.x()) << float(p.y()) << 0.4f << (tm += 8);
+        QVERIFY(InkShape::toShape(s));
+        QCOMPARE(s.shape, u"rectangle"_s);
+        QCOMPARE(s.pointCount(), 5);
+        QCOMPARE(s.tool, u"pencil"_s);
+        QCOMPARE(s.pts[2], 0.4f);
+        QVERIFY(s.bounds.width() > 220);
+        const QJsonObject json = PageDocument::strokeToJson(s);
+        QCOMPARE(json.value(u"shape"_s).toString(), u"rectangle"_s);
+        QVERIFY(!InkShape::toShape(s)); // already a shape
+        PageDocument::Stroke w;
+        for (const QPointF &p : std::as_const(word))
+            w.pts << float(p.x()) << float(p.y()) << 0.5f << 0;
+        const QVector<float> before = w.pts;
+        QVERIFY(!InkShape::toShape(w));
+        QCOMPARE(w.pts, before);
+        QVERIFY(w.shape.isEmpty());
+    }
+
+    void inkReplayPlan()
+    {
+        const qint64 t0 = 1800000000000LL;
+        PageDocument::Stroke a, b, c, d;
+        a.id = ulidAt(t0); // finished at t0
+        a.pts = {0, 0, 0.5f, 0, 10, 0, 0.5f, 100, 20, 0, 0.5f, 200};
+        b.id = ulidAt(t0 + 1000); // drawn for 300 ms, so started 700 ms after `a` ended: the pause is capped at 0.4 s
+        b.pts = {0, 10, 0.5f, 0, 30, 10, 0.5f, 300};
+        c.id = u"not-a-ulid"_s; // no time: a short fixed pause; no point times: drawn at 0.5 px/ms (50 px = 0.1 s)
+        c.pts = {0, 20, 0.5f, 0, 50, 20, 0.5f, 0};
+        const QVector<PageDocument::Stroke> strokes{a, b, c};
+        const InkReplayPlan plan = InkReplayPlan::build(strokes);
+        QVERIFY(std::abs(plan.duration() - 1.15) < 1e-6);
+        QCOMPARE(plan.strokeCount(), 3);
+        QCOMPARE(plan.visibleCounts(0), (QVector<int>{1, 0, 0}));
+        QCOMPARE(plan.visibleCounts(0.15), (QVector<int>{2, 0, 0}));
+        QCOMPARE(plan.visibleCounts(0.5), (QVector<int>{3, 0, 0}));
+        QCOMPARE(plan.completedAt(0.5), 1);
+        QCOMPARE(plan.visibleCounts(0.65), (QVector<int>{3, 1, 0}));
+        QCOMPARE(plan.completedAt(0.65), 1);
+        QCOMPARE(plan.visibleCounts(1.0), (QVector<int>{3, 2, 0}));
+        QCOMPARE(plan.completedAt(1.0), 2);
+        QCOMPARE(plan.visibleCounts(1.1), (QVector<int>{3, 2, 1}));
+        QCOMPARE(plan.visibleCounts(5), (QVector<int>{3, 2, 2}));
+        QCOMPARE(plan.completedAt(5), 3);
+        QVERIFY(std::abs(plan.startOf(1) - 0.6) < 1e-6 && std::abs(plan.startOf(2) - 1.05) < 1e-6);
+        // an exact length stretches (or squeezes) everything evenly
+        const InkReplayPlan slow = InkReplayPlan::build(strokes, 2.3);
+        QVERIFY(std::abs(slow.duration() - 2.3) < 1e-6);
+        QVERIFY(std::abs(slow.startOf(1) - 1.2) < 1e-6);
+        QCOMPARE(slow.visibleCounts(1.3), (QVector<int>{3, 1, 0}));
+        // a page longer than the limit is sped up to fit; a short one plays at its real pace
+        const InkReplayPlan capped = InkReplayPlan::build(strokes, 0, 0.575);
+        QVERIFY(std::abs(capped.duration() - 0.575) < 1e-6);
+        QVERIFY(std::abs(InkReplayPlan::build(strokes, 0, 20).duration() - 1.15) < 1e-6);
+        // a long rest in the middle of a stroke is shortened too; strokes with no points are skipped
+        d.id = ulidAt(t0 + 60000);
+        d.pts = {0, 0, 0.5f, 0, 5, 5, 0.5f, 5000};
+        PageDocument::Stroke empty;
+        const InkReplayPlan rest = InkReplayPlan::build({empty, d});
+        QCOMPARE(rest.strokeCount(), 1);
+        QVERIFY(std::abs(rest.duration() - 0.4) < 1e-6);
+        QCOMPARE(rest.visibleCounts(0.1), (QVector<int>{0, 1}));
+        QCOMPARE(InkReplayPlan::build({}).duration(), 0.0);
+        // a busy page: many strokes drawn over an hour still replays in 20 s, in file order
+        QVector<PageDocument::Stroke> many;
+        for (int i = 0; i < 400; ++i) {
+            PageDocument::Stroke s;
+            s.id = ulidAt(t0 + i * 9000);
+            for (int k = 0; k < 30; ++k)
+                s.pts << float(k) << float(i) << 0.5f << float(k * 40);
+            many << s;
+        }
+        const InkReplayPlan big = InkReplayPlan::build(many);
+        QVERIFY(std::abs(big.duration() - 20) < 1e-6);
+        for (int k = 1; k < 400; ++k)
+            QVERIFY(big.startOf(k) > big.startOf(k - 1) && big.strokeAt(k) == k);
+        QVERIFY(big.completedAt(10) > 190 && big.completedAt(10) < 210); // even pace: half way after half the time
+    }
+
+    void recentPages()
+    {
+        QTemporaryDir dir;
+        Library lib;
+        lib.setRootPath(dir.path());
+        const QModelIndex nb = lib.createNotebook(u"Work"_s);
+        const QModelIndex sec = lib.createSection(nb, u"Projects"_s);
+        const QString fresh = lib.pathAt(lib.createPage(sec, u"Fresh"_s));
+        const QString older = lib.pathAt(lib.createPage(sec, u"Older"_s));
+        const QString old = lib.pathAt(lib.createPage(sec, u"Ancient"_s));
+        const QString inked = lib.pathAt(lib.createPage(sec, u"Inked"_s));
+        const QString gone = lib.pathAt(lib.createPage(sec, u"Trashed"_s));
+        const QDateTime now = QDateTime::currentDateTime();
+        const auto touch = [](const QString &path, const QDateTime &when) {
+            QFile f(path);
+            QVERIFY(f.open(QIODevice::ReadWrite));
+            QVERIFY(f.setFileTime(when, QFileDevice::FileModificationTime));
+        };
+        touch(fresh, now.addSecs(-60));
+        touch(older, now.addSecs(-3 * 86400));
+        touch(old, now.addDays(-30));
+        touch(inked, now.addDays(-20)); // the page file is old, but its ink changed an hour ago
+        {
+            QFile ink(Storage::inkPathFor(inked));
+            QVERIFY(ink.open(QIODevice::WriteOnly));
+            ink.write("{\"id\":\"x\",\"tool\":\"pen\",\"color\":\"#000000\",\"width\":2,\"pts\":[1,1,0.5,0]}\n");
+        }
+        touch(Storage::inkPathFor(inked), now.addSecs(-3600));
+        touch(gone, now);
+        lib.reload();
+        QVERIFY(lib.removeNode(lib.indexForPath(gone)));
+        // a user template is a hidden page: never listed
+        QVERIFY(!lib.saveAsTemplate(fresh, u"Tpl"_s, u"T"_s).isEmpty());
+        const auto titles = [](const QVariantList &list) {
+            QStringList out;
+            for (const QVariant &v : list)
+                out << v.toMap().value(u"title"_s).toString();
+            return out;
+        };
+        const QVariantList week = lib.recentPages(7);
+        QCOMPARE(titles(week), (QStringList{u"Fresh"_s, u"Inked"_s, u"Older"_s}));
+        const QVariantMap first = week.first().toMap();
+        QCOMPARE(first.value(u"path"_s).toString(), fresh);
+        QCOMPARE(first.value(u"notebook"_s).toString(), u"Work"_s);
+        QCOMPARE(first.value(u"section"_s).toString(), u"Projects"_s);
+        QCOMPARE(first.value(u"id"_s).toString(), lib.idAt(lib.indexForPath(fresh)));
+        QVERIFY(std::abs(first.value(u"modified"_s).toLongLong() - now.addSecs(-60).toMSecsSinceEpoch()) < 2000);
+        QCOMPARE(titles(lib.recentPages(1)), (QStringList{u"Fresh"_s, u"Inked"_s}));
+        QCOMPARE(titles(lib.recentPages(0)), (QStringList{u"Fresh"_s, u"Inked"_s, u"Older"_s, u"Ancient"_s}));
     }
 
     void pageUndo()

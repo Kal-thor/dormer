@@ -16,6 +16,7 @@ set(DORMER_CORE_SOURCES
     core/printout.cpp core/printout.h
     core/inkstyle.cpp core/inkstyle.h
     core/inktiles.cpp core/inktiles.h
+    core/inkshape.cpp core/inkshape.h
     core/onenoteimport.cpp core/onenoteimport.h
     core/nodelistmodel.cpp core/nodelistmodel.h
 )
@@ -78,6 +79,7 @@ qt_add_qml_module(dormer
         qml/SettingsPage.qml
         qml/PenEditor.qml
         qml/EraserEditor.qml
+        qml/RecorderBar.qml
     SOURCES
         ${DORMER_CORE_SOURCES}
         ui/textbridge.cpp ui/textbridge.h
@@ -90,6 +92,7 @@ qt_add_qml_module(dormer
         ui/linkhelper.cpp ui/linkhelper.h
         ui/spelling.cpp ui/spelling.h
         ui/platform.cpp ui/platform.h
+        ui/media.cpp ui/media.h
 )
 
 target_include_directories(dormer PRIVATE ${CMAKE_CURRENT_SOURCE_DIR} ${CMAKE_CURRENT_SOURCE_DIR}/core ${CMAKE_CURRENT_SOURCE_DIR}/ui)
@@ -109,6 +112,16 @@ find_package(KF6Sonnet QUIET)
 if(KF6Sonnet_FOUND)
     target_link_libraries(dormer PRIVATE KF6::SonnetCore)
     target_compile_definitions(dormer PRIVATE HAVE_SONNET)
+endif()
+# Recording and read-aloud (optional: without them Recorder / ReadAloud report themselves unavailable)
+find_package(Qt6 QUIET COMPONENTS Multimedia TextToSpeech)
+if(TARGET Qt6::Multimedia)
+    target_link_libraries(dormer PRIVATE Qt6::Multimedia)
+    target_compile_definitions(dormer PRIVATE HAVE_MULTIMEDIA)
+endif()
+if(TARGET Qt6::TextToSpeech)
+    target_link_libraries(dormer PRIVATE Qt6::TextToSpeech)
+    target_compile_definitions(dormer PRIVATE HAVE_TTS)
 endif()
 
 # App icon: themed install on Linux, plus a resource copy for Windows/Android window icons.

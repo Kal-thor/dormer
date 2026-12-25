@@ -135,6 +135,8 @@ Item {
         property string eraserLook: "pencil"      // the ribbon picture: pencil (a pencil's eraser end) | block
         property bool keepShape: false            // after drawing a shape, keep drawing that shape (else back to freehand)
         property bool holdToStraighten: true      // rest the pen at the end of a straight-ish stroke: a straight line
+        property bool inkToShape: false           // Draw ▸ Ink to Shape: drawn rectangles, circles… become neat shapes
+        property bool touchPansOnly: false        // Draw ▸ Pen Mode: fingers scroll instead of drawing
     }
     // the eraser on the ribbon: whole strokes, or the ink under a circle whose size you set (EraserEditor)
     readonly property bool eraserArea: inkSettings.eraserMode !== "stroke"
@@ -454,7 +456,17 @@ Item {
     property var defaults: ({ pattern: "plain", spacing: 28, paper: "theme", paperColor: "#f4f1e8" })
     signal makeDefault(var bg)
     readonly property var look: Object.assign({}, defaults, document.background)
+    // View ▸ Switch Background: pages that follow the colour scheme show the opposite (light in a dark scheme)
+    readonly property bool switchedBackground: app ? app.appSettings.switchBackground : false
+    readonly property bool schemeDark: Kirigami.ColorUtils.brightnessForColor(schemeProbe.Kirigami.Theme.backgroundColor) === Kirigami.ColorUtils.Dark
+    Item {
+        id: schemeProbe // the colour scheme's own page colour (the canvas's theme follows the paper)
+        Kirigami.Theme.colorSet: Kirigami.Theme.View
+        Kirigami.Theme.inherit: false
+    }
     readonly property color paperColor: {
+        if (look.paper === "theme" && switchedBackground)
+            return schemeDark ? "#ffffff" : "#1f2023"
         if (look.paper === "custom")
             return look.paperColor
         for (const p of papers)
@@ -462,7 +474,7 @@ Item {
                 return p.color
         return "transparent"
     }
-    readonly property bool ownPaper: look.paper !== "theme" && paperColor.a > 0
+    readonly property bool ownPaper: (look.paper !== "theme" || switchedBackground) && paperColor.a > 0
     readonly property color ink: Kirigami.ColorUtils.brightnessForColor(paperColor) === Kirigami.ColorUtils.Light ? "#202124" : "#e8e8ea"
     function setLook(key, value) {
         let bg = Object.assign({}, look)
@@ -480,7 +492,7 @@ Item {
     // zoomed text went blurry. Away from 100% the page's text is drawn from the glyph outlines instead (sharp at any size).
     readonly property int pageTextRender: Math.abs(zoom - 1) < 0.001 ? Text.NativeRendering : Text.CurveRendering
     readonly property bool touchPan: (Kirigami.Settings.tabletMode || Kirigami.Settings.hasTransientTouchInput)
-                                     && (canvas.tool === "none" || canvas.readOnly)
+                                     && (canvas.tool === "none" || canvas.readOnly || canvas.touchPansOnly)
     readonly property var zoomSteps: [0.5, 0.67, 0.75, 0.9, 1.0, 1.1, 1.25, 1.5, 1.75, 2.0, 2.5, 3.0]
     readonly property real viewX: flick.contentX / zoom
     readonly property real viewY: flick.contentY / zoom
@@ -761,6 +773,228 @@ Item {
         const id = document.addTextBox(p.x, p.y)
         document.setMarkdown(id, text)
         Qt.callLater(() => focusObject(id))
+    }
+    // ---- OneNote ribbon commands ----
+    // the page's text, top to bottom (Send Page, Immersive Reader, Translate)
+    function pageText() {
+        let items = []
+        for (let i = 0; i < boxes.count; ++i) {
+            const it = boxes.itemAt(i)
+            if (it && (it.kind === "text" || it.kind === "table"))
+                items.push(it)
+        }
+        items.sort((a, b) => a.posY - b.posY || a.posX - b.posX)
+        let parts = []
+        for (const it of items) {
+            if (it.kind === "text") {
+                const t = it.editor.getText(0, it.editor.length).trim()
+                if (t.length > 0)
+                    parts.push(t)
+            } else {
+                let rows = []
+                for (let r = 0; r < document.tableRows(it.objId); ++r) {
+                    let cols = []
+                    for (let c = 0; c < document.tableColumns(it.objId); ++c)
+                        cols.push(document.cellText(it.objId, r, c))
+                    rows.push(cols.join("\t"))
+                }
+                parts.push(rows.join("\n"))
+            }
+        }
+        return parts.join("\n\n")
+    }
+    function sendPage() {
+        const title = document.title || i18n("Untitled page")
+        Qt.openUrlExternally("mailto:?subject=" + encodeURIComponent(title) + "&body=" + encodeURIComponent(pageText().slice(0, 6000)))
+    }
+    function insertMeetingDetails() {
+        const now = new Date()
+        insertText("## " + i18n("Meeting: %1", document.title || i18n("Untitled page")) + "\n\n"
+                   + "- " + i18n("Date: %1", now.toLocaleDateString(Qt.locale(), Locale.LongFormat)) + "\n"
+                   + "- " + i18n("Time: %1", now.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)) + "\n"
+                   + "- " + i18n("Location:") + " \u00a0\n"
+                   + "- " + i18n("Participants:") + " \u00a0\n\n"
+                   + "**" + i18n("Agenda") + "**\n\n- \u00a0\n\n"
+                   + "**" + i18n("Notes") + "**\n\n- \u00a0\n\n"
+                   + "**" + i18n("Action items") + "**\n\n- [ ] \u00a0")
+    }
+    function insertOnlineVideo(url) {
+        let u = url.trim()
+        if (!/^[a-z]+:/i.test(u))
+            u = "https://" + u
+        const host = u.replace(/^[a-z]+:\/\//i, "").split("/")[0].replace(/^www\./, "")
+        const p = insertPoint()
+        const id = document.addTextBox(p.x, p.y)
+        document.setMarkdown(id, "▶ [" + i18n("Video on %1", host) + "](" + u + ")")
+        Qt.callLater(() => focusObject(id))
+    }
+    function wordAtCaret() {
+        const b = activeBox
+        if (!b || !b.editor)
+            return ""
+        const t = b.editor.getText(0, b.editor.length), at = b.editor.cursorPosition
+        let s = at, e = at
+        while (s > 0 && /[\p{L}\p{N}'-]/u.test(t[s - 1])) --s
+        while (e < t.length && /[\p{L}\p{N}'-]/u.test(t[e])) ++e
+        return t.slice(s, e)
+    }
+    // Thesaurus and Translate open the web (no offline dictionary of meanings or translator is bundled)
+    function lookUp(kind, text) {
+        text = (text || "").trim()
+        if (text.length === 0) {
+            if (app) app.showPassiveNotification(i18n("Select a word first"))
+            return
+        }
+        if (kind === "thesaurus")
+            Qt.openUrlExternally("https://www.thesaurus.com/browse/" + encodeURIComponent(text.split(/\s+/)[0]))
+        else
+            Qt.openUrlExternally("https://translate.google.com/?sl=auto&tl=" + Qt.locale().name.split("_")[0]
+                                 + "&op=translate&text=" + encodeURIComponent(text.slice(0, 4000)))
+    }
+    function fitPageWidth() {
+        const w = Math.max(canvas.itemsRight, canvas.document.inkRight, Kirigami.Units.gridUnit * 20) + flick.margin
+        setZoom(Math.max(zoomSteps[0], Math.min(zoomSteps[zoomSteps.length - 1], (flick.width - Kirigami.Units.largeSpacing) / w)))
+        flick.contentX = 0
+    }
+    function pickPaperColor() {
+        colorDialog.selectedColor = canvas.look.paperColor
+        colorDialog.open()
+    }
+    // Check Accessibility: things on the page that are hard to read or follow
+    function checkAccessibility() {
+        let issues = []
+        if (!document.title || document.title.trim().length === 0)
+            issues.push(i18n("The page has no title, so it's hard to find and to tell apart in lists."))
+        const lum = (c) => {
+            const f = (v) => v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)
+            return 0.2126 * f(c.r) + 0.7152 * f(c.g) + 0.0722 * f(c.b)
+        }
+        const paper = canvas.ownPaper ? canvas.paperColor : Kirigami.Theme.backgroundColor
+        const contrast = (a, b) => { const x = lum(a), y = lum(b); return (Math.max(x, y) + 0.05) / (Math.min(x, y) + 0.05) }
+        let lastLevel = 0, lowColors = {}, tiny = 0, headingJump = false, tablesNoHeader = 0
+        for (let i = 0; i < boxes.count; ++i) {
+            const it = boxes.itemAt(i)
+            if (!it)
+                continue
+            if (it.kind === "table") {
+                if (!it.header && document.tableRows(it.objId) > 2)
+                    ++tablesNoHeader
+                continue
+            }
+            if (it.kind !== "text")
+                continue
+            const md = document.markdownOf(it.objId)
+            for (const m of md.matchAll(/^(#{1,6}) /gm)) {
+                const level = m[1].length
+                if (level > lastLevel + 1)
+                    headingJump = true
+                lastLevel = level
+            }
+            for (const m of md.matchAll(/color:(#[0-9a-fA-F]{6})/g))
+                if (contrast(Qt.color(m[1]), paper) < 3)
+                    lowColors[m[1]] = true
+            for (const m of md.matchAll(/font-size:([0-9.]+)pt/g))
+                if (parseFloat(m[1]) < 9)
+                    ++tiny
+        }
+        if (headingJump)
+            issues.push(i18n("Headings skip a level (e.g. Heading 1 then Heading 3); screen readers use them to move around."))
+        const lc = Object.keys(lowColors)
+        if (lc.length > 0)
+            issues.push(i18np("Text in %2 is hard to read on this page colour (low contrast).", "Text in %1 colours (%2) is hard to read on this page colour (low contrast).", lc.length, lc.join(", ")))
+        if (tiny > 0)
+            issues.push(i18np("%1 piece of text is smaller than 9 pt.", "%1 pieces of text are smaller than 9 pt.", tiny))
+        if (tablesNoHeader > 0)
+            issues.push(i18np("A table has no header row (Table tab ▸ Header Row).", "%1 tables have no header row (Table tab ▸ Header Row).", tablesNoHeader))
+        accessibilityDialog.issues = issues
+        accessibilityDialog.open()
+    }
+    Kirigami.PromptDialog {
+        id: accessibilityDialog
+        objectName: "accessibilityDialog"
+        property var issues: []
+        parent: QQC2.Overlay.overlay
+        title: i18n("Check Accessibility")
+        subtitle: issues.length === 0 ? i18n("No problems found on this page.") : issues.map(s => "• " + s).join("\n\n")
+        standardButtons: Kirigami.Dialog.Ok
+    }
+    // Insert ▸ Screen Clipping (Spectacle): the picture goes where pictures go
+    function screenClip() {
+        Platform.screenClip()
+    }
+    Connections {
+        target: Platform
+        function onScreenClipped(path) {
+            canvas.insertImages(["file://" + path])
+        }
+    }
+    // Alt+Shift+D / T / F: date, time, date and time (OneNote's keys)
+    Shortcut { sequence: "Alt+Shift+D"; enabled: !canvas.readOnly && canvas.document.loaded; onActivated: canvas.insertText(new Date().toLocaleDateString(Qt.locale(), Locale.LongFormat)) }
+    Shortcut { sequence: "Alt+Shift+T"; enabled: !canvas.readOnly && canvas.document.loaded; onActivated: canvas.insertText(new Date().toLocaleTimeString(Qt.locale(), Locale.ShortFormat)) }
+    Shortcut { sequence: "Alt+Shift+F"; enabled: !canvas.readOnly && canvas.document.loaded; onActivated: canvas.insertText(new Date().toLocaleString(Qt.locale(), Locale.ShortFormat)) }
+
+    // ---- Draw tab: Ink to Shape, Ink Replay, Pen Mode ----
+    readonly property bool inkToShape: inkSettings.inkToShape
+    function setInkToShape(on) { inkSettings.inkToShape = on }
+    readonly property bool replaying: ink.replaying
+    function toggleReplay() { ink.replaying ? ink.stopReplay() : ink.startReplay() }
+    readonly property bool touchPansOnly: inkSettings.touchPansOnly
+    function setTouchPansOnly(on) { inkSettings.touchPansOnly = on }
+
+    // ---- voice and recordings (optional: Dictation/Transcriber need voxtype, Recorder needs Qt Multimedia) ----
+    readonly property bool dictationAvailable: Dictation.available
+    readonly property bool dictating: Dictation.active
+    function dictate() {
+        if (!activeBox && !Dictation.active) {
+            // something to type into
+            const p = insertPoint()
+            const id = document.addTextBox(p.x, p.y)
+            Qt.callLater(() => focusObject(id))
+        }
+        Dictation.toggle()
+    }
+    readonly property bool transcribeAvailable: Transcriber.available
+    readonly property bool audioAvailable: Recorder.audioAvailable
+    readonly property bool videoAvailable: Recorder.videoAvailable
+    property var transcribeBox: null
+    function transcribeLive() {
+        transcribeBox = activeBox && activeBox.editor ? activeBox : null
+        if (!Transcriber.startRecording() && app)
+            app.showPassiveNotification(i18n("Couldn't start recording"))
+    }
+    function transcribeFile() {
+        transcribeBox = activeBox && activeBox.editor ? activeBox : null
+        audioDialog.open()
+    }
+    FileDialog {
+        id: audioDialog
+        title: i18n("Transcribe a Recording")
+        nameFilters: [i18n("Audio (*.wav *.mp3 *.m4a *.ogg *.oga *.opus *.flac *.webm)"), i18n("All files (*)")]
+        onAccepted: if (!Transcriber.transcribeFile(selectedFile.toString()) && canvas.app) canvas.app.showPassiveNotification(i18n("Can't read that file"))
+    }
+    Connections {
+        target: Transcriber
+        function onTranscribed(text) {
+            if (canvas.transcribeBox && canvas.transcribeBox.editor)
+                canvas.transcribeBox.editor.forceActiveFocus()
+            canvas.insertText(text.trim().length > 0 ? text.trim() : i18n("(Nothing was heard in the recording)"))
+            canvas.transcribeBox = null
+        }
+        function onFailed(message) { if (canvas.app) canvas.app.showPassiveNotification(message) }
+    }
+    function startRecording(kind) {
+        recorderBar.kind = kind
+        recorderBar.visible = true
+        if (!recorderBar.start()) {
+            recorderBar.visible = false
+            if (app) app.showPassiveNotification(Recorder.errorString || i18n("Couldn't start recording"))
+        }
+    }
+    function attachRecording(path) {
+        const p = insertPoint()
+        const id = document.addAttachment(Recorder.toUrl(path), p.x, p.y)
+        if (id.length > 0)
+            Qt.callLater(() => focusObject(id))
     }
     function insertFiles(urls) {
         const p = insertPoint()
@@ -1560,6 +1794,7 @@ Item {
 
             ColumnLayout {
                 id: header
+                visible: !(canvas.app && canvas.app.appSettings.hidePageTitle)
                 // a narrower margin on phones
                 x: canvas.app && canvas.app.compact ? Kirigami.Units.gridUnit : Kirigami.Units.gridUnit * 3
                 y: Kirigami.Units.gridUnit * 1.5
@@ -1765,7 +2000,9 @@ Item {
         anchors.bottomMargin: hbar.visible ? hbar.height : 0
         visible: canvas.document.loaded
         document: canvas.document
-        tool: canvas.readOnly ? "none" : canvas.tool
+        tool: canvas.readOnly || canvas.tool === "pan" || canvas.tool === "space" ? "none" : canvas.tool
+        inkToShape: canvas.inkToShape
+        touchDraws: !canvas.touchPansOnly
         color: canvas.inkColor
         penWidth: canvas.currentPen.width
         nibAngle: canvas.currentPen.nib !== undefined ? canvas.currentPen.nib : 45
@@ -1852,6 +2089,158 @@ Item {
             inkColorDialog.penId = id
             inkColorDialog.selectedColor = canvas.penColor(p, false)
             inkColorDialog.open()
+        }
+    }
+
+    // Panning Hand and Insert Space: over everything on the page (boxes and ink) while one of them is the tool
+    MouseArea {
+        id: pageTool
+        objectName: "pageToolArea"
+        anchors.fill: ink
+        visible: (canvas.tool === "pan" || canvas.tool === "space") && !canvas.readOnly && canvas.document.loaded
+        hoverEnabled: true
+        cursorShape: canvas.tool === "pan" ? (pressed ? Qt.ClosedHandCursor : Qt.OpenHandCursor) : Qt.SizeVerCursor
+        property point start
+        property point startContent
+        property real lineY: -1     // page y of the insert-space line
+        property real dragY: -1     // page y the drag has reached
+        readonly property real pageY: (flick.contentY + mouseY) / canvas.zoom
+        onPressed: (mouse) => {
+            start = Qt.point(mouse.x, mouse.y)
+            startContent = Qt.point(flick.contentX, flick.contentY)
+            if (canvas.tool === "space") {
+                lineY = (flick.contentY + mouse.y) / canvas.zoom
+                dragY = lineY
+            }
+        }
+        onPositionChanged: (mouse) => {
+            if (!pressed)
+                return
+            if (canvas.tool === "pan") {
+                flick.contentX = Math.max(0, Math.min(flick.contentWidth - flick.width, startContent.x - (mouse.x - start.x)))
+                flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, startContent.y - (mouse.y - start.y)))
+            } else {
+                // up takes space away, but never past what's above the line
+                const limit = canvas.document.spaceLimit(lineY)
+                dragY = Math.max(lineY - limit, (flick.contentY + mouse.y) / canvas.zoom)
+            }
+        }
+        onReleased: {
+            if (canvas.tool === "space" && Math.abs(dragY - lineY) > 2)
+                canvas.document.insertSpace(lineY, dragY - lineY)
+            lineY = -1
+            dragY = -1
+        }
+        onWheel: (wheel) => wheel.accepted = false
+        // where the space goes: a line across the page, and the band being added (or taken away)
+        Rectangle {
+            visible: canvas.tool === "space" && (pageTool.containsMouse || pageTool.pressed)
+            width: parent.width
+            height: 2
+            y: (pageTool.pressed ? pageTool.lineY * canvas.zoom - flick.contentY : pageTool.mouseY) - 1
+            color: Kirigami.Theme.highlightColor
+        }
+        Rectangle {
+            visible: canvas.tool === "space" && pageTool.pressed && Math.abs(pageTool.dragY - pageTool.lineY) > 0
+            width: parent.width
+            y: Math.min(pageTool.lineY, pageTool.dragY) * canvas.zoom - flick.contentY
+            height: Math.abs(pageTool.dragY - pageTool.lineY) * canvas.zoom
+            color: Qt.alpha(Kirigami.Theme.highlightColor, pageTool.dragY > pageTool.lineY ? 0.15 : 0.3)
+            border.width: 1
+            border.color: Qt.alpha(Kirigami.Theme.highlightColor, 0.6)
+            Kirigami.Icon {
+                anchors.centerIn: parent
+                width: Kirigami.Units.iconSizes.medium
+                height: width
+                visible: parent.height > height
+                source: Icons.get("insert-space")
+            }
+        }
+    }
+    Shortcut {
+        sequence: "Escape"
+        enabled: canvas.tool === "pan" || canvas.tool === "space" || ink.replaying
+        onActivated: {
+            if (ink.replaying)
+                ink.stopReplay()
+            else
+                canvas.pickTool("none")
+        }
+    }
+
+    // recording audio or video into the page (Insert ▸ Record Audio / Record Video)
+    RecorderBar {
+        id: recorderBar
+        objectName: "recorderBar"
+        visible: false
+        z: 6
+        anchors.horizontalCenter: flick.horizontalCenter
+        anchors.top: flick.top
+        anchors.topMargin: Kirigami.Units.largeSpacing
+        onStopped: (path) => { visible = false; canvas.attachRecording(path) }
+        onCancelled: visible = false
+        onFailed: (message) => { visible = false; if (canvas.app) canvas.app.showPassiveNotification(message) }
+    }
+    // Transcribe ▸ Start Transcribing: recording, then turning it into text
+    Rectangle {
+        objectName: "transcribeBar"
+        visible: Transcriber.recording || Transcriber.busy
+        z: 6
+        anchors.horizontalCenter: flick.horizontalCenter
+        anchors.top: flick.top
+        anchors.topMargin: Kirigami.Units.largeSpacing
+        width: transRow.implicitWidth + Kirigami.Units.largeSpacing * 2
+        height: transRow.implicitHeight + Kirigami.Units.smallSpacing * 2
+        radius: Kirigami.Units.cornerRadius + 2
+        Kirigami.Theme.colorSet: Kirigami.Theme.Header
+        Kirigami.Theme.inherit: false
+        color: Kirigami.Theme.backgroundColor
+        border.width: 1
+        border.color: Qt.alpha(Kirigami.Theme.textColor, 0.3)
+        RowLayout {
+            id: transRow
+            anchors.centerIn: parent
+            Rectangle { width: 10; height: 10; radius: 5; color: "#e0383e"; visible: Transcriber.recording }
+            QQC2.BusyIndicator { running: Transcriber.busy; visible: Transcriber.busy; implicitWidth: Kirigami.Units.iconSizes.small * 1.5; implicitHeight: implicitWidth }
+            QQC2.Label {
+                text: Transcriber.busy ? i18n("Transcribing…")
+                      : i18n("Listening %1", Math.floor(Transcriber.duration / 60000) + ":" + String(Math.floor(Transcriber.duration / 1000) % 60).padStart(2, "0"))
+            }
+            QQC2.Button {
+                visible: Transcriber.recording
+                text: i18n("Stop and Transcribe")
+                icon.source: Icons.get("media-playback-stop"); icon.color: "transparent"
+                onClicked: Transcriber.stopAndTranscribe()
+            }
+            QQC2.ToolButton {
+                icon.source: Icons.get("dialog-close"); icon.color: "transparent"
+                display: QQC2.AbstractButton.IconOnly
+                text: i18n("Cancel")
+                onClicked: Transcriber.cancel()
+            }
+        }
+    }
+    // Ink Replay running: a bar to stop it
+    Rectangle {
+        visible: ink.replaying
+        z: 6
+        anchors.horizontalCenter: flick.horizontalCenter
+        anchors.bottom: flick.bottom
+        anchors.bottomMargin: Kirigami.Units.largeSpacing
+        width: replayRow.implicitWidth + Kirigami.Units.largeSpacing * 2
+        height: replayRow.implicitHeight + Kirigami.Units.smallSpacing * 2
+        radius: Kirigami.Units.cornerRadius + 2
+        Kirigami.Theme.colorSet: Kirigami.Theme.Header
+        Kirigami.Theme.inherit: false
+        color: Kirigami.Theme.backgroundColor
+        border.width: 1
+        border.color: Qt.alpha(Kirigami.Theme.textColor, 0.3)
+        RowLayout {
+            id: replayRow
+            anchors.centerIn: parent
+            QQC2.Label { text: i18n("Ink Replay") }
+            QQC2.ProgressBar { from: 0; to: 1; value: ink.replayProgress; Layout.preferredWidth: Kirigami.Units.gridUnit * 8 }
+            QQC2.Button { text: i18n("Stop"); onClicked: ink.stopReplay() }
         }
     }
 

@@ -7,9 +7,11 @@
 // zooming only move them. What changes from frame to frame (the stroke being drawn, the selection, the lasso, laser
 // trails, the eraser ring) is painted on a small overlay item on top.
 #pragma once
+#include "inkshape.h"
 #include "inktiles.h"
 #include "pagedocument.h"
 #include <QElapsedTimer>
+#include <QImage>
 #include <QPointer>
 #include <QQuickItem>
 #include <optional>
@@ -48,6 +50,15 @@ class InkCanvas : public QQuickItem
     Q_PROPERTY(qreal nibAngle MEMBER m_nib NOTIFY styleChanged) // the fountain pen's nib (Stroke::nib)
     // holding the pen still at the end of a roughly straight stroke turns it into a straight line
     Q_PROPERTY(bool holdToStraighten MEMBER m_holdToStraighten NOTIFY styleChanged)
+    // Ink to Shape: a freehand stroke that looks like a line, rectangle, ellipse or triangle is replaced by that shape
+    // (InkShape::recognise) when the pen lifts; anything else stays as drawn
+    Q_PROPERTY(bool inkToShape MEMBER m_inkToShape NOTIFY styleChanged)
+    // false: a finger never draws (Draw ▸ Pen Mode); pens and the mouse still do
+    Q_PROPERTY(bool touchDraws MEMBER m_touchDraws NOTIFY styleChanged)
+    // Ink Replay: the page's strokes are being redrawn in the order and at the pace they were drawn (startReplay)
+    Q_PROPERTY(bool replaying READ replaying NOTIFY replayingChanged)
+    // 0..1 through the replay (0 when not replaying)
+    Q_PROPERTY(qreal replayProgress READ replayProgress NOTIFY replayProgressChanged)
     Q_PROPERTY(qreal offsetX READ offsetX WRITE setOffsetX NOTIFY offsetChanged)
     Q_PROPERTY(qreal offsetY READ offsetY WRITE setOffsetY NOTIFY offsetChanged)
     // page zoom (1 = 100 %); offsets are in zoomed (view) pixels, strokes in page pixels
@@ -74,6 +85,15 @@ public:
     Q_INVOKABLE void penBegin(const QPointF &pos, qreal pressure, bool eraserEnd);
     Q_INVOKABLE void penMove(const QPointF &pos, qreal pressure);
     Q_INVOKABLE void penEnd();
+
+    // ---- ink replay ----
+    // Redraws the page's ink stroke by stroke (InkReplayPlan): long pauses are shortened to 0.4 s and a page takes at most
+    // 20 s, or exactly `durationSec` seconds if > 0. Display only: the document is not touched and input is ignored
+    // until it ends or stopReplay() is called. Does nothing on a page without ink.
+    Q_INVOKABLE void startReplay(qreal durationSec = 0);
+    Q_INVOKABLE void stopReplay();
+    bool replaying() const { return m_replaying; }
+    qreal replayProgress() const;
 
     // ---- lasso selection ----
     bool hasSelection() const { return !m_selected.isEmpty() || !m_selObjects.isEmpty(); }
@@ -125,6 +145,10 @@ Q_SIGNALS:
     void toolChanged();
     void styleChanged();
     void shapeDrawn(); // a shape (not a straightened line) was added to the page
+    void shapeRecognised(const QString &shape); // Ink to Shape turned the stroke just drawn into this shape
+    void replayingChanged();
+    void replayProgressChanged();
+    void replayFinished(); // the replay reached its end or was stopped
     void offsetChanged();
     void drawingChanged();
     void selectionChanged();
@@ -188,6 +212,22 @@ private:
     QString m_shape;
     qreal m_nib = 45;
     bool m_holdToStraighten = true;
+    bool m_inkToShape = false;
+    bool m_touchDraws = true;
+    // replay
+    bool m_replaying = false;
+    QVector<PageDocument::Stroke> m_replayStrokes; // the strokes as they were when the replay started
+    InkReplayPlan m_replayPlan;
+    QElapsedTimer m_replayClock;
+    QTimer m_replayTimer;
+    qreal replayTime() const;
+    void replayTick();
+    void paintReplay(QPainter *p);
+    // strokes the replay has finished, painted once at the current view (offset, zoom, size)
+    QImage m_replayCache;
+    int m_replayCached = 0;
+    QPointF m_replayCacheOffset;
+    qreal m_replayCacheZoom = 0;
     QString m_drawShape;  // what the current stroke is being drawn as: "" freehand, a shape, or "line" (straightened)
     QPointF m_shapeStart; // page coordinates
     QPointF m_holdAnchor;

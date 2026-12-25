@@ -224,6 +224,12 @@ public:
     // Each of these is one undo step. widthScale multiplies the stroke widths (resizing).
     void transformStrokes(const QStringList &ids, const QTransform &transform, qreal widthScale = 1);
     Q_INVOKABLE void moveStrokes(const QStringList &ids, qreal dx, qreal dy);
+    // Insert Space (OneNote): every box whose top is at or below `y`, and every stroke whose bounds start there, moves
+    // down by `dy`. A negative `dy` removes space, but never pulls anything above `y` (things straddling `y` stay put).
+    // One undo step. Returns how far things actually moved (0 if nothing did).
+    Q_INVOKABLE qreal insertSpace(qreal y, qreal dy);
+    // How much space insertSpace(y, -d) can take out: from `y` down to the highest box/stroke top below it (0 if none).
+    Q_INVOKABLE qreal spaceLimit(qreal y) const;
     Q_INVOKABLE void removeStrokes(const QStringList &ids);
     QJsonArray strokesJson(const QStringList &ids) const;
     // Adds copies of `strokes` (new ids) shifted by `offset`; returns the new ids.

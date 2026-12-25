@@ -1183,6 +1183,61 @@ void PageDocument::moveStrokes(const QStringList &ids, qreal dx, qreal dy)
     transformStrokes(ids, QTransform::fromTranslate(dx, dy));
 }
 
+static constexpr qreal SpaceSlack = 0.01;
+
+qreal PageDocument::spaceLimit(qreal y) const
+{
+    // (stroke points are floats: a stroke moved up to the line may end a hair above it)
+    qreal top = -1;
+    const auto see = [&](qreal t) {
+        if (t >= y - SpaceSlack && (top < 0 || t < top))
+            top = t;
+    };
+    for (const Object &o : std::as_const(m_objects))
+        see(o.y);
+    for (const Stroke &s : std::as_const(m_strokes))
+        see(s.bounds.top());
+    return top < 0 ? 0 : std::max<qreal>(0, top - y);
+}
+
+qreal PageDocument::insertSpace(qreal y, qreal dy)
+{
+    if (!m_loaded || m_readOnly || dy == 0)
+        return 0;
+    if (dy < 0)
+        dy = std::max(dy, -spaceLimit(y)); // nothing moves above the line
+    if (std::abs(dy) < 1e-6)
+        return 0;
+    QList<int> rows;
+    for (int row = 0; row < m_objects.size(); ++row)
+        if (m_objects.at(row).y >= y - SpaceSlack)
+            rows << row;
+    QList<int> strokes;
+    for (int i = 0; i < m_strokes.size(); ++i)
+        if (m_strokes.at(i).bounds.top() >= y - SpaceSlack)
+            strokes << i;
+    if (rows.isEmpty() && strokes.isEmpty())
+        return 0;
+    pushUndo(); // before touching the vectors: the snapshot shares (and then detaches) them
+    for (int row : std::as_const(rows)) {
+        m_objects[row].y = std::max<qreal>(0, m_objects.at(row).y + dy);
+        Q_EMIT dataChanged(index(row), index(row), {PosYRole});
+    }
+    if (!strokes.isEmpty()) {
+        for (int i : std::as_const(strokes)) {
+            Stroke &s = m_strokes[i];
+            for (int k = 1; k < s.pts.size(); k += 4)
+                s.pts[k] = float(s.pts[k] + dy);
+            s.updateBounds();
+        }
+        m_inkDirty = true;
+        Q_EMIT strokesChanged();
+    }
+    updateExtent();
+    markDirty();
+    return dy;
+}
+
 void PageDocument::removeStrokes(const QStringList &ids)
 {
     removeSelection(ids, {});

@@ -16,6 +16,9 @@ class PenIcon : public QQuickPaintedItem
     Q_PROPERTY(QString mode MEMBER m_mode NOTIFY changed)     // icon | dot | sample
     Q_PROPERTY(qreal strokeWidth MEMBER m_width NOTIFY changed) // sample: the ink's width in page pixels
     Q_PROPERTY(QColor outline MEMBER m_outline NOTIFY changed)
+    // icon mode only: "dormer" (the pen in its ink, default) | "onenote" (a white pen, the ink only in the cap band
+    // and the tip, like OneNote's Draw tab)
+    Q_PROPERTY(QString look MEMBER m_look NOTIFY changed)
 public:
     explicit PenIcon(QQuickItem *parent = nullptr);
     void paint(QPainter *p) override;
@@ -25,12 +28,14 @@ Q_SIGNALS:
 
 private:
     QBrush inkBrush(const QRectF &area, qreal scale) const;
+    void paintOneNote(QPainter *p);
     QString m_kind = QStringLiteral("pen");
     QColor m_color = Qt::black;
     QString m_effect;
     QString m_mode = QStringLiteral("icon");
     qreal m_width = 2.5;
     QColor m_outline = QColor(0, 0, 0, 90);
+    QString m_look = QStringLiteral("dormer");
 };
 
 // effect names and stand-in colours for QML

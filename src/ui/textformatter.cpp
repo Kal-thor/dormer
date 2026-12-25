@@ -59,7 +59,7 @@ void TextFormatter::setHeading(QQuickTextDocument *qdoc, int start, int end, int
     QTextDocument *d = docOf(qdoc);
     if (!d)
         return;
-    level = std::clamp(level, 0, 3);
+    level = std::clamp(level, 0, 6);
     QTextCursor edit(d);
     edit.beginEditBlock();
     forEachBlock(d, start, end, [&](QTextBlock b) {
@@ -167,6 +167,7 @@ QVariantMap TextFormatter::charStateAt(QQuickTextDocument *qdoc, int pos) const
             {QStringLiteral("highlight"), st.value(QStringLiteral("highlight")).toString()},
             {QStringLiteral("family"), st.value(QStringLiteral("family")).toString()},
             {QStringLiteral("size"), st.value(QStringLiteral("size")).toDouble()},
+            {QStringLiteral("valign"), st.value(QStringLiteral("valign")).toString()},
             {QStringLiteral("align"), StyledText::alignmentAt(d, pos)}};
 }
 
@@ -294,6 +295,123 @@ void TextFormatter::stepFontSizes(QQuickTextDocument *qdoc, int start, int end, 
 void TextFormatter::setAlignment(QQuickTextDocument *qdoc, int start, int end, const QString &align)
 {
     StyledText::setAlignment(docOf(qdoc), start, end, align);
+}
+
+void TextFormatter::setLineSpacing(QQuickTextDocument *qdoc, int start, int end, double spacing)
+{
+    StyledText::setLineSpacing(docOf(qdoc), start, end, spacing);
+}
+
+double TextFormatter::lineSpacingAt(QQuickTextDocument *qdoc, int pos) const
+{
+    return StyledText::lineSpacingAt(docOf(qdoc), pos);
+}
+
+int TextFormatter::indentAt(QQuickTextDocument *qdoc, int pos) const
+{
+    QTextDocument *d = docOf(qdoc);
+    if (!d)
+        return 0;
+    const QTextBlock b = d->findBlock(std::max(0, pos));
+    if (QTextList *l = b.textList())
+        return l->format().indent();
+    return b.blockFormat().indent();
+}
+
+void TextFormatter::changeIndent(QQuickTextDocument *qdoc, int start, int end, int delta)
+{
+    QTextDocument *d = docOf(qdoc);
+    if (!d || delta == 0)
+        return;
+    QList<QTextBlock> blocks;
+    forEachBlock(d, start, end, [&](QTextBlock b) { blocks << b; });
+    QTextCursor edit(d);
+    edit.beginEditBlock();
+    for (const QTextBlock &b : std::as_const(blocks)) {
+        if (QTextList *l = b.textList()) {
+            // list items: one nesting level deeper or shallower (written as a nested Markdown list)
+            QTextListFormat lf = l->format();
+            const int level = lf.indent() + delta;
+            if (level < 1) {
+                leaveList(b);
+                continue;
+            }
+            const auto marker = b.blockFormat().marker();
+            lf.setIndent(std::min(level, 8));
+            // nested bullets change their look per level, like OneNote
+            if (lf.style() != QTextListFormat::ListDecimal) {
+                static const QTextListFormat::Style looks[] = {QTextListFormat::ListDisc, QTextListFormat::ListCircle, QTextListFormat::ListSquare};
+                lf.setStyle(looks[(lf.indent() - 1) % 3]);
+            }
+            QTextCursor bc(b);
+            l->remove(b);
+            // join the neighbouring list at that level (the previous item's), so numbering continues
+            QTextList *join = nullptr;
+            for (QTextBlock p = b.previous(); p.isValid() && p.textList(); p = p.previous()) {
+                if (p.textList()->format().indent() == lf.indent()) {
+                    join = p.textList();
+                    break;
+                }
+                if (p.textList()->format().indent() < lf.indent())
+                    break;
+            }
+            if (join)
+                join->add(b);
+            else
+                bc.createList(lf);
+            QTextBlockFormat bf = b.blockFormat();
+            bf.setIndent(0);
+            bf.setMarker(marker);
+            bc.setBlockFormat(bf);
+        } else {
+            StyledText::setParagraphIndent(d, b.position(), b.position(), std::max(0, b.blockFormat().indent() + delta));
+        }
+    }
+    edit.endEditBlock();
+}
+
+void TextFormatter::clearFormatting(QQuickTextDocument *qdoc, int start, int end)
+{
+    QTextDocument *d = docOf(qdoc);
+    if (!d)
+        return;
+    if (start == end) { // no selection: the whole paragraph
+        const QTextBlock b = d->findBlock(start);
+        start = b.position();
+        end = b.position() + b.length() - 1;
+    }
+    QTextCursor edit(d);
+    edit.beginEditBlock();
+    setHeading(qdoc, start, end, 0);
+    StyledText::setAlignment(d, start, end, QStringLiteral("left"));
+    StyledText::setLineSpacing(d, start, end, 1.0);
+    const int lo = std::min(start, end), hi = std::max(start, end);
+    struct Piece { int from, to; QTextCharFormat f; };
+    QList<Piece> pieces;
+    for (QTextBlock b = d->findBlock(lo); b.isValid() && b.position() <= hi; b = b.next()) {
+        for (auto it = b.begin(); !it.atEnd(); ++it) {
+            const QTextFragment fr = it.fragment();
+            const int a = std::max(lo, fr.position()), z = std::min(hi, fr.position() + fr.length());
+            if (a >= z)
+                continue;
+            const QTextCharFormat old = fr.charFormat();
+            QTextCharFormat f;
+            if (old.isAnchor()) { // links stay links
+                f.setAnchor(true);
+                f.setAnchorHref(old.anchorHref());
+                f.setForeground(old.foreground());
+                f.setFontUnderline(true);
+            }
+            pieces << Piece{a, z, f};
+        }
+    }
+    for (const Piece &p : std::as_const(pieces)) {
+        QTextCursor c(d);
+        c.setPosition(p.from);
+        c.setPosition(p.to, QTextCursor::KeepAnchor);
+        c.setCharFormat(p.f);
+    }
+    edit.endEditBlock();
 }
 
 void TextFormatter::setCharProperty(QQuickTextDocument *qdoc, int start, int end, const QString &prop, const QVariant &value)

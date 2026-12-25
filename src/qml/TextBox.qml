@@ -174,6 +174,21 @@ Item {
         TextFormatter.setAlignment(edit.textDocument, edit.selectionStart, edit.selectionEnd, align)
         sync()
     }
+    // Home ribbon (OneNote): line spacing, indent, Clear Formatting
+    function setLineSpacing(s) {
+        TextFormatter.setLineSpacing(edit.textDocument, edit.selectionStart, edit.selectionEnd, s)
+        sync()
+    }
+    function changeIndent(delta) {
+        TextFormatter.changeIndent(edit.textDocument, edit.selectionStart, edit.selectionEnd, delta)
+        sync()
+    }
+    function clearFormatting() {
+        TextFormatter.clearFormatting(edit.textDocument, edit.selectionStart, edit.selectionEnd)
+        pending = {}
+        pendingPos = -1
+        sync()
+    }
     function applyPending() {
         if (pendingPos < 0 || applying)
             return
@@ -615,6 +630,13 @@ Item {
                     event.accepted = true
                     return
                 }
+            }
+            // Tab / Shift+Tab in a list item: one level in or out (OneNote)
+            if (!ctrl && !alt && (event.key === Qt.Key_Tab || event.key === Qt.Key_Backtab)
+                    && TextFormatter.listKindAt(edit.textDocument, edit.cursorPosition) !== TextFormatter.NoList) {
+                box.changeIndent(event.key === Qt.Key_Backtab || shift ? -1 : 1)
+                event.accepted = true
+                return
             }
             // typing (or Enter) right after a link starts plain text, it doesn't make the link longer
             if (!ctrl && !alt && event.text.length > 0) {

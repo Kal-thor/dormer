@@ -194,6 +194,163 @@ Kirigami.ApplicationWindow {
         // page titles without a font of their own: "" = the default font above, 0 = 1.9 × the system size
         property string titleFontFamily: ""
         property real titleFontSize: 0
+        // View tab: page titles hidden, pages that follow the colour scheme shown the other way round, kept on top
+        property bool hidePageTitle: false
+        property bool switchBackground: false
+        property bool alwaysOnTop: false
+        // Draw tab pen pictures: "dormer" (pens in their ink) or "onenote" (white pens, coloured band and tip)
+        property string penLook: "dormer"
+    }
+    readonly property string penLook: settings.penLook
+    function setPenLook(key) { settings.penLook = key }
+    // View ▸ Always on Top: Qt's flag (Windows, X11) and, on Plasma Wayland, a KWin script
+    readonly property bool alwaysOnTop: settings.alwaysOnTop
+    function setAlwaysOnTop(on) {
+        settings.alwaysOnTop = on
+        root.flags = on ? (root.flags | Qt.WindowStaysOnTopHint) : (root.flags & ~Qt.WindowStaysOnTopHint)
+        Platform.setKeepAbove(root.title, on)
+    }
+    // View ▸ New Quick Note: a new page in the current notebook's "Quick Notes" section (made the first time)
+    function newQuickNote() {
+        if (pageDoc.dirty) pageDoc.save()
+        const id = lib.ensureSection(currentIndex(), i18nc("default section name", "Quick Notes"))
+        const sec = id.length > 0 ? lib.indexForPath(lib.pathForId(id)) : null
+        if (!sec || !sec.valid) {
+            showPassiveNotification(i18n("Make a notebook first"))
+            return
+        }
+        const idx = lib.createPage(sec, "")
+        if (idx.valid) {
+            open(idx)
+            canvas.focusTitle()
+        }
+    }
+    // History ▸ Recent Edits
+    function showRecentEdits(days, label) {
+        recentEditsDialog.title = i18n("Recent Edits: %1", label)
+        recentEditsDialog.rows = lib.recentPages(days)
+        recentEditsDialog.open()
+    }
+    Kirigami.Dialog {
+        id: recentEditsDialog
+        objectName: "recentEditsDialog"
+        property var rows: []
+        preferredWidth: Kirigami.Units.gridUnit * 30
+        preferredHeight: Math.min(root.height * 0.8, Kirigami.Units.gridUnit * 30)
+        standardButtons: Kirigami.Dialog.Close
+        ListView {
+            id: recentList
+            clip: true
+            implicitHeight: contentHeight
+            model: recentEditsDialog.rows
+            QQC2.Label {
+                anchors.centerIn: parent
+                visible: recentList.count === 0
+                text: i18n("No pages were changed in that time.")
+                opacity: 0.7
+            }
+            delegate: QQC2.ItemDelegate {
+                required property var modelData
+                width: ListView.view.width
+                contentItem: ColumnLayout {
+                    spacing: 0
+                    QQC2.Label { text: modelData.title || i18n("Untitled page"); font.weight: Font.DemiBold; elide: Text.ElideRight; Layout.fillWidth: true }
+                    QQC2.Label {
+                        text: modelData.notebook + " › " + modelData.section + "  ·  " + new Date(modelData.modified).toLocaleString(Qt.locale(), Locale.ShortFormat)
+                        opacity: 0.7; elide: Text.ElideRight; Layout.fillWidth: true
+                        font: Kirigami.Theme.smallFont
+                    }
+                }
+                onClicked: {
+                    recentEditsDialog.close()
+                    const idx = lib.indexForPath(modelData.path)
+                    if (idx.valid)
+                        root.open(idx)
+                }
+            }
+        }
+    }
+    // View ▸ Immersive Reader: the page's text, large, with Read Aloud
+    function openImmersiveReader() {
+        immersiveReader.text = canvas.pageText()
+        immersiveReader.heading = pageDoc.title || i18n("Untitled page")
+        immersiveReader.open()
+    }
+    QQC2.Popup {
+        id: immersiveReader
+        objectName: "immersiveReader"
+        property string text: ""
+        property string heading: ""
+        property real scaleFactor: 1.6
+        parent: QQC2.Overlay.overlay
+        x: 0; y: 0
+        width: parent ? parent.width : 0
+        height: parent ? parent.height : 0
+        modal: true
+        padding: 0
+        onClosed: ReadAloud.stop()
+        background: Rectangle { color: "#f6f1e7" }
+        contentItem: ColumnLayout {
+            spacing: 0
+            RowLayout {
+                Layout.fillWidth: true
+                Layout.margins: Kirigami.Units.largeSpacing
+                QQC2.ToolButton {
+                    icon.source: Icons.get(ReadAloud.speaking && !ReadAloud.paused ? "media-playback-pause" : "media-playback-start"); icon.color: "transparent"
+                    text: ReadAloud.speaking && !ReadAloud.paused ? i18n("Pause") : i18n("Read Aloud")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: ReadAloud.available
+                    onClicked: ReadAloud.speaking ? (ReadAloud.paused ? ReadAloud.resume() : ReadAloud.pause())
+                                                  : ReadAloud.speak(immersiveReader.heading + ".\n" + immersiveReader.text)
+                    QQC2.ToolTip.text: ReadAloud.available ? "" : i18n("No text-to-speech voice is installed")
+                    QQC2.ToolTip.visible: hovered && !ReadAloud.available
+                }
+                QQC2.ToolButton {
+                    icon.source: Icons.get("media-playback-stop"); icon.color: "transparent"
+                    text: i18n("Stop"); display: QQC2.AbstractButton.IconOnly
+                    enabled: ReadAloud.speaking
+                    onClicked: ReadAloud.stop()
+                }
+                QQC2.Label { text: i18n("Voice speed"); color: "#3b3b3b" }
+                QQC2.Slider { from: 0.5; to: 2.0; value: ReadAloud.rate > 0 ? ReadAloud.rate : 1; onMoved: ReadAloud.rate = value; Layout.preferredWidth: Kirigami.Units.gridUnit * 6 }
+                Item { Layout.fillWidth: true }
+                QQC2.ToolButton { text: "A−"; onClicked: immersiveReader.scaleFactor = Math.max(1, immersiveReader.scaleFactor - 0.2) }
+                QQC2.ToolButton { text: "A+"; onClicked: immersiveReader.scaleFactor = Math.min(3, immersiveReader.scaleFactor + 0.2) }
+                QQC2.ToolButton {
+                    icon.source: Icons.get("dialog-close"); icon.color: "transparent"
+                    text: i18n("Close (Esc)"); display: QQC2.AbstractButton.IconOnly
+                    onClicked: immersiveReader.close()
+                }
+            }
+            QQC2.ScrollView {
+                Layout.fillWidth: true
+                Layout.fillHeight: true
+                contentWidth: availableWidth
+                ColumnLayout {
+                    width: Math.min(parent.width, Kirigami.Units.gridUnit * 40 * immersiveReader.scaleFactor / 1.6)
+                    x: (parent.width - width) / 2
+                    spacing: Kirigami.Units.largeSpacing * 2
+                    Item { implicitHeight: Kirigami.Units.gridUnit }
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        text: immersiveReader.heading
+                        color: "#1d1d1f"
+                        wrapMode: Text.Wrap
+                        font.pointSize: Kirigami.Theme.defaultFont.pointSize * immersiveReader.scaleFactor * 1.5
+                        font.weight: Font.DemiBold
+                    }
+                    QQC2.Label {
+                        Layout.fillWidth: true
+                        text: immersiveReader.text
+                        color: "#1d1d1f"
+                        wrapMode: Text.Wrap
+                        lineHeight: 1.5
+                        font.pointSize: Kirigami.Theme.defaultFont.pointSize * immersiveReader.scaleFactor
+                    }
+                    Item { implicitHeight: Kirigami.Units.gridUnit * 2 }
+                }
+            }
+        }
     }
     readonly property string noteFamily: settings.textFamily || Kirigami.Theme.defaultFont.family
     readonly property real noteSize: settings.textSize > 0 ? settings.textSize : Kirigami.Theme.defaultFont.pointSize
@@ -2966,6 +3123,8 @@ Kirigami.ApplicationWindow {
 
     Component.onCompleted: {
         disableKirigamiBackShortcuts()
+        if (settings.alwaysOnTop)
+            Qt.callLater(() => root.setAlwaysOnTop(true))
         if (Qt.application.arguments.indexOf("--import") >= 0) {
             const a = Qt.application.arguments
             Qt.callLater(() => root.importOneNote(a[a.indexOf("--import") + 1]))

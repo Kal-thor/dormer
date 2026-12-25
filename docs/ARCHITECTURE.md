@@ -21,6 +21,7 @@
 | Search | SQLite FTS5 via Qt SQL | Cache in the user cache dir, rebuilt from the files. |
 | Spelling | KF6 Sonnet (optional) | Hunspell/Aspell dictionaries. |
 | File printouts | Qt PDF (optional) | PDF pages become pictures plus searchable text. |
+| Media | Qt Multimedia, Qt TextToSpeech (optional); `voxtype` at run time | Audio/video recordings, transcription, dictation, read aloud. |
 | Import | Rust `dormer-import` CLI on `onenote_parser` | Optional at build time; run as a separate process. |
 | Build | CMake + ECM; KDE Craft for Android | |
 
@@ -51,6 +52,7 @@ src/
     inkcanvas.*          ink layer (tiles in the scene graph, overlay for what changes every frame)
     pagepattern.*        ruled / grid / dot page backgrounds
     linkhelper.*         links for QML and the clipboard
+    media.*              Recorder, Transcriber, Dictation, ReadAloud singletons and MediaPreview (all optional)
   qml/                   Main.qml (window, actions, layouts), PageCanvas, TextBox, ImageBox, TableBox,
                          FormatBar (ribbon), side panels (history, tags, links), dialogs and pickers
 importer/                Rust OneNote converter (dormer-import)

@@ -130,7 +130,81 @@ QQC2.ToolBar {
         category: "TextStyle"
         property string fontColor: "#d93b3b"
         property string highlight: "#ffe14d"
+        property string script: "sub" // the Subscript button's last pick: sub | super
     }
+
+    // ---- ribbon menus: they take the focus, so the text box they act on is remembered when one opens ----
+    property var menuBox: null
+    property real menuSpacing: 1
+    property int menuHeading: -1
+    function captureBox() {
+        menuBox = editing ? box : null
+        menuSpacing = menuBox ? TextFormatter.lineSpacingAt(edit.textDocument, edit.cursorPosition) : 1
+        menuHeading = menuBox ? heading : -1
+    }
+    function withBox(f) {
+        const b = menuBox
+        if (!b)
+            return
+        f(b)
+        b.editor.forceActiveFocus()
+    }
+    function listKindOf(b) { return TextFormatter.listKindAt(b.editor.textDocument, b.editor.cursorPosition) }
+    function toggleScript(kind, b) {
+        b = b || box
+        if (!b)
+            return
+        b.setStyle("valign", b.charState().valign === kind ? "" : kind)
+        b.editor.forceActiveFocus()
+    }
+    // Format Painter: copies the character formatting at the caret, then gives it to the next text selected
+    property var painter: null
+    function startPainter() {
+        if (painter) {
+            painter = null
+            return
+        }
+        if (!editing)
+            return
+        const st = box.charState()
+        painter = { bold: !!st.bold, italic: !!st.italic, strikeout: !!st.strikeout, underline: !!st.underline,
+                    color: st.color || "", highlight: st.highlight || "", family: st.family || "", size: st.size || 0,
+                    valign: st.valign || "" }
+        painterFrom = edit.selectionStart + ":" + edit.selectionEnd
+    }
+    property string painterFrom: ""
+    readonly property string selKey: editing ? edit.selectionStart + ":" + edit.selectionEnd : ""
+    onSelKeyChanged: if (painter && editing && edit.selectionStart !== edit.selectionEnd && selKey !== painterFrom) painterTimer.restart()
+    Timer {
+        id: painterTimer
+        interval: 450
+        onTriggered: {
+            if (!bar.painter || !bar.editing || bar.edit.selectionStart === bar.edit.selectionEnd)
+                return
+            const p = bar.painter
+            bar.painter = null
+            for (const k in p)
+                bar.box.setStyle(k, p[k])
+        }
+    }
+    readonly property var equations: [
+        { label: i18n("Area of a circle"), eq: "A = πr²" },
+        { label: i18n("Pythagorean theorem"), eq: "a² + b² = c²" },
+        { label: i18n("Quadratic formula"), eq: "x = (−b ± √(b² − 4ac)) / 2a" },
+        { label: i18n("Binomial theorem"), eq: "(x + a)ⁿ = Σₖ₌₀ⁿ (ⁿₖ) xᵏ aⁿ⁻ᵏ" },
+        { label: i18n("Expansion of a sum"), eq: "(1 + x)ⁿ = 1 + nx/1! + n(n − 1)x²/2! + …" },
+        { label: i18n("Trig identity"), eq: "sin²α + cos²α = 1" },
+        { label: i18n("Euler's identity"), eq: "e^(iπ) + 1 = 0" }
+    ]
+    readonly property var symbols: ["€", "£", "¥", "©", "®", "™", "±", "≠", "≤", "≥", "÷", "×", "∞", "µ", "α", "β",
+                                    "π", "Ω", "∑", "√", "∫", "∆", "°", "‰", "←", "→", "↑", "↓", "↔", "⇒", "✓", "✗",
+                                    "•", "…", "—", "–", "§", "¶", "½", "¼", "¾", "²", "³", "♥", "★", "☺", "♪", "☐"]
+    // the Draw tab's pen pictures: Dormer's (ink over most of the pen) or OneNote's (white pen, coloured band and tip)
+    readonly property var penLooks: [
+        { key: "dormer", label: i18n("Dormer (Coloured Pens)") },
+        { key: "onenote", label: i18n("OneNote (White Pens, Coloured Tips)") }
+    ]
+    readonly property string penLook: app ? app.penLook : "dormer"
     // style the selection (or what's typed next) in the box being edited, and give it the focus back
     function styleText(prop, value) {
         if (!box)
@@ -228,8 +302,8 @@ QQC2.ToolBar {
         return out
     }
     // picking a pen (shortcut or tablet) brings up Draw; leaving Draw goes back to typing
-    onToolChanged: if (tool !== "none" && currentTab !== "draw") currentTab = "draw"
-    onCurrentTabChanged: if (currentTab !== "draw" && tool !== "none") toolPicked("none")
+    onToolChanged: if (tool !== "none" && tool !== "space" && currentTab !== "draw") currentTab = "draw"
+    onCurrentTabChanged: if (currentTab !== "draw" && tool !== "none" && !(tool === "space" && currentTab === "insert")) toolPicked("none")
 
     // keep the normal theme even when the page below uses its own paper colours
     Kirigami.Theme.inherit: false
@@ -301,6 +375,7 @@ QQC2.ToolBar {
                 height: parent.height
                 anchors.verticalCenter: parent.verticalCenter
                 kind: pb.modelData.type
+                look: bar.penLook
                 color: bar.canvas ? bar.canvas.penColor(pb.modelData, false) : "black"
                 effect: pb.modelData.effect || ""
                 outline: Qt.alpha(Kirigami.Theme.textColor, 0.45)
@@ -355,6 +430,7 @@ QQC2.ToolBar {
                 height: parent.height
                 anchors.verticalCenter: parent.verticalCenter
                 kind: eb.block ? "eraser" : "pencil-eraser"
+                look: bar.penLook
                 color: "#e8728c"
                 outline: Qt.alpha(Kirigami.Theme.textColor, 0.45)
             }
@@ -451,6 +527,70 @@ QQC2.ToolBar {
                 ribbonFlick.contentX = Math.max(0, Math.min(ribbonFlick.contentWidth - ribbonFlick.width, ribbonFlick.contentX - d / 2))
             }
         }
+    }
+    // a ribbon button with a drop-down arrow (OneNote's "Styles ▾"); with a menu it opens under the button
+    component DropBtn: QQC2.ToolButton {
+        id: db
+        property string tip: text
+        property var menu: null
+        property string iconName
+        property bool showText: true
+        focusPolicy: Qt.NoFocus
+        Layout.preferredHeight: bar.compact ? bar.touchSize : -1
+        contentItem: RowLayout {
+            spacing: Kirigami.Units.smallSpacing
+            Kirigami.Icon {
+                source: Icons.get(db.iconName)
+                Layout.preferredWidth: bar.btnIcon > 0 ? bar.btnIcon : Kirigami.Units.iconSizes.small
+                Layout.preferredHeight: Layout.preferredWidth
+                isMask: false
+                opacity: db.enabled ? 1 : 0.4
+            }
+            QQC2.Label {
+                visible: db.showText && !bar.compact
+                text: db.text
+                opacity: db.enabled ? 1 : 0.5
+            }
+            Kirigami.Icon {
+                source: Icons.get("arrow-down")
+                Layout.preferredWidth: Kirigami.Units.iconSizes.small / 2 + 2
+                Layout.preferredHeight: Layout.preferredWidth
+                opacity: db.enabled ? 0.8 : 0.3
+            }
+        }
+        onClicked: {
+            if (!menu)
+                return
+            bar.captureBox()
+            menu.popup(db, 0, db.height)
+        }
+        QQC2.ToolTip.text: tip
+        QQC2.ToolTip.visible: hovered && tip.length > 0 && !(menu && menu.visible)
+        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+    }
+    // the small arrow beside a button (Paste ▾, Bullets ▾): opens its menu
+    component SplitArrow: QQC2.ToolButton {
+        id: sa
+        property string tip: text
+        property var menu: null
+        signal opening()
+        focusPolicy: Qt.NoFocus
+        display: QQC2.AbstractButton.IconOnly
+        icon.source: Icons.get("arrow-down"); icon.color: "transparent"
+        icon.width: Kirigami.Units.iconSizes.small / 2 + 2
+        icon.height: Kirigami.Units.iconSizes.small / 2 + 2
+        Layout.preferredWidth: Kirigami.Units.gridUnit * 0.9
+        Layout.preferredHeight: bar.compact ? bar.touchSize : -1
+        onClicked: {
+            if (!menu)
+                return
+            bar.captureBox()
+            opening()
+            menu.popup(sa, 0, sa.height)
+        }
+        QQC2.ToolTip.text: tip
+        QQC2.ToolTip.visible: hovered && tip.length > 0
+        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
     }
     component Sep: Kirigami.Separator {
         Layout.fillHeight: true
@@ -557,6 +697,113 @@ QQC2.ToolBar {
                     onClicked: { bar.toolPicked("none"); bar.floatingCloseRequested() }
                 }
             }
+        }
+    }
+
+    // ---- Insert ▸ Symbol / Equation / Online Video, and Transcribe ----
+    QQC2.Popup {
+        id: symbolPopup
+        parent: symbolButton
+        y: symbolButton.height
+        focus: false // the caret stays in the text box
+        closePolicy: QQC2.Popup.CloseOnEscape | QQC2.Popup.CloseOnPressOutsideParent
+        contentItem: GridLayout {
+            columns: 8
+            columnSpacing: 0
+            rowSpacing: 0
+            Repeater {
+                model: bar.symbols
+                QQC2.ToolButton {
+                    required property string modelData
+                    focusPolicy: Qt.NoFocus
+                    text: modelData
+                    font.pointSize: Kirigami.Theme.defaultFont.pointSize * 1.25
+                    Layout.preferredWidth: Kirigami.Units.gridUnit * 2
+                    Layout.preferredHeight: Layout.preferredWidth
+                    onClicked: bar.canvas.insertText(modelData)
+                }
+            }
+        }
+    }
+    property var dialogBox: null
+    function insertFromDialog(text) {
+        if (dialogBox)
+            dialogBox.editor.forceActiveFocus()
+        canvas.insertText(text)
+        dialogBox = null
+    }
+    // linear equation typing: x^2 → x², a_1 → a₁, sqrt → √, pi → π …
+    function prettyEquation(s) {
+        const sup = { "0": "⁰", "1": "¹", "2": "²", "3": "³", "4": "⁴", "5": "⁵", "6": "⁶", "7": "⁷", "8": "⁸", "9": "⁹",
+                      "+": "⁺", "-": "⁻", "=": "⁼", "(": "⁽", ")": "⁾", "n": "ⁿ", "i": "ⁱ", "x": "ˣ", "k": "ᵏ" }
+        const sub = { "0": "₀", "1": "₁", "2": "₂", "3": "₃", "4": "₄", "5": "₅", "6": "₆", "7": "₇", "8": "₈", "9": "₉",
+                      "+": "₊", "-": "₋", "=": "₌", "(": "₍", ")": "₎", "a": "ₐ", "e": "ₑ", "i": "ᵢ", "k": "ₖ", "n": "ₙ", "x": "ₓ" }
+        const words = [["sqrt", "√"], ["sum", "∑"], ["int", "∫"], ["inf", "∞"], ["pi", "π"], ["alpha", "α"], ["beta", "β"],
+                       ["theta", "θ"], ["delta", "∆"], ["lambda", "λ"], ["sigma", "σ"], ["mu", "µ"], ["+-", "±"],
+                       ["<=", "≤"], [">=", "≥"], ["!=", "≠"], ["*", "·"], ["->", "→"]]
+        for (const [w, r] of words)
+            s = s.split(w).join(r)
+        const run = (map, mark) => s.replace(new RegExp("\\" + mark + "(\\{([^}]*)\\}|(\\S))", "g"), (m, a, braced, one) => {
+            const t = braced !== undefined ? braced : one
+            const out = t.split("").map(c => map[c])
+            return out.every(c => c !== undefined) ? out.join("") : m
+        })
+        s = run(sup, "^")
+        s = run(sub, "_")
+        return s
+    }
+    Kirigami.PromptDialog {
+        id: equationDialog
+        parent: QQC2.Overlay.overlay
+        title: i18n("Insert New Equation")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onOpened: { bar.dialogBox = bar.editing ? bar.box : bar.menuBox; eqField.text = ""; eqField.forceActiveFocus() }
+        onAccepted: if (eqField.text.trim().length > 0) bar.insertFromDialog(bar.prettyEquation(eqField.text.trim()))
+        ColumnLayout {
+            QQC2.TextField {
+                id: eqField
+                objectName: "equationField"
+                Layout.fillWidth: true
+                Layout.preferredWidth: Kirigami.Units.gridUnit * 22
+                placeholderText: i18n("e.g. x^2 + y_1 = sqrt(a) * pi")
+                onAccepted: equationDialog.accept()
+            }
+            QQC2.Label {
+                Layout.fillWidth: true
+                text: eqField.text.length > 0 ? bar.prettyEquation(eqField.text) : i18n("^ raises, _ lowers (use {} for more than one character); sqrt, pi, sum, int, <=, >=, != turn into symbols")
+                wrapMode: Text.Wrap
+                font.pointSize: eqField.text.length > 0 ? Kirigami.Theme.defaultFont.pointSize * 1.4 : Kirigami.Theme.smallFont.pointSize
+                opacity: eqField.text.length > 0 ? 1 : 0.7
+            }
+        }
+    }
+    Kirigami.PromptDialog {
+        id: onlineVideoDialog
+        parent: QQC2.Overlay.overlay
+        title: i18n("Online Video")
+        standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
+        onOpened: { videoField.text = ""; videoField.forceActiveFocus() }
+        onAccepted: if (videoField.text.trim().length > 0) bar.canvas.insertOnlineVideo(videoField.text.trim())
+        QQC2.TextField {
+            id: videoField
+            objectName: "onlineVideoField"
+            implicitWidth: Kirigami.Units.gridUnit * 24
+            placeholderText: i18n("Video address, e.g. https://www.youtube.com/watch?v=…")
+            onAccepted: onlineVideoDialog.accept()
+        }
+    }
+    QQC2.Menu {
+        id: transcribeMenu
+        QQC2.MenuItem {
+            text: i18n("Start Transcribing")
+            icon.source: Icons.get("media-record-audio"); icon.color: "transparent"
+            enabled: bar.canvas && bar.canvas.audioAvailable
+            onTriggered: bar.canvas.transcribeLive()
+        }
+        QQC2.MenuItem {
+            text: i18n("Upload Audio…")
+            icon.source: Icons.get("document-open"); icon.color: "transparent"
+            onTriggered: bar.canvas.transcribeFile()
         }
     }
 
@@ -680,8 +927,30 @@ QQC2.ToolBar {
                                                 : Kirigami.Units.iconSizes.medium + Kirigami.Units.smallSpacing * 3
             currentIndex: bar.tabIndex
 
-            // Home: clipboard, character and paragraph formatting
+            // Home (OneNote's order): clipboard · font · character · paragraph · tags · styles · send, meeting, voice
             RibbonRow {
+                Btn {
+                    objectName: "ribbonPaste"
+                    icon.source: Icons.get("edit-paste"); icon.color: "transparent"; text: i18n("Paste"); tip: i18n("Paste text or a picture (Ctrl+V)")
+                    enabled: bar.pageOpen
+                    onClicked: bar.editing ? bar.edit.paste() : bar.canvas.pasteImage()
+                }
+                SplitArrow {
+                    objectName: "ribbonPasteMenu"
+                    text: i18n("Paste Options"); enabled: bar.pageOpen
+                    menu: QQC2.Menu {
+                        QQC2.MenuItem {
+                            text: i18n("Paste"); icon.source: Icons.get("edit-paste"); icon.color: "transparent"
+                            onTriggered: bar.menuBox ? bar.withBox(b => b.editor.paste()) : bar.canvas.pasteImage()
+                        }
+                        QQC2.MenuItem {
+                            objectName: "ribbonPastePlain"
+                            text: i18n("Paste as Plain Text (Ctrl+Shift+V)"); icon.source: Icons.get("edit-paste-style"); icon.color: "transparent"
+                            enabled: bar.menuBox !== null
+                            onTriggered: bar.withBox(b => b.pastePlain())
+                        }
+                    }
+                }
                 Btn {
                     icon.source: Icons.get("edit-cut"); icon.color: "transparent"; text: i18n("Cut"); tip: i18n("Cut (Ctrl+X)")
                     enabled: bar.editing && bar.edit.selectedText.length > 0
@@ -693,15 +962,13 @@ QQC2.ToolBar {
                     onClicked: bar.edit.copy()
                 }
                 Btn {
-                    icon.source: Icons.get("edit-paste"); icon.color: "transparent"; text: i18n("Paste"); tip: i18n("Paste text or a picture (Ctrl+V)")
-                    enabled: bar.document && bar.document.loaded
-                    onClicked: bar.editing ? bar.edit.paste() : bar.canvas.pasteImage()
-                }
-                FmtButton {
-                    objectName: "ribbonPastePlain"
-                    icon.source: Icons.get("edit-paste-style"); icon.color: "transparent"; text: i18n("Paste as Plain Text")
-                    tip: i18n("Paste only the text, taking on the formatting where it lands (Ctrl+Shift+V)")
-                    onClicked: bar.box.pastePlain()
+                    objectName: "ribbonFormatPainter"
+                    icon.source: Icons.get("format-painter"); icon.color: "transparent"; text: i18n("Format Painter")
+                    tip: i18n("Format Painter: copy the formatting here, then select the text to give it to")
+                    enabled: bar.editing || bar.painter !== null
+                    checkable: true
+                    checked: bar.painter !== null
+                    onClicked: bar.startPainter()
                 }
                 Sep {}
                 FontButton {
@@ -736,30 +1003,14 @@ QQC2.ToolBar {
                     onClicked: bar.box.toggleFont("italic")
                 }
                 FmtButton {
-                    icon.source: Icons.get("format-text-strikethrough"); icon.color: "transparent"; text: i18n("Strikethrough"); tip: i18n("Strikethrough (Ctrl+Shift+X)")
-                    checkable: true; checked: bar.selFont ? bar.selFont.strikeout : false
-                    onClicked: bar.box.toggleFont("strikeout")
-                }
-                FmtButton {
                     icon.source: Icons.get("format-text-underline"); icon.color: "transparent"; text: i18n("Underline"); tip: i18n("Underline (Ctrl+U)")
                     checkable: true; checked: bar.selFont ? bar.selFont.underline : false
                     onClicked: bar.box.toggleFont("underline")
                 }
-                ColorSplitButton {
-                    objectName: "ribbonHighlight"
-                    iconName: "format-fill-color"
-                    text: i18n("Highlight")
-                    tip: i18n("Highlight the text (arrow: pick a colour)")
-                    noneLabel: i18n("No Highlight")
-                    colors: bar.highlightColors
-                    current: styleSettings.highlight
-                    active: bar.editing
-                    onPicked: (c) => {
-                        if (c)
-                            styleSettings.highlight = c
-                        // the button toggles: applying the same highlight again removes it
-                        bar.styleText("highlight", c && bar.selFont && bar.selFont.highlight === c ? "" : c)
-                    }
+                FmtButton {
+                    icon.source: Icons.get("format-text-strikethrough"); icon.color: "transparent"; text: i18n("Strikethrough"); tip: i18n("Strikethrough (Ctrl+Shift+X)")
+                    checkable: true; checked: bar.selFont ? bar.selFont.strikeout : false
+                    onClicked: bar.box.toggleFont("strikeout")
                 }
                 ColorSplitButton {
                     objectName: "ribbonFontColor"
@@ -777,24 +1028,50 @@ QQC2.ToolBar {
                         bar.styleText("color", c && bar.selFont && bar.selFont.color === c ? "" : c)
                     }
                 }
-                Sep {}
-                Repeater {
-                    model: [
-                        { level: 0, label: i18nc("normal paragraph", "Text"), tip: i18n("Normal text (Ctrl+Alt+0)") },
-                        { level: 1, label: "H1", tip: i18n("Heading 1 (Ctrl+Alt+1)") },
-                        { level: 2, label: "H2", tip: i18n("Heading 2 (Ctrl+Alt+2)") },
-                        { level: 3, label: "H3", tip: i18n("Heading 3 (Ctrl+Alt+3)") }
-                    ]
-                    FmtButton {
-                        required property var modelData
-                        text: modelData.label
-                        tip: modelData.tip
-                        display: QQC2.AbstractButton.TextOnly
-                        checkable: true
-                        checked: bar.editing && bar.heading === modelData.level
-                        font.weight: modelData.level > 0 ? Font.DemiBold : Font.Normal
-                        onClicked: bar.box.setHeading(modelData.level)
+                ColorSplitButton {
+                    objectName: "ribbonHighlight"
+                    iconName: "format-fill-color"
+                    text: i18n("Highlight")
+                    tip: i18n("Highlight the text (arrow: pick a colour)")
+                    noneLabel: i18n("No Highlight")
+                    colors: bar.highlightColors
+                    current: styleSettings.highlight
+                    active: bar.editing
+                    onPicked: (c) => {
+                        if (c)
+                            styleSettings.highlight = c
+                        // the button toggles: applying the same highlight again removes it
+                        bar.styleText("highlight", c && bar.selFont && bar.selFont.highlight === c ? "" : c)
                     }
+                }
+                FmtButton {
+                    objectName: "ribbonScript"
+                    readonly property bool sup: styleSettings.script === "super"
+                    icon.source: Icons.get(sup ? "format-text-superscript" : "format-text-subscript"); icon.color: "transparent"
+                    text: sup ? i18n("Superscript") : i18n("Subscript")
+                    tip: sup ? i18n("Superscript (arrow: subscript)") : i18n("Subscript (arrow: superscript)")
+                    checkable: true; checked: bar.selFont ? bar.selFont.valign === styleSettings.script : false
+                    onClicked: bar.toggleScript(styleSettings.script)
+                }
+                SplitArrow {
+                    text: i18n("Subscript or Superscript")
+                    enabled: bar.editing || (menu && menu.visible)
+                    menu: QQC2.Menu {
+                        QQC2.MenuItem {
+                            text: i18n("Subscript"); icon.source: Icons.get("format-text-subscript"); icon.color: "transparent"
+                            onTriggered: { styleSettings.script = "sub"; bar.withBox(b => bar.toggleScript("sub", b)) }
+                        }
+                        QQC2.MenuItem {
+                            text: i18n("Superscript"); icon.source: Icons.get("format-text-superscript"); icon.color: "transparent"
+                            onTriggered: { styleSettings.script = "super"; bar.withBox(b => bar.toggleScript("super", b)) }
+                        }
+                    }
+                }
+                FmtButton {
+                    objectName: "ribbonClearFormatting"
+                    icon.source: Icons.get("format-clear"); icon.color: "transparent"; text: i18n("Clear All Formatting")
+                    tip: i18n("Clear All Formatting: back to plain, normal text")
+                    onClicked: bar.box.clearFormatting()
                 }
                 Sep {}
                 FmtButton {
@@ -802,18 +1079,44 @@ QQC2.ToolBar {
                     checkable: true; checked: bar.listKind === TextFormatter.Bullets
                     onClicked: bar.box.toggleList(TextFormatter.Bullets)
                 }
+                SplitArrow {
+                    text: i18n("Bullet Library")
+                    enabled: bar.editing || (menu && menu.visible)
+                    menu: QQC2.Menu {
+                        QQC2.MenuItem { text: i18n("Bulleted List"); onTriggered: bar.withBox(b => { if (bar.listKindOf(b) !== TextFormatter.Bullets) b.toggleList(TextFormatter.Bullets) }) }
+                        QQC2.MenuItem { text: i18n("To-Do List"); onTriggered: bar.withBox(b => { if (bar.listKindOf(b) !== TextFormatter.Checklist) b.toggleList(TextFormatter.Checklist) }) }
+                        QQC2.MenuSeparator {}
+                        QQC2.MenuItem { text: i18n("Indent One Level (Tab)"); onTriggered: bar.withBox(b => b.changeIndent(1)) }
+                        QQC2.MenuItem { text: i18n("Outdent One Level (Shift+Tab)"); onTriggered: bar.withBox(b => b.changeIndent(-1)) }
+                        QQC2.MenuItem { text: i18n("No List"); onTriggered: bar.withBox(b => { const k = bar.listKindOf(b); if (k !== TextFormatter.NoList) b.toggleList(k) }) }
+                    }
+                }
                 FmtButton {
                     icon.source: Icons.get("format-list-ordered"); icon.color: "transparent"; text: i18n("Numbering"); tip: i18n("Numbered list (Ctrl+/)")
                     checkable: true; checked: bar.listKind === TextFormatter.Numbers
                     onClicked: bar.box.toggleList(TextFormatter.Numbers)
                 }
-                FmtButton {
-                    icon.source: Icons.get("checkbox"); icon.color: "transparent"; text: i18n("To Do"); tip: i18n("To-do item (Ctrl+1; press again to tick)")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    checkable: true; checked: bar.listKind === TextFormatter.Checklist
-                    onClicked: bar.box.checklistKey()
+                SplitArrow {
+                    text: i18n("Numbering Library")
+                    enabled: bar.editing || (menu && menu.visible)
+                    menu: QQC2.Menu {
+                        QQC2.MenuItem { text: i18n("Numbered List"); onTriggered: bar.withBox(b => { if (bar.listKindOf(b) !== TextFormatter.Numbers) b.toggleList(TextFormatter.Numbers) }) }
+                        QQC2.MenuSeparator {}
+                        QQC2.MenuItem { text: i18n("Indent One Level (Tab)"); onTriggered: bar.withBox(b => b.changeIndent(1)) }
+                        QQC2.MenuItem { text: i18n("Outdent One Level (Shift+Tab)"); onTriggered: bar.withBox(b => b.changeIndent(-1)) }
+                        QQC2.MenuItem { text: i18n("No List"); onTriggered: bar.withBox(b => { const k = bar.listKindOf(b); if (k !== TextFormatter.NoList) b.toggleList(k) }) }
+                    }
                 }
-                Sep {}
+                FmtButton {
+                    objectName: "ribbonOutdent"
+                    icon.source: Icons.get("format-indent-less"); icon.color: "transparent"; text: i18n("Decrease Indent"); tip: i18n("Decrease Indent Position (Shift+Tab in a list)")
+                    onClicked: bar.box.changeIndent(-1)
+                }
+                FmtButton {
+                    objectName: "ribbonIndent"
+                    icon.source: Icons.get("format-indent-more"); icon.color: "transparent"; text: i18n("Increase Indent"); tip: i18n("Increase Indent Position (Tab in a list)")
+                    onClicked: bar.box.changeIndent(1)
+                }
                 Repeater {
                     model: [
                         { key: "left", icon: "format-justify-left", label: i18n("Align Left"), tip: i18n("Align left (Ctrl+L)") },
@@ -828,101 +1131,174 @@ QQC2.ToolBar {
                         onClicked: bar.box.setAlign(modelData.key)
                     }
                 }
-                Btn {
-                    id: tagButton
-                    objectName: "ribbonTagMenu"
-                    icon.source: Icons.get("tag"); icon.color: "transparent"; text: i18n("Tag"); tip: i18n("Tag the line (Ctrl+2 … Ctrl+9)")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    enabled: bar.editing || tagMenu.visible
-                    checkable: true
-                    checked: tagMenu.visible || bar.paraTags.length > 0
-                    onClicked: {
-                        if (tagMenu.visible) {
-                            tagMenu.close()
-                            return
-                        }
-                        // the menu takes focus from the text box: remember which box and line it's for
-                        tagMenu.target = bar.box
-                        tagMenu.tags = bar.paraTags
-                        tagMenu.popup(tagButton, 0, tagButton.height)
-                    }
-                    QQC2.Menu {
-                        id: tagMenu
-                        property var target: null
-                        property var tags: []
-                        implicitWidth: Kirigami.Units.gridUnit * 17
-                        function apply(f) {
-                            if (!target)
-                                return
-                            const ed = target.editor
-                            f(target)
-                            ed.forceActiveFocus()
-                        }
+                DropBtn {
+                    objectName: "ribbonLineSpacing"
+                    iconName: "format-line-spacing"; showText: false
+                    text: i18n("Paragraph Line Spacing"); tip: i18n("Paragraph line spacing")
+                    enabled: bar.editing || (menu && menu.visible)
+                    menu: QQC2.Menu {
                         Repeater {
-                            model: bar.app ? bar.app.tagDefinitions : []
+                            model: [1.0, 1.15, 1.5, 2.0, 2.5, 3.0]
                             QQC2.MenuItem {
-                                required property var modelData
-                                required property int index
-                                text: modelData.emoji + "   " + (modelData.label || modelData.emoji) + (index < 8 ? "   (Ctrl+" + (index + 2) + ")" : "")
+                                required property real modelData
+                                text: modelData.toLocaleString(Qt.locale(), "f", modelData === 1.15 ? 2 : 1)
                                 checkable: true
-                                checked: tagMenu.tags.indexOf(modelData.emoji) >= 0
-                                onTriggered: tagMenu.apply(b => b.toggleTag(modelData.emoji))
+                                checked: bar.menuSpacing === modelData
+                                onTriggered: bar.withBox(b => b.setLineSpacing(modelData))
                             }
                         }
-                        QQC2.MenuSeparator {}
+                    }
+                }
+                Sep {}
+                // OneNote's "To Do Tag": the button makes (and ticks) a to-do; the arrow has every tag
+                Btn {
+                    id: tagButton
+                    objectName: "ribbonToDoTag"
+                    icon.source: Icons.get("checkbox"); icon.color: "transparent"; text: i18n("To Do Tag"); tip: i18n("To Do Tag (Ctrl+1; press again to tick it)")
+                    enabled: bar.editing
+                    checkable: true
+                    checked: bar.listKind === TextFormatter.Checklist
+                    onClicked: bar.box.checklistKey()
+                }
+                SplitArrow {
+                    id: tagArrow
+                    objectName: "ribbonTagMenu"
+                    text: i18n("Tags"); tip: i18n("Tag the line (Ctrl+2 … Ctrl+9)")
+                    enabled: bar.editing || tagMenu.visible
+                    menu: tagMenu
+                    onOpening: tagMenu.tags = bar.paraTags
+                }
+                QQC2.Menu {
+                    id: tagMenu
+                    property var tags: []
+                    implicitWidth: Kirigami.Units.gridUnit * 17
+                    QQC2.MenuItem {
+                        text: "☐   " + i18n("To Do") + "   (Ctrl+1)"
+                        checkable: true
+                        checked: bar.menuBox !== null && bar.listKindOf(bar.menuBox) === TextFormatter.Checklist
+                        onTriggered: bar.withBox(b => b.checklistKey())
+                    }
+                    Repeater {
+                        model: bar.app ? bar.app.tagDefinitions : []
                         QQC2.MenuItem {
-                            text: i18n("Remove Tags")
-                            icon.source: Icons.get("edit-clear"); icon.color: "transparent"
-                            enabled: tagMenu.tags.length > 0
-                            onTriggered: tagMenu.apply(b => b.clearTags())
+                            required property var modelData
+                            required property int index
+                            text: modelData.emoji + "   " + (modelData.label || modelData.emoji) + (index < 8 ? "   (Ctrl+" + (index + 2) + ")" : "")
+                            checkable: true
+                            checked: tagMenu.tags.indexOf(modelData.emoji) >= 0
+                            onTriggered: bar.withBox(b => b.toggleTag(modelData.emoji))
                         }
-                        QQC2.MenuItem {
-                            text: i18n("Customize Tags…")
-                            icon.source: Icons.get("configure"); icon.color: "transparent"
-                            onTriggered: bar.app.customizeTags()
-                        }
+                    }
+                    QQC2.MenuSeparator {}
+                    QQC2.MenuItem {
+                        text: i18n("Remove Tags")
+                        icon.source: Icons.get("edit-clear"); icon.color: "transparent"
+                        enabled: tagMenu.tags.length > 0
+                        onTriggered: bar.withBox(b => b.clearTags())
+                    }
+                    QQC2.MenuItem {
+                        text: i18n("Customize Tags…")
+                        icon.source: Icons.get("configure"); icon.color: "transparent"
+                        onTriggered: bar.app.customizeTags()
                     }
                 }
                 Btn {
                     objectName: "ribbonFindTags"
-                    icon.source: Icons.get("tag-folder"); icon.color: "transparent"; text: i18n("Find Tags"); tip: i18n("Tags summary: every tagged line, in one list (Ctrl+Shift+T)")
-                    display: QQC2.AbstractButton.TextBesideIcon
+                    icon.source: Icons.get("tag-folder"); icon.color: "transparent"; text: i18n("Find Tags"); tip: i18n("Find Tags: every tagged line, in one list (Ctrl+Shift+T)")
                     checkable: true
                     checked: bar.app ? bar.app.tagsOpen : false
                     onClicked: bar.app.toggleTags()
                 }
-                Btn {
-                    objectName: "ribbonLinkedFrom"
-                    icon.source: Icons.get("insert-link"); icon.color: "transparent"; text: i18n("Linked From"); tip: i18n("Pages that link here, and pages that mention this one without a link (Ctrl+Shift+B)")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    checkable: true
-                    checked: bar.app ? bar.app.linksOpen : false
-                    onClicked: bar.app.toggleLinks()
+                Sep {}
+                DropBtn {
+                    objectName: "ribbonStyles"
+                    iconName: "format-styles"
+                    text: i18n("Styles"); tip: i18n("Paragraph styles: headings, normal text (Ctrl+Alt+0 … 3)")
+                    enabled: bar.editing || (menu && menu.visible)
+                    menu: QQC2.Menu {
+                        Repeater {
+                            model: [
+                                { level: 1, label: i18n("Heading 1"), key: "Ctrl+Alt+1", size: 2.0 },
+                                { level: 2, label: i18n("Heading 2"), key: "Ctrl+Alt+2", size: 1.5 },
+                                { level: 3, label: i18n("Heading 3"), key: "Ctrl+Alt+3", size: 1.2 },
+                                { level: 4, label: i18n("Heading 4"), key: "", size: 1.0 },
+                                { level: 5, label: i18n("Heading 5"), key: "", size: 0.9 },
+                                { level: 6, label: i18n("Heading 6"), key: "", size: 0.8 },
+                                { level: 0, label: i18n("Normal"), key: "Ctrl+Alt+0", size: 1.0 }
+                            ]
+                            QQC2.MenuItem {
+                                required property var modelData
+                                objectName: "style-h" + modelData.level
+                                text: modelData.label + (modelData.key ? "   (" + modelData.key + ")" : "")
+                                font.weight: modelData.level > 0 ? Font.DemiBold : Font.Normal
+                                font.pointSize: Kirigami.Theme.defaultFont.pointSize * Math.min(1.5, modelData.size)
+                                checkable: true
+                                checked: bar.menuHeading === modelData.level
+                                onTriggered: bar.withBox(b => b.setHeading(modelData.level))
+                            }
+                        }
+                    }
                 }
                 Sep {}
-                FmtButton {
-                    icon.source: Icons.get("insert-link"); icon.color: "transparent"; text: i18n("Link"); tip: i18n("Link (Ctrl+K)")
-                    onClicked: bar.box.page.askLink(bar.box)
+                Btn {
+                    objectName: "ribbonSendPage"
+                    icon.source: Icons.get("mail-send"); icon.color: "transparent"; text: i18n("Send Page")
+                    tip: i18n("Send Page: e-mail this page's text with your mail app")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: bar.pageOpen
+                    onClicked: bar.canvas.sendPage()
+                }
+                Btn {
+                    objectName: "ribbonMeetingDetails"
+                    icon.source: Icons.get("meeting-details"); icon.color: "transparent"; text: i18n("Meeting Details")
+                    tip: i18n("Meeting Details: add a block for the meeting's date, time, place, people and agenda")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: bar.pageOpen
+                    onClicked: bar.canvas.insertMeetingDetails()
+                }
+                Btn {
+                    objectName: "ribbonDictate"
+                    icon.source: Icons.get("dictate"); icon.color: "transparent"; text: i18n("Dictate")
+                    tip: bar.canvas && bar.canvas.dictationAvailable ? i18n("Dictate: speak and the words are typed where the caret is (press again to stop)")
+                                                                     : i18n("Dictate needs a dictation tool (voxtype) installed")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: bar.pageOpen && bar.canvas.dictationAvailable
+                    checkable: true
+                    checked: bar.canvas && bar.canvas.dictating
+                    onClicked: bar.canvas.dictate()
+                }
+                DropBtn {
+                    objectName: "ribbonTranscribe"
+                    iconName: "transcribe"
+                    text: i18n("Transcribe"); tip: i18n("Transcribe: turn a recording into text on the page")
+                    enabled: bar.pageOpen && bar.canvas.transcribeAvailable
+                    menu: transcribeMenu
                 }
             }
 
             // Insert
             RibbonRow {
-                Btn {
+                DropBtn {
                     id: tableButton
-                    icon.source: Icons.get("insert-table"); icon.color: "transparent"; text: i18n("Table"); tip: i18n("Insert table… (Tab moves between cells)")
-                    display: QQC2.AbstractButton.TextBesideIcon
+                    objectName: "ribbonTable"
+                    iconName: "insert-table"
+                    text: i18n("Table"); tip: i18n("Insert table… (Tab moves between cells)")
                     enabled: bar.pageOpen
                     onClicked: bar.insertTableRequested(tableButton)
                 }
+                Sep {}
                 Btn {
-                    icon.source: Icons.get("insert-image"); icon.color: "transparent"; text: i18n("Picture"); tip: i18n("Insert picture… (or paste with Ctrl+V, or drop files on the page)")
+                    objectName: "ribbonInsertSpace"
+                    icon.source: Icons.get("insert-space"); icon.color: "transparent"; text: i18n("Insert Space")
+                    tip: i18n("Insert Space: drag down on the page to make room, up to take it away")
                     display: QQC2.AbstractButton.TextBesideIcon
                     enabled: bar.pageOpen
-                    onClicked: bar.insertImageRequested()
+                    checkable: true; checked: bar.tool === "space"
+                    onClicked: bar.toolPicked(bar.tool === "space" ? "none" : "space")
                 }
+                Sep {}
                 Btn {
-                    icon.source: Icons.get("mail-attachment"); icon.color: "transparent"; text: i18n("File"); tip: i18n("Attach a file: a copy is kept in the notebook, Ctrl+click the link to open it")
+                    icon.source: Icons.get("mail-attachment"); icon.color: "transparent"; text: i18n("File Attachment"); tip: i18n("Attach a file: a copy is kept in the notebook, Ctrl+click it to open")
                     display: QQC2.AbstractButton.TextBesideIcon
                     enabled: bar.pageOpen
                     onClicked: bar.insertFileRequested()
@@ -937,6 +1313,42 @@ QQC2.ToolBar {
                     enabled: bar.pageOpen && bar.document.printoutAvailable()
                     onClicked: bar.insertPrintoutRequested()
                 }
+                Sep {}
+                Btn {
+                    objectName: "ribbonScreenClipping"
+                    icon.source: Icons.get("screen-clipping"); icon.color: "transparent"; text: i18n("Screen Clipping")
+                    tip: Platform.screenClipAvailable() ? i18n("Screen Clipping: drag over part of the screen to put a picture of it on the page")
+                                                        : i18n("Screen Clipping needs Spectacle (KDE's screenshot tool)")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: bar.pageOpen && Platform.screenClipAvailable()
+                    onClicked: bar.canvas.screenClip()
+                }
+                DropBtn {
+                    objectName: "ribbonPictures"
+                    iconName: "insert-image"
+                    text: i18n("Pictures"); tip: i18n("Insert pictures (or paste with Ctrl+V, or drop files on the page)")
+                    enabled: bar.pageOpen
+                    menu: QQC2.Menu {
+                        QQC2.MenuItem { text: i18n("From File…"); icon.source: Icons.get("document-open"); icon.color: "transparent"; onTriggered: bar.insertImageRequested() }
+                        QQC2.MenuItem { text: i18n("From the Clipboard"); icon.source: Icons.get("edit-paste"); icon.color: "transparent"; enabled: bar.document && bar.document.clipboardHasImage(); onTriggered: bar.canvas.pasteImage() }
+                        QQC2.MenuItem { text: i18n("Screen Clipping"); icon.source: Icons.get("screen-clipping"); icon.color: "transparent"; enabled: Platform.screenClipAvailable(); onTriggered: bar.canvas.screenClip() }
+                    }
+                }
+                Sep {}
+                DropBtn {
+                    objectName: "ribbonTemplate"
+                    iconName: "page-templates"
+                    text: i18n("Page Templates"); tip: i18n("New pages from templates, and daily notes")
+                    menu: QQC2.Menu {
+                        QQC2.MenuItem { text: i18n("Page Templates…   (Ctrl+Alt+N)"); icon.source: Icons.get("document-new-from-template"); icon.color: "transparent"; onTriggered: bar.app.newPageFromTemplate(false) }
+                        QQC2.MenuItem { text: i18n("Save Current Page as a Template…"); icon.source: Icons.get("document-save-as-template"); icon.color: "transparent"; enabled: bar.pageOpen; onTriggered: bar.app.askSaveTemplate(bar.app.currentPath) }
+                        QQC2.MenuSeparator {}
+                        QQC2.MenuItem { objectName: "ribbonDaily"; text: i18n("Today's Daily Note   (Ctrl+Shift+D)"); icon.source: Icons.get("view-calendar-day"); icon.color: "transparent"; onTriggered: bar.app.openDaily("") }
+                        QQC2.MenuItem { objectName: "ribbonDailyCalendar"; text: i18n("Daily Note for Another Day…"); icon.source: Icons.get("view-calendar"); icon.color: "transparent"; onTriggered: bar.app.showDailyCalendar(templatesAnchor) }
+                    }
+                    Item { id: templatesAnchor; anchors.fill: parent }
+                }
+                Sep {}
                 Btn {
                     icon.source: Icons.get("insert-link"); icon.color: "transparent"; text: i18n("Link"); tip: i18n("Link (Ctrl+K)")
                     display: QQC2.AbstractButton.TextBesideIcon
@@ -945,57 +1357,121 @@ QQC2.ToolBar {
                 }
                 Sep {}
                 Btn {
-                    icon.source: Icons.get("view-calendar-day"); icon.color: "transparent"; text: i18n("Date"); tip: i18n("Insert today's date")
+                    icon.source: Icons.get("view-calendar-day"); icon.color: "transparent"; text: i18n("Date"); tip: i18n("Insert today's date (Alt+Shift+D)")
                     display: QQC2.AbstractButton.TextBesideIcon
                     enabled: bar.pageOpen
                     onClicked: bar.canvas.insertText(new Date().toLocaleDateString(Qt.locale(), Locale.LongFormat))
                 }
                 Btn {
-                    icon.source: Icons.get("clock"); icon.color: "transparent"; text: i18n("Time"); tip: i18n("Insert the current time")
+                    icon.source: Icons.get("clock"); icon.color: "transparent"; text: i18n("Time"); tip: i18n("Insert the current time (Alt+Shift+T)")
                     display: QQC2.AbstractButton.TextBesideIcon
                     enabled: bar.pageOpen
                     onClicked: bar.canvas.insertText(new Date().toLocaleTimeString(Qt.locale(), Locale.ShortFormat))
                 }
                 Btn {
-                    icon.source: Icons.get("view-calendar-time-spent"); icon.color: "transparent"; text: i18n("Date & Time"); tip: i18n("Insert the date and time")
+                    icon.source: Icons.get("view-calendar-time-spent"); icon.color: "transparent"; text: i18n("Date && Time"); tip: i18n("Insert the date and time (Alt+Shift+F)")
+                    display: QQC2.AbstractButton.TextBesideIcon
                     enabled: bar.pageOpen
                     onClicked: bar.canvas.insertText(new Date().toLocaleString(Qt.locale(), Locale.ShortFormat))
                 }
                 Sep {}
-                Btn {
-                    objectName: "ribbonTemplate"
-                    icon.source: Icons.get("document-new-from-template"); icon.color: "transparent"; text: i18n("Template")
-                    tip: i18n("New page from a template (Ctrl+Alt+N); save any page as one by right-clicking it ▸ Save as Template…")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    onClicked: bar.app.newPageFromTemplate(false)
+                DropBtn {
+                    id: symbolButton
+                    objectName: "ribbonSymbol"
+                    iconName: "insert-symbol"
+                    text: i18n("Symbol"); tip: i18n("Insert a symbol")
+                    enabled: bar.pageOpen
+                    onClicked: symbolPopup.open()
+                }
+                DropBtn {
+                    objectName: "ribbonEquation"
+                    iconName: "insert-equation"
+                    text: i18n("Equation"); tip: i18n("Insert a common equation, or type one with ^ and _ for powers and indexes")
+                    enabled: bar.pageOpen
+                    menu: QQC2.Menu {
+                        Repeater {
+                            model: bar.equations
+                            QQC2.MenuItem {
+                                required property var modelData
+                                text: modelData.label + "\n" + modelData.eq
+                                onTriggered: bar.canvas.insertText(modelData.eq)
+                            }
+                        }
+                        QQC2.MenuSeparator {}
+                        QQC2.MenuItem {
+                            text: i18n("Insert New Equation…")
+                            icon.source: Icons.get("insert-equation"); icon.color: "transparent"
+                            onTriggered: equationDialog.open()
+                        }
+                    }
                 }
                 Sep {}
-                Btn {
-                    objectName: "ribbonDaily"
-                    icon.source: Icons.get("view-calendar-day"); icon.color: "transparent"; text: i18n("Daily Note")
-                    tip: i18n("Open today's daily note, made if needed (Ctrl+Shift+D)")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    onClicked: bar.app.openDaily("")
+                DropBtn {
+                    iconName: "transcribe"
+                    text: i18n("Transcribe"); tip: i18n("Transcribe: turn a recording into text on the page")
+                    enabled: bar.pageOpen && bar.canvas.transcribeAvailable
+                    menu: transcribeMenu
                 }
                 Btn {
-                    id: dailyCalBtn
-                    objectName: "ribbonDailyCalendar"
-                    icon.source: Icons.get("view-calendar"); icon.color: "transparent"; text: i18n("Pick a day")
-                    tip: i18n("Open the daily note for any day")
-                    onClicked: bar.app.showDailyCalendar(dailyCalBtn)
+                    objectName: "ribbonRecordAudio"
+                    icon.source: Icons.get("media-record-audio"); icon.color: "transparent"; text: i18n("Record Audio")
+                    tip: bar.canvas && bar.canvas.audioAvailable ? i18n("Record Audio: the recording is attached to the page") : i18n("No microphone, or this build can't record")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: bar.pageOpen && bar.canvas.audioAvailable
+                    onClicked: bar.canvas.startRecording("audio")
+                }
+                Btn {
+                    objectName: "ribbonRecordVideo"
+                    icon.source: Icons.get("media-record-video"); icon.color: "transparent"; text: i18n("Record Video")
+                    tip: bar.canvas && bar.canvas.videoAvailable ? i18n("Record Video from the camera: the recording is attached to the page") : i18n("No camera, or this build can't record")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: bar.pageOpen && bar.canvas.videoAvailable
+                    onClicked: bar.canvas.startRecording("video")
+                }
+                Btn {
+                    objectName: "ribbonOnlineVideo"
+                    icon.source: Icons.get("online-video"); icon.color: "transparent"; text: i18n("Online Video")
+                    tip: i18n("Online Video: put a link to a video (YouTube, Vimeo…) on the page")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: bar.pageOpen
+                    onClicked: onlineVideoDialog.open()
                 }
             }
 
-            // Draw: Type, Lasso, then the pen gallery led by the eraser (click the pen in hand to change it) and Add Pen
+            // Draw (OneNote's order): undo · select, lasso · eraser and pens · + · hand, ruler, space · background, shapes · ink conversions · replay · full page
             RibbonRow {
+                Btn {
+                    icon.source: Icons.get("edit-undo"); icon.color: "transparent"; text: i18n("Undo"); tip: i18n("Undo (Ctrl+Z)")
+                    enabled: bar.editing ? bar.edit.canUndo : (bar.document && bar.document.canUndo)
+                    onClicked: bar.undoAny()
+                }
+                SplitArrow {
+                    text: i18n("Redo")
+                    menu: QQC2.Menu {
+                        QQC2.MenuItem {
+                            text: i18n("Redo (Ctrl+Shift+Z)")
+                            icon.source: Icons.get("edit-redo"); icon.color: "transparent"
+                            enabled: bar.document && bar.document.canRedo
+                            onTriggered: bar.redoAny()
+                        }
+                    }
+                }
+                Sep {}
                 ToolChoice {
                     key: "none"
                     objectName: "ribbonSelectType"
+                    display: QQC2.AbstractButton.IconOnly
                     icon.source: Icons.get("edit-select-text"); icon.color: "transparent"
-                    text: i18n("Select or Type")
-                    tip: i18n("Select objects or type text (Esc): click to type, drag on the page to select ink and boxes, drag ink to move it")
+                    text: i18n("Select Objects or Type Text")
+                    tip: i18n("Select Objects or Type Text (Esc): click to type, drag on the page to select ink and boxes, drag ink to move it")
                 }
-                ToolChoice { key: "lasso"; icon.source: Icons.get("edit-select-lasso"); icon.color: "transparent"; text: i18n("Lasso"); tip: i18n("Lasso select (Ctrl+Alt+S): draw around ink, text or pictures (or click one), then drag, resize from the corner, or click a pen to restyle the ink") }
+                ToolChoice {
+                    key: "lasso"
+                    display: QQC2.AbstractButton.IconOnly
+                    icon.source: Icons.get("edit-select-lasso"); icon.color: "transparent"
+                    text: i18n("Lasso Select")
+                    tip: i18n("Lasso Select (Ctrl+Alt+S): draw around ink, text or pictures (or click one), then drag, resize from the corner, or click a pen to restyle the ink")
+                }
                 Sep {}
                 EraserButton {}
                 Repeater {
@@ -1017,22 +1493,68 @@ QQC2.ToolBar {
                                 onTriggered: bar.penAddRequested(modelData.key, addPenButton)
                             }
                         }
+                        QQC2.MenuSeparator {}
+                        QQC2.Menu {
+                            title: i18n("Pen Icons")
+                            Repeater {
+                                model: bar.penLooks
+                                QQC2.MenuItem {
+                                    required property var modelData
+                                    text: modelData.label
+                                    checkable: true
+                                    checked: bar.penLook === modelData.key
+                                    onTriggered: bar.app.setPenLook(modelData.key)
+                                }
+                            }
+                        }
                     }
                 }
+                SplitArrow {
+                    text: i18n("Add Pen")
+                    menu: addPenMenu
+                }
+                Sep {}
+                ToolChoice {
+                    key: "pan"
+                    objectName: "ribbonPan"
+                    display: QQC2.AbstractButton.IconOnly
+                    icon.source: Icons.get("tool-pan"); icon.color: "transparent"
+                    text: i18n("Panning Hand"); tip: i18n("Panning Hand: drag the page in any direction you want")
+                }
                 Btn {
+                    objectName: "ribbonRuler"
+                    icon.source: Icons.get("ruler"); icon.color: "transparent"; text: i18n("Ruler")
+                    tip: i18n("Ruler: not built yet (a ruler on the page to draw straight lines along)")
+                    enabled: false
+                }
+                Sep {}
+                Btn {
+                    icon.source: Icons.get("insert-space"); icon.color: "transparent"; text: i18n("Insert Space")
+                    tip: i18n("Insert Space: drag down on the page to make room, up to take it away")
+                    enabled: bar.pageOpen
+                    checkable: true; checked: bar.tool === "space"
+                    onClicked: bar.toolPicked(bar.tool === "space" ? "none" : "space")
+                }
+                DropBtn {
+                    id: fmtBgButton
+                    objectName: "ribbonFormatBackground"
+                    iconName: "format-background"
+                    text: i18n("Format Background"); tip: i18n("Page background: rule lines, page colour")
+                    enabled: bar.pageOpen
+                    onClicked: bar.pageMenuRequested(fmtBgButton)
+                }
+                Sep {}
+                DropBtn {
                     id: shapesButton
                     objectName: "ribbonShapes"
                     readonly property var current: bar.canvas ? bar.canvas.shapes.find(s => s.key === bar.canvas.shape) || null : null
-                    icon.source: Icons.get(current ? current.icon : "draw-shapes"); icon.color: "transparent"
+                    iconName: current ? current.icon : "draw-shapes"; showText: false
                     text: current ? current.label : i18n("Shapes")
                     tip: i18n("Shapes: lines, arrows, rectangles, ellipses… drawn with the pen in hand (Shift keeps them square, lines at 15° steps)")
                     checkable: true
                     checked: current !== null
-                    onClicked: {
-                        checked = Qt.binding(() => shapesButton.current !== null)
-                        shapesMenu.popup(shapesButton, 0, shapesButton.height)
-                    }
-                    QQC2.Menu {
+                    onClicked: checked = Qt.binding(() => shapesButton.current !== null)
+                    menu: QQC2.Menu {
                         id: shapesMenu
                         Repeater {
                             model: bar.canvas ? bar.canvas.shapes : []
@@ -1058,6 +1580,67 @@ QQC2.ToolBar {
                             checkable: true
                             checked: bar.canvas && bar.canvas.holdToStraighten
                             onTriggered: bar.canvas.setHoldToStraighten(checked)
+                        }
+                    }
+                }
+                Sep {}
+                Btn {
+                    objectName: "ribbonInkToShape"
+                    icon.source: Icons.get("ink-to-shape"); icon.color: "transparent"; text: i18n("Ink to Shape")
+                    tip: i18n("Ink to Shape: rectangles, circles, triangles and lines you draw become neat shapes")
+                    checkable: true
+                    checked: bar.canvas && bar.canvas.inkToShape
+                    onClicked: bar.canvas.setInkToShape(!bar.canvas.inkToShape)
+                }
+                Btn {
+                    objectName: "ribbonInkToText"
+                    icon.source: Icons.get("ink-to-text"); icon.color: "transparent"; text: i18n("Ink to Text")
+                    tip: i18n("Ink to Text: not built yet (needs handwriting recognition)")
+                    enabled: false
+                }
+                Btn {
+                    objectName: "ribbonInkToMath"
+                    icon.source: Icons.get("ink-to-math"); icon.color: "transparent"; text: i18n("Ink to Math")
+                    tip: i18n("Ink to Math: not built yet (needs handwriting recognition)")
+                    enabled: false
+                }
+                Sep {}
+                Btn {
+                    objectName: "ribbonInkReplay"
+                    icon.source: Icons.get("ink-replay"); icon.color: "transparent"; text: i18n("Ink Replay")
+                    tip: i18n("Ink Replay: watch the page's ink being drawn again, stroke by stroke (click again or Esc to stop)")
+                    enabled: bar.pageOpen && bar.document.strokeCount() > 0 || (bar.canvas && bar.canvas.replaying)
+                    checkable: true
+                    checked: bar.canvas && bar.canvas.replaying
+                    onClicked: bar.canvas.toggleReplay()
+                }
+                Sep {}
+                Btn {
+                    objectName: "ribbonDrawFullPage"
+                    icon.source: Icons.get("view-fullscreen"); icon.color: "transparent"; text: i18n("Full Page View")
+                    tip: i18n("Full Page View (F11)")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    checkable: true
+                    checked: bar.app ? bar.app.focusMode : false
+                    onClicked: bar.app.focusMode = !bar.app.focusMode
+                }
+                Sep {}
+                DropBtn {
+                    objectName: "ribbonPenMode"
+                    iconName: "pen-mode"; showText: false
+                    text: i18n("Pen Mode"); tip: i18n("Pen Mode: what a pen or finger does on the page")
+                    menu: QQC2.Menu {
+                        QQC2.MenuItem {
+                            text: i18n("Fingers Draw Too")
+                            checkable: true
+                            checked: !bar.canvas || !bar.canvas.touchPansOnly
+                            onTriggered: bar.canvas.setTouchPansOnly(false)
+                        }
+                        QQC2.MenuItem {
+                            text: i18n("Only the Pen Draws (Fingers Scroll)")
+                            checkable: true
+                            checked: bar.canvas && bar.canvas.touchPansOnly
+                            onTriggered: bar.canvas.setTouchPansOnly(true)
                         }
                     }
                 }
@@ -1103,55 +1686,96 @@ QQC2.ToolBar {
                     icon.source: Icons.get("edit-select-all"); icon.color: "transparent"; text: i18n("Select Everything"); tip: i18n("Select all ink, text, pictures and tables on the page (Ctrl+A)")
                     onClicked: bar.canvas.inkLayer.selectAll()
                 }
-                QQC2.Label {
-                    leftPadding: Kirigami.Units.largeSpacing
-                    text: bar.tool === "eraser" ? (bar.canvas && bar.canvas.eraserArea
-                                                   ? i18n("Drag over ink to erase just that part · [ ] change the size")
-                                                   : i18n("Drag over strokes to remove them"))
-                        : bar.restyling ? i18n("Click a pen to give the selected ink its look · drag to move · knob rotates")
-                        : shapesButton.current ? i18n("Drag to draw · Shift: square, round, or lines at 15°")
-                        : bar.tool === "none" ? i18n("Click to type · drag on the page to select · drag ink to move it")
-                        : bar.tool === "lasso" ? (bar.inkSel ? i18n("Drag to move · corner resizes · knob rotates · arrows nudge")
-                                                             : i18n("Draw around ink, text or pictures to select them"))
-                        : bar.inkTool ? i18n("Click the pen again to change it · hold still at the end of a line to straighten it, or hold Shift")
-                        : i18n("Pick a pen to draw")
-                    opacity: 0.7
-                }
             }
 
             // History
             RibbonRow {
-                Btn {
-                    icon.source: Icons.get("view-history"); icon.color: "transparent"; text: i18n("Page Versions"); tip: i18n("Older versions of this page (Ctrl+Shift+H)")
-                    display: QQC2.AbstractButton.TextBesideIcon
+                DropBtn {
+                    objectName: "ribbonPageVersions"
+                    iconName: "page-versions"
+                    text: i18n("Page Versions"); tip: i18n("Older versions of this page (Ctrl+Shift+H)")
+                    enabled: bar.document && bar.document.loaded
                     checkable: true
                     checked: bar.app ? bar.app.historyOpen : false
-                    enabled: bar.document && bar.document.loaded
-                    onClicked: bar.app.toggleHistory()
+                    menu: QQC2.Menu {
+                        QQC2.MenuItem {
+                            text: bar.app && bar.app.historyOpen ? i18n("Hide Page Versions") : i18n("Show Page Versions   (Ctrl+Shift+H)")
+                            icon.source: Icons.get("view-history"); icon.color: "transparent"
+                            onTriggered: bar.app.toggleHistory()
+                        }
+                        QQC2.MenuSeparator {}
+                        QQC2.MenuItem {
+                            enabled: false
+                            text: !bar.app ? "" : bar.app.historyMinutes > 0
+                                ? i18np("Versions kept every %1 minute", "Versions kept every %1 minutes", bar.app.historyMinutes)
+                                : i18n("Page history is turned off.")
+                        }
+                        QQC2.MenuItem {
+                            text: i18n("History Settings…")
+                            icon.source: Icons.get("configure"); icon.color: "transparent"
+                            onTriggered: bar.app.openSettings()
+                        }
+                    }
+                    onClicked: checked = Qt.binding(() => bar.app ? bar.app.historyOpen : false)
                 }
-                Btn {
-                    icon.source: Icons.get("user-trash"); icon.color: "transparent"; text: i18n("Trash"); tip: i18n("Deleted pages, sections and notebooks")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    onClicked: bar.app.openTrash()
-                }
-                Btn {
-                    objectName: "ribbonTidy"
-                    icon.source: Icons.get("edit-clear-all"); icon.color: "transparent"; text: i18n("Tidy Notebook")
-                    tip: i18n("Find pictures and files no page uses any more, and move them to the trash")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    onClicked: bar.app.askTidy(bar.app.currentNotebookPath)
+                DropBtn {
+                    objectName: "ribbonRecycleBin"
+                    iconName: "notebook-recycle-bin"
+                    text: i18n("Notebook Recycle Bin"); tip: i18n("Deleted pages, sections and notebooks")
+                    menu: QQC2.Menu {
+                        QQC2.MenuItem { text: i18n("Notebook Recycle Bin…"); icon.source: Icons.get("user-trash"); icon.color: "transparent"; onTriggered: bar.app.openTrash() }
+                        QQC2.MenuItem { objectName: "ribbonTidy"; text: i18n("Tidy Notebook…"); icon.source: Icons.get("edit-clear-all"); icon.color: "transparent"; onTriggered: bar.app.askTidy(bar.app.currentNotebookPath) }
+                    }
                 }
                 Sep {}
-                QQC2.Label {
-                    leftPadding: Kirigami.Units.smallSpacing
-                    opacity: 0.7
-                    text: !bar.app ? "" : bar.app.historyMinutes > 0
-                        ? i18np("Versions kept every %1 minute", "Versions kept every %1 minutes", bar.app.historyMinutes)
-                        : i18n("Page history is turned off.")
+                DropBtn {
+                    id: recentButton
+                    objectName: "ribbonRecentEdits"
+                    iconName: "recent-edits"
+                    text: i18n("Recent Edits"); tip: i18n("Pages changed recently")
+                    menu: QQC2.Menu {
+                        Repeater {
+                            model: [
+                                { days: 1, label: i18n("Today") },
+                                { days: 2, label: i18n("Since Yesterday") },
+                                { days: 7, label: i18n("Last 7 Days") },
+                                { days: 14, label: i18n("Last 14 Days") },
+                                { days: 30, label: i18n("Last 30 Days") },
+                                { days: 90, label: i18n("Last 3 Months") },
+                                { days: 182, label: i18n("Last 6 Months") },
+                                { days: 0, label: i18n("All Pages") }
+                            ]
+                            QQC2.MenuItem {
+                                required property var modelData
+                                text: modelData.label
+                                onTriggered: bar.app.showRecentEdits(modelData.days, modelData.label)
+                            }
+                        }
+                    }
                 }
                 Btn {
-                    icon.source: Icons.get("configure"); icon.color: "transparent"; text: i18n("History settings…")
-                    onClicked: bar.app.openSettings()
+                    icon.source: Icons.get("find-by-author"); icon.color: "transparent"; text: i18n("Find by Author")
+                    tip: i18n("Find by Author: not built yet (needs notebooks shared between people)")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: false
+                }
+                Btn {
+                    icon.source: Icons.get("hide-authors"); icon.color: "transparent"; text: i18n("Hide Authors")
+                    tip: i18n("Hide Authors: not built yet (needs notebooks shared between people)")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: false
+                }
+                Sep {}
+                DropBtn {
+                    iconName: "mark-read"
+                    text: i18n("Mark as Read"); tip: i18n("Mark as Read: not built yet (unread changes from other devices)")
+                    enabled: false
+                }
+                Btn {
+                    icon.source: Icons.get("next-unread"); icon.color: "transparent"; text: i18n("Next Unread")
+                    tip: i18n("Next Unread: not built yet (unread changes from other devices)")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: false
                 }
             }
 
@@ -1168,18 +1792,6 @@ QQC2.ToolBar {
                     onTriggered: review.refresh()
                 }
                 Btn {
-                    icon.source: Icons.get("edit-find"); icon.color: "transparent"; text: i18n("Find on Page"); tip: i18n("Find on this page (Ctrl+F)")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    enabled: bar.document && bar.document.loaded
-                    onClicked: bar.canvas.showFind()
-                }
-                Btn {
-                    icon.source: Icons.get("search"); icon.color: "transparent"; text: i18n("Search All Notebooks"); tip: i18n("Search all notebooks (Ctrl+E)")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    onClicked: bar.app.openSearch()
-                }
-                Sep {}
-                Btn {
                     objectName: "ribbonSpelling"
                     icon.source: Icons.get("tools-check-spelling"); icon.color: "transparent"; text: i18n("Spelling")
                     tip: Spelling.available ? i18n("Underline misspelled words; right-click one for suggestions")
@@ -1191,20 +1803,50 @@ QQC2.ToolBar {
                     onClicked: Spelling.enabled = !Spelling.enabled
                 }
                 Btn {
+                    objectName: "ribbonThesaurus"
+                    icon.source: Icons.get("thesaurus"); icon.color: "transparent"; text: i18n("Thesaurus")
+                    tip: i18n("Thesaurus: words with the same meaning as the selected word (opens in your browser)")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: bar.editing
+                    onClicked: bar.canvas.lookUp("thesaurus", bar.edit.selectedText || bar.canvas.wordAtCaret())
+                }
+                Sep {}
+                Btn {
+                    objectName: "ribbonAccessibility"
+                    icon.source: Icons.get("check-accessibility"); icon.color: "transparent"; text: i18n("Check Accessibility")
+                    tip: i18n("Check Accessibility: things on this page that are hard to read or follow")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: bar.pageOpen
+                    onClicked: bar.canvas.checkAccessibility()
+                }
+                Sep {}
+                DropBtn {
+                    objectName: "ribbonTranslate"
+                    iconName: "translate"
+                    text: i18n("Translate"); tip: i18n("Translate the selection or the page (opens in your browser)")
+                    enabled: bar.pageOpen
+                    menu: QQC2.Menu {
+                        QQC2.MenuItem {
+                            text: i18n("Translate Selection")
+                            enabled: bar.menuBox !== null && bar.menuBox.editor.selectedText.length > 0
+                            onTriggered: bar.canvas.lookUp("translate", bar.menuBox.editor.selectedText)
+                        }
+                        QQC2.MenuItem {
+                            text: i18n("Translate Page")
+                            onTriggered: bar.canvas.lookUp("translate", bar.canvas.pageText())
+                        }
+                    }
+                }
+                DropBtn {
                     id: languageButton
                     objectName: "ribbonSpellingLanguage"
-                    icon.source: Icons.get("languages"); icon.color: "transparent"
-                    text: {
+                    iconName: "languages"
+                    text: i18n("Language"); tip: {
                         const l = Spelling.languages.find(x => x.code === Spelling.language)
-                        return l ? l.name : Spelling.language
+                        return i18n("Proofing language: %1", l ? l.name : Spelling.language)
                     }
-                    tip: i18n("Spelling language")
-                    display: QQC2.AbstractButton.TextBesideIcon
-                    visible: Spelling.available
-                    enabled: Spelling.enabled
-                    onClicked: languageMenu.popup(languageButton, 0, languageButton.height)
-                    QQC2.Menu {
-                        id: languageMenu
+                    enabled: Spelling.available
+                    menu: QQC2.Menu {
                         Repeater {
                             model: Spelling.languages
                             QQC2.MenuItem {
@@ -1218,54 +1860,237 @@ QQC2.ToolBar {
                     }
                 }
                 Sep {}
-                Kirigami.Icon {
-                    source: Icons.get("accessories-text-editor")
-                    Layout.preferredWidth: Kirigami.Units.iconSizes.small
-                    Layout.preferredHeight: Kirigami.Units.iconSizes.small
-                    opacity: 0.7
+                Btn {
+                    icon.source: Icons.get("password"); icon.color: "transparent"; text: i18n("Password")
+                    tip: i18n("Password-protect a section: not built yet")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: false
                 }
+                Sep {}
+                Btn {
+                    objectName: "ribbonLinkedFrom"
+                    icon.source: Icons.get("linked-notes"); icon.color: "transparent"; text: i18n("Linked Notes")
+                    tip: i18n("Linked Notes: pages that link here, and pages that mention this one without a link (Ctrl+Shift+B)")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    checkable: true
+                    checked: bar.app ? bar.app.linksOpen : false
+                    onClicked: bar.app.toggleLinks()
+                }
+                Sep {}
                 QQC2.Label {
                     objectName: "wordCount"
                     leftPadding: Kirigami.Units.smallSpacing
+                    opacity: 0.7
                     text: review.stats.words === undefined ? "" :
                         i18np("%1 word", "%1 words", review.stats.words) + "  ·  "
                         + i18np("%1 character", "%1 characters", review.stats.characters)
-                        + (review.stats.pictures > 0 ? "  ·  " + i18np("%1 picture", "%1 pictures", review.stats.pictures) : "")
-                        + (review.stats.tables > 0 ? "  ·  " + i18np("%1 table", "%1 tables", review.stats.tables) : "")
-                        + (review.stats.strokes > 0 ? "  ·  " + i18np("%1 ink stroke", "%1 ink strokes", review.stats.strokes) : "")
                 }
             }
 
             // View
             RibbonRow {
                 Btn {
-                    icon.source: Icons.get("zoom-out"); icon.color: "transparent"; text: i18n("Zoom Out"); tip: i18n("Zoom out (Ctrl+−, or Ctrl+wheel)")
-                    enabled: bar.canvas && bar.canvas.zoom > bar.canvas.zoomSteps[0] + 0.001
-                    onClicked: bar.canvas.zoomStep(-1)
+                    icon.source: Icons.get("dock-desktop"); icon.color: "transparent"; text: i18n("Dock to Desktop")
+                    tip: i18n("Dock to Desktop: not built yet")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: false
                 }
-                QQC2.ToolButton {
-                    objectName: "zoomLabel"
-                    focusPolicy: Qt.NoFocus
-                    text: bar.canvas ? Math.round(bar.canvas.zoom * 100) + " %" : ""
-                    onClicked: bar.canvas.setZoom(1)
-                    QQC2.ToolTip.text: i18n("Back to 100 % (Ctrl+0)")
+                Btn {
+                    objectName: "ribbonFullPage"
+                    icon.source: Icons.get("view-fullscreen"); icon.color: "transparent"; text: i18n("Full Page View"); tip: i18n("Full Page View: just the page (F11)")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    checkable: true
+                    checked: bar.app ? bar.app.focusMode : false
+                    onClicked: bar.app.focusMode = true
+                }
+                Btn {
+                    objectName: "ribbonNormalView"
+                    icon.source: Icons.get("normal-view"); icon.color: "transparent"; text: i18n("Normal View"); tip: i18n("Normal View: notebooks, sections and pages beside the page")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    checkable: true
+                    checked: bar.app ? !bar.app.focusMode : true
+                    onClicked: { bar.app.focusMode = false; checked = Qt.binding(() => bar.app ? !bar.app.focusMode : true) }
+                }
+                Sep {}
+                DropBtn {
+                    objectName: "ribbonTabsLayout"
+                    iconName: "tabs-layout"
+                    text: i18n("Tabs Layout"); tip: i18n("How notebooks, sections and pages are laid out")
+                    menu: QQC2.Menu {
+                        Repeater {
+                            model: bar.app ? bar.app.layouts : []
+                            QQC2.MenuItem {
+                                required property var modelData
+                                text: modelData.label
+                                checkable: true
+                                checked: bar.app.appSettings.layout === modelData.key
+                                onTriggered: { bar.app.focusMode = false; bar.app.setLayout(modelData.key) }
+                            }
+                        }
+                    }
+                }
+                Sep {}
+                Btn {
+                    objectName: "ribbonImmersiveReader"
+                    icon.source: Icons.get("immersive-reader"); icon.color: "transparent"; text: i18n("Immersive Reader")
+                    tip: i18n("Immersive Reader: the page's text, large and calm, read aloud if you like")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: bar.pageOpen
+                    onClicked: bar.app.openImmersiveReader()
+                }
+                Sep {}
+                QQC2.Label {
+                    leftPadding: Kirigami.Units.smallSpacing
+                    rightPadding: Kirigami.Units.smallSpacing
+                    text: i18n("Zoom:")
+                }
+                QQC2.ComboBox {
+                    id: zoomBox
+                    objectName: "zoomBox"
+                    focusPolicy: Qt.ClickFocus
+                    editable: true
+                    Layout.preferredWidth: Kirigami.Units.gridUnit * 5
+                    model: bar.canvas ? bar.canvas.zoomSteps.map(z => Math.round(z * 100) + "%") : []
+                    readonly property string shown: bar.canvas ? Math.round(bar.canvas.zoom * 100) + "%" : ""
+                    onShownChanged: if (!activeFocus) editText = shown
+                    Component.onCompleted: editText = shown
+                    onActivated: (i) => { bar.canvas.setZoom(bar.canvas.zoomSteps[i]); bar.backToText() }
+                    onAccepted: {
+                        const v = parseFloat(editText)
+                        if (v > 0)
+                            bar.canvas.setZoom(v / 100)
+                        editText = shown
+                        bar.backToText()
+                    }
+                    onActiveFocusChanged: if (!activeFocus) editText = shown
+                    QQC2.ToolTip.text: i18n("Zoom (Ctrl+wheel)")
                     QQC2.ToolTip.visible: hovered
                     QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
                 }
                 Btn {
-                    icon.source: Icons.get("zoom-in"); icon.color: "transparent"; text: i18n("Zoom In"); tip: i18n("Zoom in (Ctrl++, or Ctrl+wheel)")
+                    icon.source: Icons.get("zoom-in"); icon.color: "transparent"; text: i18n("Zoom In"); tip: i18n("Zoom In (Ctrl++, or Ctrl+wheel)")
                     enabled: bar.canvas && bar.canvas.zoom < bar.canvas.zoomSteps[bar.canvas.zoomSteps.length - 1] - 0.001
                     onClicked: bar.canvas.zoomStep(1)
                 }
+                Btn {
+                    icon.source: Icons.get("zoom-out"); icon.color: "transparent"; text: i18n("Zoom Out"); tip: i18n("Zoom Out (Ctrl+−, or Ctrl+wheel)")
+                    enabled: bar.canvas && bar.canvas.zoom > bar.canvas.zoomSteps[0] + 0.001
+                    onClicked: bar.canvas.zoomStep(-1)
+                }
+                Btn {
+                    objectName: "zoomLabel"
+                    icon.source: Icons.get("zoom-original"); icon.color: "transparent"; text: i18n("100%"); tip: i18n("Back to 100% (Ctrl+0)")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    onClicked: bar.canvas.setZoom(1)
+                }
+                Btn {
+                    objectName: "ribbonPageWidth"
+                    icon.source: Icons.get("page-width"); icon.color: "transparent"; text: i18n("Page Width"); tip: i18n("Page Width: zoom so everything on the page fits across the window")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: bar.pageOpen
+                    onClicked: bar.canvas.fitPageWidth()
+                }
+                Sep {}
+                DropBtn {
+                    objectName: "ribbonRuleLines"
+                    iconName: "rule-lines"
+                    text: i18n("Rule Lines"); tip: i18n("Rule lines or grid on the page")
+                    enabled: bar.pageOpen
+                    menu: QQC2.Menu {
+                        Repeater {
+                            model: bar.canvas ? bar.canvas.patterns : []
+                            QQC2.MenuItem {
+                                required property var modelData
+                                text: modelData.label
+                                checkable: true
+                                checked: bar.canvas.look.pattern === modelData.key
+                                onTriggered: bar.canvas.setLook("pattern", modelData.key)
+                            }
+                        }
+                        QQC2.MenuSeparator {}
+                        Repeater {
+                            model: bar.canvas ? bar.canvas.spacings : []
+                            QQC2.MenuItem {
+                                required property var modelData
+                                text: modelData.label
+                                enabled: bar.canvas.look.pattern !== "plain"
+                                checkable: true
+                                checked: bar.canvas.look.spacing === modelData.key
+                                onTriggered: bar.canvas.setLook("spacing", modelData.key)
+                            }
+                        }
+                    }
+                }
+                DropBtn {
+                    objectName: "ribbonPageColor"
+                    iconName: "page-color"
+                    text: i18n("Page Color"); tip: i18n("The page's paper colour")
+                    enabled: bar.pageOpen
+                    menu: QQC2.Menu {
+                        Repeater {
+                            model: bar.canvas ? bar.canvas.papers : []
+                            QQC2.MenuItem {
+                                required property var modelData
+                                text: modelData.label
+                                checkable: true
+                                checked: bar.canvas.look.paper === modelData.key
+                                onTriggered: modelData.key === "custom" ? bar.canvas.pickPaperColor() : bar.canvas.setLook("paper", modelData.key)
+                            }
+                        }
+                    }
+                }
+                Btn {
+                    icon.source: Icons.get("paper-size"); icon.color: "transparent"; text: i18n("Paper Size")
+                    tip: i18n("Paper Size: not built yet (pages grow to fit what's on them)")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: false
+                }
+                Btn {
+                    objectName: "ribbonHideTitle"
+                    icon.source: Icons.get("hide-page-title"); icon.color: "transparent"; text: i18n("Hide Page Title")
+                    tip: i18n("Hide the page title and date")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    checkable: true
+                    checked: bar.app ? bar.app.appSettings.hidePageTitle : false
+                    onClicked: bar.app.appSettings.hidePageTitle = !bar.app.appSettings.hidePageTitle
+                }
+                Btn {
+                    objectName: "ribbonSwitchBackground"
+                    icon.source: Icons.get("switch-background"); icon.color: "transparent"; text: i18n("Switch Background")
+                    tip: i18n("Switch Background: show pages that follow the colour scheme light in a dark scheme, or dark in a light one")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    checkable: true
+                    checked: bar.app ? bar.app.appSettings.switchBackground : false
+                    onClicked: bar.app.appSettings.switchBackground = !bar.app.appSettings.switchBackground
+                }
                 Sep {}
                 Btn {
-                    id: pageButton
-                    icon.source: Icons.get("games-config-background"); icon.color: "transparent"
-                    text: i18nc("@action:button page look", "Page Look")
-                    tip: i18n("Page background: lines, grid, paper colour")
+                    icon.source: Icons.get("new-docked-window"); icon.color: "transparent"; text: i18n("New Docked Window")
+                    tip: i18n("New Docked Window: not built yet")
                     display: QQC2.AbstractButton.TextBesideIcon
-                    enabled: bar.document && bar.document.loaded
-                    onClicked: bar.pageMenuRequested(pageButton)
+                    enabled: false
+                }
+                Btn {
+                    icon.source: Icons.get("new-window"); icon.color: "transparent"; text: i18n("New Window")
+                    tip: i18n("New Window: not built yet")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    enabled: false
+                }
+                Btn {
+                    objectName: "ribbonQuickNote"
+                    icon.source: Icons.get("quick-note"); icon.color: "transparent"; text: i18n("New Quick Note")
+                    tip: i18n("New Quick Note: a new page in the notebook's Quick Notes section")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    onClicked: bar.app.newQuickNote()
+                }
+                Btn {
+                    objectName: "ribbonAlwaysOnTop"
+                    icon.source: Icons.get("always-on-top"); icon.color: "transparent"; text: i18n("Always on Top")
+                    tip: i18n("Keep Dormer above other windows")
+                    display: QQC2.AbstractButton.TextBesideIcon
+                    checkable: true
+                    checked: bar.app ? bar.app.alwaysOnTop : false
+                    onClicked: bar.app.setAlwaysOnTop(!bar.app.alwaysOnTop)
                 }
             }
 

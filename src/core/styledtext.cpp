@@ -23,7 +23,7 @@ constexpr char16_t LastMarker = 0xF8FF;
 const QRegularExpression &tagRx()
 {
     static const QRegularExpression rx(
-        u"<span style=\"([^\"<>]*)\">|</span>|<u>|</u>|<mark(?: style=\"([^\"<>]*)\")?>|</mark>|<!--align:(left|center|right|justify)-->"_s);
+        u"<span style=\"([^\"<>]*)\">|</span>|<u>|</u>|<mark(?: style=\"([^\"<>]*)\")?>|</mark>|<!--(align|spacing|indent):([a-z0-9.]+)-->"_s);
     return rx;
 }
 
@@ -48,6 +48,8 @@ QVariantMap parseCss(const QString &css)
             out[u"highlight"_s] = hex(QColor::fromString(v));
         else if (k == u"text-decoration"_s && v.contains(u"underline"_s))
             out[u"underline"_s] = true;
+        else if (k == u"vertical-align"_s && (v == u"sub"_s || v == u"super"_s))
+            out[u"valign"_s] = v;
         else if (k == u"font-family"_s) {
             v = v.split(u',').first().trimmed();
             if (v.size() >= 2 && (v.front() == u'\'' || v.front() == u'"'))
@@ -77,6 +79,8 @@ QString css(const QVariantMap &s)
         parts << u"font-family:'"_s + s.value(u"family"_s).toString().remove(u'\'').remove(u'"') + u'\'';
     if (s.contains(u"size"_s))
         parts << u"font-size:"_s + QString::number(s.value(u"size"_s).toDouble()) + u"pt"_s;
+    if (s.contains(u"valign"_s))
+        parts << u"vertical-align:"_s + s.value(u"valign"_s).toString();
     return parts.join(u"; "_s);
 }
 
@@ -132,6 +136,10 @@ QVariantMap styleOf(const QTextCharFormat &f)
     }
     if (f.hasProperty(QTextFormat::FontPointSize) && f.fontPointSize() > 0)
         s[u"size"_s] = f.fontPointSize();
+    if (f.verticalAlignment() == QTextCharFormat::AlignSubScript)
+        s[u"valign"_s] = u"sub"_s;
+    else if (f.verticalAlignment() == QTextCharFormat::AlignSuperScript)
+        s[u"valign"_s] = u"super"_s;
     return s;
 }
 
@@ -166,6 +174,14 @@ void applyStyle(QTextCharFormat &f, const QString &key, const QVariant &value)
             f.setFontPointSize(value.toDouble());
         else
             f.clearProperty(QTextFormat::FontPointSize);
+    } else if (key == u"valign"_s) {
+        const QString v = value.toString();
+        if (v == u"sub"_s)
+            f.setVerticalAlignment(QTextCharFormat::AlignSubScript);
+        else if (v == u"super"_s)
+            f.setVerticalAlignment(QTextCharFormat::AlignSuperScript);
+        else
+            f.clearProperty(QTextFormat::TextVerticalAlignment);
     }
 }
 
@@ -221,6 +237,61 @@ void setAlignment(QTextDocument *doc, int start, int end, const QString &align)
     c.endEditBlock();
 }
 
+template<typename F>
+static void eachBlock(QTextDocument *doc, int start, int end, F f)
+{
+    QTextCursor c(doc);
+    c.beginEditBlock();
+    QTextBlock b = doc->findBlock(std::min(start, end));
+    const QTextBlock last = doc->findBlock(std::max(start, end));
+    while (b.isValid()) {
+        QTextCursor bc(b);
+        QTextBlockFormat bf = b.blockFormat();
+        f(b, bf);
+        bc.setBlockFormat(bf);
+        if (b == last)
+            break;
+        b = b.next();
+    }
+    c.endEditBlock();
+}
+
+void setLineSpacing(QTextDocument *doc, int start, int end, double spacing)
+{
+    if (!doc)
+        return;
+    eachBlock(doc, start, end, [&](const QTextBlock &, QTextBlockFormat &bf) {
+        if (spacing <= 0 || qFuzzyCompare(spacing, 1.0)) {
+            bf.clearProperty(QTextFormat::LineHeight);
+            bf.clearProperty(QTextFormat::LineHeightType);
+        } else {
+            bf.setLineHeight(std::clamp(spacing, 0.5, 5.0) * 100, QTextBlockFormat::ProportionalHeight);
+        }
+    });
+}
+
+double lineSpacingAt(const QTextDocument *doc, int pos)
+{
+    if (!doc)
+        return 1.0;
+    const QTextBlockFormat bf = doc->findBlock(std::max(0, pos)).blockFormat();
+    if (bf.lineHeightType() == QTextBlockFormat::ProportionalHeight && bf.lineHeight() > 0)
+        return bf.lineHeight() / 100.0;
+    return 1.0;
+}
+
+void setParagraphIndent(QTextDocument *doc, int start, int end, int level)
+{
+    if (!doc)
+        return;
+    eachBlock(doc, start, end, [&](const QTextBlock &, QTextBlockFormat &bf) {
+        if (level <= 0)
+            bf.clearProperty(QTextFormat::BlockIndent);
+        else
+            bf.setIndent(std::min(level, 12));
+    });
+}
+
 QString alignmentAt(const QTextDocument *doc, int pos)
 {
     if (!doc)
@@ -241,7 +312,7 @@ void setMarkdown(QTextDocument *doc, const QString &markdown)
     if (!doc)
         return;
     // 1. tags -> markers
-    struct Tag { QString kind; QVariantMap style; QString align; };
+    struct Tag { QString kind; QVariantMap style; QString align; QString value; };
     QList<Tag> tags;
     QString md;
     md.reserve(markdown.size());
@@ -255,18 +326,18 @@ void setMarkdown(QTextDocument *doc, const QString &markdown)
         const QString t = m.captured(0);
         Tag tag;
         if (t.startsWith(u"<span"_s)) {
-            tag = {u"open"_s, parseCss(m.captured(1)), {}};
+            tag = {u"open"_s, parseCss(m.captured(1)), {}, {}};
         } else if (t == u"<u>"_s) {
-            tag = {u"open"_s, {{u"underline"_s, true}}, {}};
+            tag = {u"open"_s, {{u"underline"_s, true}}, {}, {}};
         } else if (t.startsWith(u"<mark"_s)) {
             QVariantMap st = parseCss(m.captured(2));
             if (!st.contains(u"highlight"_s))
                 st[u"highlight"_s] = u"#ffe14d"_s; // a plain <mark> is yellow everywhere
-            tag = {u"open"_s, st, {}};
+            tag = {u"open"_s, st, {}, {}};
         } else if (t.startsWith(u"<!--"_s)) {
-            tag = {u"align"_s, {}, m.captured(3)};
+            tag = {m.captured(3), {}, m.captured(3) == u"align"_s ? m.captured(4) : QString(), m.captured(4)};
         } else {
-            tag = {u"close"_s, {}, {}};
+            tag = {u"close"_s, {}, {}, {}};
         }
         md += QChar(char16_t(FirstMarker + tags.size()));
         tags << tag;
@@ -297,6 +368,10 @@ void setMarkdown(QTextDocument *doc, const QString &markdown)
             stack.removeLast();
         else if (t.kind == u"align"_s)
             setAlignment(doc, found[k].first, found[k].first, t.align);
+        else if (t.kind == u"spacing"_s)
+            setLineSpacing(doc, found[k].first, found[k].first, t.value.toDouble());
+        else if (t.kind == u"indent"_s && !doc->findBlock(found[k].first).textList())
+            setParagraphIndent(doc, found[k].first, found[k].first, t.value.toInt());
         if (stack.isEmpty())
             continue;
         const int from = found[k].first + 1;
@@ -339,9 +414,20 @@ QString toMarkdown(const QTextDocument *source)
             else
                 runs << Run{fr.position(), fr.position() + fr.length(), s, fr.charFormat()};
         }
-        const QString a = alignmentName(b.blockFormat().alignment());
-        if (a != u"left"_s && b.length() > 1)
-            aligns << qMakePair(b.position() + b.length() - 1, a);
+        if (b.length() > 1) {
+            // paragraph settings Markdown has no syntax for: one marker per paragraph, at its end
+            QString tags;
+            const QString a = alignmentName(b.blockFormat().alignment());
+            if (a != u"left"_s)
+                tags += u"<!--align:"_s + a + u"-->"_s;
+            const double sp = lineSpacingAt(source, b.position());
+            if (!qFuzzyCompare(sp, 1.0))
+                tags += u"<!--spacing:"_s + QString::number(sp) + u"-->"_s;
+            if (!b.textList() && b.blockFormat().indent() > 0)
+                tags += u"<!--indent:"_s + QString::number(b.blockFormat().indent()) + u"-->"_s;
+            if (!tags.isEmpty())
+                aligns << qMakePair(b.position() + b.length() - 1, tags);
+        }
     }
     auto finish = [](QString md) {
         while (md.endsWith(u'\n'))
@@ -368,7 +454,7 @@ QString toMarkdown(const QTextDocument *source)
         QTextCursor at(doc.get());
         at.setPosition(std::max(0, a.first - 1));
         at.setPosition(a.first, QTextCursor::KeepAnchor);
-        inserts << Insert{a.first, 1, u"<!--align:"_s + a.second + u"-->"_s, at.charFormat()};
+        inserts << Insert{a.first, 1, a.second, at.charFormat()};
     }
     if (inserts.size() > LastMarker - FirstMarker)
         return finish(source->toMarkdown(QTextDocument::MarkdownDialectGitHub));
@@ -391,6 +477,15 @@ QString toMarkdown(const QTextDocument *source)
             QTextCharFormat f;
             f.setFontUnderline(false);
             u.mergeCharFormat(f);
+        }
+    }
+    // plain paragraph indents are written as markers; Qt's writer must not turn them into indented code
+    for (QTextBlock b = doc->begin(); b.isValid(); b = b.next()) {
+        if (!b.textList() && b.blockFormat().indent() > 0) {
+            QTextCursor bc(b);
+            QTextBlockFormat bf = b.blockFormat();
+            bf.clearProperty(QTextFormat::BlockIndent);
+            bc.setBlockFormat(bf);
         }
     }
     QStringList tagOf;

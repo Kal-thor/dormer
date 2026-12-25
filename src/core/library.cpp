@@ -921,6 +921,41 @@ QVariantList Library::pageList() const
     return out;
 }
 
+QVariantList Library::recentPages(int days) const
+{
+    // file times, not the page's "modified" key: ink edits only touch the .ink.jsonl file
+    const qint64 cutoff = days > 0 ? QDateTime::currentMSecsSinceEpoch() - qint64(days) * 24 * 3600 * 1000 : 0;
+    struct Hit {
+        const Node *node;
+        qint64 modified;
+    };
+    QList<Hit> hits;
+    std::function<void(const Node *)> walk = [&](const Node *n) {
+        for (const auto &c : n->children) {
+            if (c->kind == Page) {
+                qint64 t = QFileInfo(c->path).lastModified().toMSecsSinceEpoch();
+                const QFileInfo ink(Storage::inkPathFor(c->path));
+                if (ink.exists())
+                    t = std::max(t, ink.lastModified().toMSecsSinceEpoch());
+                if (t >= cutoff)
+                    hits.append({c.get(), t});
+            }
+            walk(c.get());
+        }
+    };
+    if (m_root)
+        walk(m_root.get());
+    std::stable_sort(hits.begin(), hits.end(), [](const Hit &a, const Hit &b) { return a.modified > b.modified; });
+    QVariantList out;
+    for (const Hit &h : std::as_const(hits)) {
+        const Node *nb = ancestor(const_cast<Node *>(h.node), Notebook), *sec = ancestor(const_cast<Node *>(h.node), Section);
+        out.append(QVariantMap{{u"path"_s, h.node->path}, {u"id"_s, h.node->id}, {u"title"_s, h.node->name},
+                               {u"notebook"_s, nb ? nb->name : QString()}, {u"section"_s, sec ? sec->name : QString()},
+                               {u"where"_s, whereOf(h.node)}, {u"modified"_s, h.modified}});
+    }
+    return out;
+}
+
 QModelIndex Library::notebookOf(const QModelIndex &index) const
 {
     return indexOf(ancestor(nodeAt(index), Notebook));
