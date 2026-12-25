@@ -179,6 +179,8 @@ Kirigami.ApplicationWindow {
         // quick switcher and command palette: most recent first (page ids; "group\u0001name" of commands)
         property string recentPages: "[]"
         property string recentCommands: "[]"
+        // colours saved in the notebook/section colour dialog (JSON list of "#rrggbb", newest first)
+        property string savedColors: "[]"
         // unused pictures and files: point them out once they add up to this many MB (0 = never), move them to the
         // trash once they've been unused this many days (0 = never), and what "Not Now" was said to (notebook id → bytes)
         property real tidyHintMB: 20
@@ -1590,6 +1592,63 @@ Kirigami.ApplicationWindow {
             border.width: 2
             z: 2
         }
+        component Swatch: QQC2.ToolButton {
+            id: swatch
+            required property string modelData
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
+            Layout.preferredHeight: Layout.preferredWidth
+            width: Layout.preferredWidth
+            height: Layout.preferredHeight
+            readonly property bool current: bookColors.current.toLowerCase() === modelData.toLowerCase()
+            highlighted: current
+            SelectionRing { visible: !bookColors.section && swatch.current }
+            Accessible.name: bookColors.section ? i18n("Section color %1", modelData) : i18n("Notebook color %1", modelData)
+            QQC2.ToolTip.text: removable ? i18n("%1 (right-click to remove)", modelData) : modelData
+            QQC2.ToolTip.visible: hovered
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            contentItem: Item {
+                Kirigami.Icon {
+                    anchors.fill: parent
+                    visible: !bookColors.section
+                    readonly property string coverUrl: Icons.cover(bookColors.shape, swatch.modelData, bookColors.coverOnly)
+                    source: coverUrl || Icons.get(bookColors.shape)
+                    isMask: !coverUrl
+                    color: isMask ? swatch.modelData : "transparent"
+                }
+                // a little section tab
+                Rectangle {
+                    visible: bookColors.section
+                    anchors.centerIn: parent
+                    width: parent.width * 0.8
+                    height: parent.height * 0.6
+                    radius: Kirigami.Units.cornerRadius
+                    color: swatch.modelData
+                    // ring around the section's current colour
+                    Rectangle {
+                        visible: swatch.current
+                        anchors.fill: parent
+                        anchors.margins: -3
+                        radius: parent.radius + 3
+                        color: "transparent"
+                        border.width: 2
+                        border.color: Kirigami.Theme.textColor
+                    }
+                }
+            }
+            onClicked: bookColors.chooseColor(modelData)
+            // saved colours: right-click (or press and hold) to remove
+            property bool removable: false
+            TapHandler {
+                enabled: swatch.removable
+                acceptedButtons: Qt.RightButton
+                onTapped: swatch.askRemove()
+            }
+            onPressAndHold: if (removable) askRemove()
+            function askRemove() {
+                savedColorMenu.color = modelData
+                savedColorMenu.popup(swatch)
+            }
+        }
         parent: QQC2.Overlay.overlay
         anchors.centerIn: parent
         modal: true
@@ -1624,7 +1683,27 @@ Kirigami.ApplicationWindow {
         readonly property var sectionPresets: lib.sectionPalette().concat(
             ["#D64541", "#F5C518", "#8BC34A", "#1ABC9C", "#3F51B5", "#FF8A65", "#8D6E63", "#6C7A89", "#455A64",
              "#E02424", "#F57C00", "#FFCC00", "#2EA043", "#00A3E0", "#1F4FD8", "#6A1B9A", "#D81B60"])
+        // saved custom colours (settings.savedColors, newest first, shared by every kind)
+        property var saved: []
+        readonly property int savedMax: 16
+        function loadSaved() {
+            let list = []
+            try { list = JSON.parse(settings.savedColors) } catch (e) {}
+            saved = Array.isArray(list) ? list.filter(c => /^#[0-9a-f]{6}$/.test(c)) : []
+        }
+        function isSaved(c) { return saved.indexOf(String(c).toLowerCase()) >= 0 }
+        function saveColor(c) {
+            c = String(c).toLowerCase()
+            if (!/^#[0-9a-f]{6}$/.test(c)) return
+            saved = [c].concat(saved.filter(x => x !== c)).slice(0, savedMax)
+            settings.savedColors = JSON.stringify(saved)
+        }
+        function forgetColor(c) {
+            saved = saved.filter(x => x !== String(c).toLowerCase())
+            settings.savedColors = JSON.stringify(saved)
+        }
         function pick(p) {
+            loadSaved()
             path = p
             const idx = lib.indexForPath(p)
             bookId = lib.idAt(idx)
@@ -1693,53 +1772,49 @@ Kirigami.ApplicationWindow {
                 font.bold: true
             }
             GridLayout {
+                id: presetGrid
                 columns: bookColors.section ? 8 : 4
                 Layout.alignment: Qt.AlignHCenter
                 Repeater {
                     model: bookColors.section ? bookColors.sectionPresets : bookColors.bookPresets
-                    delegate: QQC2.ToolButton {
-                        id: swatch
-                        required property string modelData
-                        Layout.preferredWidth: Kirigami.Units.gridUnit * 2.5
-                        Layout.preferredHeight: Layout.preferredWidth
-                        readonly property bool current: bookColors.current.toLowerCase() === modelData.toLowerCase()
-                        highlighted: current
-                        SelectionRing { visible: !bookColors.section && swatch.current }
-                        Accessible.name: bookColors.section ? i18n("Section color %1", modelData) : i18n("Notebook color %1", modelData)
-                        QQC2.ToolTip.text: modelData
-                        QQC2.ToolTip.visible: hovered
-                        QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
-                        contentItem: Item {
-                            Kirigami.Icon {
-                                anchors.fill: parent
-                                visible: !bookColors.section
-                                readonly property string coverUrl: Icons.cover(bookColors.shape, swatch.modelData, bookColors.coverOnly)
-                                source: coverUrl || Icons.get(bookColors.shape)
-                                isMask: !coverUrl
-                                color: isMask ? swatch.modelData : "transparent"
-                            }
-                            // a little section tab
-                            Rectangle {
-                                visible: bookColors.section
-                                anchors.centerIn: parent
-                                width: parent.width * 0.8
-                                height: parent.height * 0.6
-                                radius: Kirigami.Units.cornerRadius
-                                color: swatch.modelData
-                                // ring around the section's current colour
-                                Rectangle {
-                                    visible: swatch.current
-                                    anchors.fill: parent
-                                    anchors.margins: -3
-                                    radius: parent.radius + 3
-                                    color: "transparent"
-                                    border.width: 2
-                                    border.color: Kirigami.Theme.textColor
-                                }
-                            }
-                        }
-                        onClicked: bookColors.chooseColor(modelData)
-                    }
+                    delegate: Swatch {}
+                }
+            }
+            // saved custom colours: shared by notebooks, sections and groups (Custom… adds to it)
+            QQC2.Label {
+                text: i18n("Saved")
+                font.bold: true
+            }
+            Flow {
+                // lines up with the presets above, filled from the left
+                Layout.alignment: Qt.AlignHCenter
+                Layout.preferredWidth: presetGrid.width
+                spacing: presetGrid.columnSpacing
+                Repeater {
+                    model: bookColors.saved
+                    delegate: Swatch { removable: true }
+                }
+                QQC2.ToolButton {
+                    objectName: "saveColorButton"
+                    width: Kirigami.Units.gridUnit * 2.5
+                    height: width
+                    icon.name: "list-add"
+                    enabled: bookColors.current.length > 0 && !bookColors.isSaved(bookColors.current)
+                    Accessible.name: i18n("Save Current Color")
+                    QQC2.ToolTip.text: enabled ? i18n("Save the current color (%1)", bookColors.current)
+                                               : i18n("Pick a color to save it here. Custom colors are saved automatically.")
+                    QQC2.ToolTip.visible: hovered
+                    QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+                    onClicked: bookColors.saveColor(bookColors.current)
+                }
+            }
+            QQC2.Menu {
+                id: savedColorMenu
+                property string color
+                QQC2.MenuItem {
+                    text: i18n("Remove from Saved")
+                    icon.name: "edit-delete-remove"
+                    onTriggered: bookColors.forgetColor(savedColorMenu.color)
                 }
             }
             QQC2.Switch {
@@ -1775,7 +1850,11 @@ Kirigami.ApplicationWindow {
     ColorDialog {
         id: customBookColor
         title: bookColors.title
-        onAccepted: bookColors.chooseColor(selectedColor.toString())
+        onAccepted: {
+            const c = selectedColor.toString()
+            bookColors.saveColor(c)
+            bookColors.chooseColor(c)
+        }
     }
 
     QQC2.Dialog {
