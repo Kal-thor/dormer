@@ -15,6 +15,61 @@ Dormer’s in-app icons default to Chisel. Ink and Block are available under Set
 | M7 | **History and conflicts** | Snapshots, page history viewer and restore, sync-conflict detection and merge | ✅ history done 2026-12-11 (versions, viewer in 2 styles, restore + undo, thinning, settings); sync 2026-12-12 (folder watching, live reload and 3-way merge of the open page, conflict copies from Syncthing/Nextcloud/Dropbox merged or offered as Merge Both / Compare / Keep Mine) |
 | M8 | **OneNote import** | `dormer-onenote` (Rust, onenote.rs) → Dormer format: text, images, tables, ink, page hierarchy; import wizard for .one/.onetoc2/.onepkg | ✅ 2026-12-11 (importer/: Rust CLI on onenote_parser; .onetoc2/.one/.onepkg/folder; text, lists, to-dos, tables, pictures + OCR text, ink, attachments, subpages; staging + atomic move) |
 | M9 | **OCR and release** | Text in images (Tesseract, on the device), packaging (AUR, Flathub, Windows installer, F-Droid/APK), translations, README, publishing to GitHub (`Kal-thor/dormer`) | 🟡 published on GitHub; packaging, OCR and translations to do |
+| M10 | **Built-in cloud sync** | Sign in from Settings and Dormer syncs itself: Google Drive first, then OneDrive, then WebDAV for self-hosting (Nextcloud etc.). Whole library or chosen notebooks per device; files visible in the cloud drive by default. See [Built-in cloud sync](#built-in-cloud-sync-m10) | ⬜ planned (decisions taken 2026-12-25) |
+
+## Built-in cloud sync (M10)
+Folder sync through outside tools (Syncthing, the OneDrive / Google Drive desktop apps) keeps working. M10 adds sync that
+Dormer does itself, mainly for convenience on Android and Linux, where those providers have no good official client.
+
+**Decisions (2026-12-25)**
+- Providers, in order: **Google Drive** (the main one) → **OneDrive** → **WebDAV** (self-hosted option: Nextcloud, ownCloud,
+  Synology, Apache). Several accounts at once are allowed (e.g. one notebook on Drive, another on Nextcloud).
+- Files are **visible in the drive** by default (a `Dormer` folder in Google Drive, `Apps/Dormer` in OneDrive) so they can be
+  browsed and backed up. Settings option to **hide them** instead (Google Drive `appDataFolder`; OneDrive / WebDAV have no
+  real hidden area, so there it means a dot-folder, or the option is greyed out with a note).
+- **What syncs:** the whole library, or **chosen notebooks** per device. Each notebook remembers its account and remote folder.
+
+**Design**
+- One provider-neutral `SyncEngine` + a local manifest per synced root (`{path, remote id, remote version/ETag, sha1}`, in the
+  cache dir, never synced). Each run: pull remote changes → apply (clashes go through the existing `SyncMerge` three-way
+  merge and conflict versions) → push local changes → record. Deletes are tombstoned. `_assets` are content-addressed, so
+  they never conflict.
+- Backends implement only list / changes since token / download / upload (conditional where possible) / delete / move:
+  - **Google Drive** (API v3): scope `drive.file` (Dormer sees only files it created; non-sensitive, no security audit) or
+    `drive.appdata` for the hidden mode. Delta via `changes.list`. Track files by **id** (names aren't unique in a folder).
+    No real compare-and-swap on upload: check `headRevisionId` just before, catch races on the next pull.
+  - **OneDrive** (Microsoft Graph): scope `Files.ReadWrite.AppFolder`, personal and work accounts. Delta via `delta` on the
+    app folder; safe overwrites with `If-Match` on the eTag; upload sessions for files over 4 MB.
+  - **WebDAV**: PROPFIND (per folder, Depth 1 fallback), ETags, `If-Match` uploads, 412 → merge and re-upload.
+- Sign-in: Qt's `QtNetworkAuth` (OAuth 2 + PKCE; browser + loopback redirect on desktop, custom URI scheme on Android).
+  Tokens and WebDAV passwords in the OS keychain (QtKeychain: KWallet / Secret Service, Windows Credential Manager,
+  Android Keystore), never in config files.
+- Synced: pages, ink, `_assets`, `.history`, `section.json` / `notebook.json` / `group.json` / `library.json`, templates.
+  Not synced: search index, manifests, per-device settings.
+- When: on start, on a timer while open, shortly after saves (debounced), on leaving the app (Android pause). True
+  background sync on Android (WorkManager) later.
+
+**UI**
+- Settings ▸ Sync: accounts (Sign in with Google / Microsoft, Add WebDAV server), per account the remote folder, "hide
+  files in the drive", interval, Wi-Fi only (Android).
+- Notebook right-click ▸ Sync… (account + on/off); "Sync whole library" switch.
+- Status: small indicator in the header (synced / syncing / offline / error) with last sync time; Sync Now in the command
+  palette. Opening a notebook that exists remotely but not here: "Download notebooks from <account>…".
+
+**Steps**
+1. Engine + manifest + a fake in-memory backend; tests with two "devices" (reuse the `tst_sync` style).
+2. Google Drive backend + sign-in + keychain; Settings ▸ Sync; whole library and per-notebook; visible / hidden option.
+3. Status indicator, Android sign-in and sync-on-open/pause, tested on the phone.
+4. OneDrive backend.
+5. WebDAV backend (self-hosted), tested against a local Nextcloud.
+
+**Catches**
+- App registrations (Google Cloud project, Azure app) are under the maintainer's accounts. Until Google's consent screen is verified,
+  sign-in shows an "unverified app" warning and is capped at 100 users. Do the registrations at release time, like GitHub.
+- First sync of a big library is many small requests (batch where the API allows, show progress).
+- Don't let a desktop client (OneDrive / Drive for desktop) mirror the same folder Dormer syncs natively on one device.
+  Conflict handling copes, but docs/SYNC.md should say: one syncer per device.
+- Pens and saved colours are per-device settings today; syncing them via the library could come with M10.
 
 ## Planned features
 Not scheduled yet; picked one or two at a time. Clean-room: ideas only, no code or assets from either app.
@@ -45,7 +100,7 @@ Effort: S = days, M = a week or two, L = bigger. ✅ = done.
 | **Recent pages** | A list of recently edited pages across all notebooks. | S |
 | **Password-protected sections** | Encrypt a section's files with a password (age/libsodium); locked until unlocked per session. | M |
 | **Print / export PDF** | Print a page, or export a page / section as PDF, keeping the canvas layout. | M |
-| **Sharing / sync** | ✅ Folder sync (Syncthing etc.) with live reload and conflict merging. Next: optional built-in WebDAV sync (Dormer talks to the server itself; mainly for Android without Syncthing), real-time collaboration much later. | L |
+| **Sharing / sync** | ✅ Folder sync (Syncthing etc.) with live reload and conflict merging. Next: built-in sync with Google Drive, OneDrive and WebDAV (milestone M10), real-time collaboration much later. | L |
 | **Per-page zoom** | Remember zoom per page, plus "fit page width". | S |
 | **Format painter** | Copy formatting from one selection to another. | S |
 
