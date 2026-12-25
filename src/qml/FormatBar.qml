@@ -199,10 +199,10 @@ QQC2.ToolBar {
     readonly property var symbols: ["€", "£", "¥", "©", "®", "™", "±", "≠", "≤", "≥", "÷", "×", "∞", "µ", "α", "β",
                                     "π", "Ω", "∑", "√", "∫", "∆", "°", "‰", "←", "→", "↑", "↓", "↔", "⇒", "✓", "✗",
                                     "•", "…", "—", "–", "§", "¶", "½", "¼", "¾", "²", "³", "♥", "★", "☺", "♪", "☐"]
-    // the Draw tab's pen pictures: Dormer's (ink over most of the pen) or OneNote's (white pen, coloured band and tip)
+    // the Draw tab's pen pictures: Dormer's (ink over most of the pen) or OneNote's (open barrel with a contrasting outline)
     readonly property var penLooks: [
         { key: "dormer", label: i18n("Dormer (Coloured Pens)") },
-        { key: "onenote", label: i18n("OneNote (White Pens, Coloured Tips)") }
+        { key: "onenote", label: i18n("OneNote (Outlined Pens, Coloured Tips)") }
     ]
     readonly property string penLook: app ? app.penLook : "dormer"
     // style the selection (or what's typed next) in the box being edited, and give it the focus back

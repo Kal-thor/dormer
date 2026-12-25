@@ -130,7 +130,7 @@ FormCard.FormCardPage {
         FormCard.FormComboBoxDelegate {
             text: i18n("Draw tab pen pictures")
             description: i18n("Also under Draw ▸ Add Pen ▸ Pen Icons")
-            model: [i18n("Dormer: pens drawn in their ink"), i18n("OneNote: white pens with a coloured band and tip")]
+            model: [i18n("Dormer: pens drawn in their ink"), i18n("OneNote: outlined pens with coloured bands and tips")]
             currentIndex: page.app.penLook === "onenote" ? 1 : 0
             onActivated: (i) => page.app.setPenLook(i === 1 ? "onenote" : "dormer")
         }
