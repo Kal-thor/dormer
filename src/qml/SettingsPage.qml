@@ -165,6 +165,14 @@ FormCard.FormCardPage {
             onToggled: page.s.ribbonFoldOnClick = checked
         }
         FormCard.FormComboBoxDelegate {
+            text: i18n("Ribbon tools that don't fit the window")
+            description: i18n("The row can always be scrolled with the mouse wheel or by dragging")
+            model: page.app.ribbonOverflows
+            textRole: "label"
+            currentIndex: page.indexOfKey(page.app.ribbonOverflows, page.s.ribbonOverflow)
+            onActivated: (i) => page.s.ribbonOverflow = page.app.ribbonOverflows[i].key
+        }
+        FormCard.FormComboBoxDelegate {
             text: i18n("Full Page: title and ribbon from the top strip")
             description: i18n("Rest the pointer on the thin bar at the top in Full Page (F11). Right-click the bar to switch.")
             model: page.app.fullPageReveals

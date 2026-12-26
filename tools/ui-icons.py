@@ -97,6 +97,7 @@ PATHS = {
     'go-bottom': 'M5 21H19|M5 9L12 16L19 9M12 16V3',
     'go-up': 'M5 15L12 8L19 15', 'go-down': 'M5 9L12 16L19 9',
     'go-previous': 'M15 5L8 12L15 19', 'go-next': 'M9 5L16 12L9 19',
+    'view-more-horizontal': '!M3.5 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M10 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0M16.5 12a2 2 0 1 0 4 0a2 2 0 1 0 -4 0',
     'edit-copy': COPY, 'edit-duplicate': COPY + '|M10 14H17M13.5 11V17',
     'edit-paste': PASTE + '|M8 13H16M8 17H14', 'edit-paste-style': PASTE + '|M9 12H15M12 12V18',
     'edit-cut': 'M9 17A3 3 0 1 1 3 17A3 3 0 1 1 9 17M21 17A3 3 0 1 1 15 17A3 3 0 1 1 21 17|M8 15L19 3M16 15L5 3',

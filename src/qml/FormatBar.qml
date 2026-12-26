@@ -482,24 +482,124 @@ QQC2.ToolBar {
         enabled: bar.editing
     }
     readonly property bool pageOpen: document !== null && document.loaded
-    // one tab's tools; scrolls sideways (wheel or drag) when the window is narrower than the row
+    // One tab's tools. When the window is narrower than the row it scrolls sideways (wheel or drag), and, as set
+    // in Settings ▸ Layout (`app.ribbonOverflow`): ‹ › arrows at the edges page through it (hold to glide), and a
+    // ⋯ button at the right lists the tools that are out of sight (picking one scrolls to it and uses it).
+    // Phones keep the plain swipe with faded edges.
     component RibbonRow: Flickable {
         id: ribbonFlick
         default property alias tools: row.data
         clip: true
-        contentWidth: row.implicitWidth
+        readonly property string overflowMode: bar.compact ? "scroll" : (bar.app && bar.app.ribbonOverflow ? bar.app.ribbonOverflow : "both")
+        readonly property bool overflowing: row.implicitWidth > width + 1
+        readonly property bool arrows: overflowing && (overflowMode === "both" || overflowMode === "arrows")
+        readonly property bool moreMenu: overflowing && (overflowMode === "both" || overflowMode === "menu")
+        // with the ⋯ button the row can scroll a little further, so its last tool comes out from under it
+        contentWidth: row.implicitWidth + (moreMenu ? moreBox.width : 0)
         contentHeight: height
         flickableDirection: Flickable.HorizontalFlick
         boundsBehavior: Flickable.StopAtBounds
+        readonly property real maxX: Math.max(0, contentWidth - width)
+        readonly property bool moreLeft: contentX > 1
+        readonly property bool moreRight: contentX < maxX - 1
+        // what the edge controls cover: tools under them count as out of sight
+        readonly property real leftCover: leftBox.visible ? leftBox.width : 0
+        readonly property real rightCover: (rightBox.visible ? rightBox.width : 0) + (moreBox.visible ? moreBox.width : 0)
+        onMaxXChanged: if (contentX > maxX) contentX = maxX
+        function scrollTo(x, animate) {
+            x = Math.max(0, Math.min(maxX, x))
+            glide.stop()
+            if (animate) {
+                glide.to = x
+                glide.start()
+            } else
+                contentX = x
+        }
+        // one click on an arrow: most of a screenful, keeping a tool's width of overlap
+        function pageBy(dir) {
+            const step = Math.max(Kirigami.Units.gridUnit * 4, width - leftCover - rightCover - Kirigami.Units.gridUnit * 3)
+            scrollTo((glide.running ? glide.to : contentX) + dir * step, true)
+        }
+        // bring a tool fully into the part of the row the edge controls don't cover
+        function reveal(item) {
+            const x = item.mapToItem(row, 0, 0).x
+            const pad = Kirigami.Units.smallSpacing
+            // where the edge controls will be once scrolled there
+            const lc = Kirigami.Units.gridUnit * 1.6 * (arrows ? 1 : 0)
+            const rc = (arrows ? Kirigami.Units.gridUnit * 1.6 : 0) + (moreMenu ? moreBox.width : 0)
+            if (x - pad < contentX + leftCover)
+                scrollTo(x - pad - (x - pad - lc > 0 ? lc : 0), false)
+            else if (x + item.width + pad > contentX + width - rightCover)
+                scrollTo(x + item.width + pad - width + rc, false)
+        }
+        // the tools now out of sight, in row order: [{name, icon, item, sep}]
+        function hiddenTools() {
+            const out = []
+            const lo = contentX + leftCover - 1, hi = contentX + width - rightCover + 1
+            const visit = (item) => {
+                for (const c of item.children) {
+                    if (!c.visible || c.width <= 0)
+                        continue
+                    const x = c.mapToItem(row, 0, 0).x
+                    if (x >= lo && x + c.width <= hi)
+                        continue // in full view
+                    if (c.weight !== undefined && c.icon === undefined && typeof c.openList !== "function") { // a Sep between groups
+                        if (out.length > 0 && !out[out.length - 1].sep)
+                            out.push({ sep: true })
+                        continue
+                    }
+                    const isButton = c.hasOwnProperty("checkable") && typeof c.clicked === "function" && c.icon !== undefined
+                    const isCombo = typeof c.openList === "function"
+                    if (isButton || isCombo) {
+                        const tip = c.tip !== undefined ? String(c.tip) : ""
+                        // the tooltip's name, without its shortcut "(Ctrl+B)" or explanation "…: copies …"
+                        let name = typeof c.label === "string" && c.label.length > 0 ? c.label
+                                 : tip.split("\n")[0].replace(/\s*\([^)]*\)\s*$/, "").replace(/\s*;.*$/, "").replace(/:\s.*$/, "")
+                        if (name.length === 0)
+                            name = String(c.text || "")
+                        if (name.length > 0)
+                            out.push({ name: name, item: c, enabled: c.enabled,
+                                       icon: isButton && c.icon.source.toString().length > 0 ? c.icon.source.toString()
+                                           : (typeof c.iconName === "string" && c.iconName.length > 0 ? Icons.get(c.iconName).toString() : "") })
+                    } else
+                        visit(c) // a group of tools
+                }
+            }
+            visit(row)
+            while (out.length > 0 && out[out.length - 1].sep)
+                out.pop()
+            return out
+        }
+        function useTool(e) {
+            const it = e.item
+            const b = bar.menuBox
+            if (b)
+                b.editor.forceActiveFocus() // the ⋯ menu took the focus; formatting needs the text box back
+            reveal(it)
+            Qt.callLater(() => {
+                if (typeof it.openList === "function")
+                    it.openList()
+                else
+                    it.clicked()
+            })
+        }
+        NumberAnimation {
+            id: glide
+            target: ribbonFlick
+            property: "contentX"
+            duration: Kirigami.Units.longDuration
+            easing.type: Easing.OutCubic
+        }
         RowLayout {
             id: row
             height: parent.height
             spacing: 0
         }
-        // more tools past the edge: fade it out, so it reads as "swipe for more"
+        // ---- edge controls (outside the scrolled content) ----
+        // phones: fade the edge, so it reads as "swipe for more"
         Rectangle {
             parent: ribbonFlick
-            visible: ribbonFlick.contentX + ribbonFlick.width < ribbonFlick.contentWidth - 1
+            visible: !ribbonFlick.arrows && !ribbonFlick.moreMenu && ribbonFlick.moreRight
             anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
             width: Kirigami.Units.gridUnit * 1.5
             gradient: Gradient {
@@ -510,7 +610,7 @@ QQC2.ToolBar {
         }
         Rectangle {
             parent: ribbonFlick
-            visible: ribbonFlick.contentX > 1
+            visible: !ribbonFlick.arrows && ribbonFlick.moreLeft
             anchors { left: parent.left; top: parent.top; bottom: parent.bottom }
             width: Kirigami.Units.gridUnit * 1.5
             gradient: Gradient {
@@ -519,13 +619,138 @@ QQC2.ToolBar {
                 GradientStop { position: 1; color: Qt.alpha(Kirigami.Theme.backgroundColor, 0) }
             }
         }
+        EdgeArrow {
+            id: leftBox
+            parent: ribbonFlick
+            flick: ribbonFlick
+            dir: -1
+            visible: ribbonFlick.arrows && ribbonFlick.moreLeft
+            anchors.left: parent.left
+        }
+        EdgeArrow {
+            id: rightBox
+            parent: ribbonFlick
+            flick: ribbonFlick
+            dir: 1
+            visible: ribbonFlick.arrows && ribbonFlick.moreRight
+            anchors.right: moreBox.visible ? moreBox.left : parent.right
+        }
+        // ⋯: a menu of the tools out of sight
+        Rectangle {
+            id: moreBox
+            parent: ribbonFlick
+            visible: ribbonFlick.moreMenu
+            color: Kirigami.Theme.backgroundColor
+            width: Math.round(Kirigami.Units.gridUnit * 1.9)
+            anchors { right: parent.right; top: parent.top; bottom: parent.bottom }
+            Kirigami.Separator {
+                anchors { left: parent.left; top: parent.top; bottom: parent.bottom
+                          topMargin: Kirigami.Units.smallSpacing; bottomMargin: Kirigami.Units.smallSpacing }
+            }
+            QQC2.ToolButton {
+                id: moreBtn
+                objectName: "ribbonMore"
+                anchors.fill: parent
+                anchors.margins: Kirigami.Units.smallSpacing
+                anchors.leftMargin: Kirigami.Units.smallSpacing + 1
+                focusPolicy: Qt.NoFocus
+                display: QQC2.AbstractButton.IconOnly
+                icon.source: Icons.get("view-more-horizontal")
+                icon.width: Kirigami.Units.iconSizes.small
+                icon.height: Kirigami.Units.iconSizes.small
+                checked: moreList.visible
+                onClicked: {
+                    if (moreList.visible) {
+                        moreList.close()
+                        return
+                    }
+                    bar.captureBox()
+                    moreList.fill(ribbonFlick.hiddenTools())
+                    moreList.popup(moreBtn, moreBtn.width - moreList.implicitWidth, moreBtn.height)
+                }
+                QQC2.ToolTip.text: i18n("Tools that don't fit")
+                QQC2.ToolTip.visible: hovered && !moreList.visible
+                QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
+            }
+            QQC2.Menu {
+                id: moreList
+                objectName: "ribbonMoreMenu"
+                function fill(entries) {
+                    while (count > 0) {
+                        const old = itemAt(0)
+                        removeItem(old)
+                        old.destroy()
+                    }
+                    for (const e of entries)
+                        addItem(e.sep ? moreSep.createObject(null) : moreEntry.createObject(null, { entry: e }))
+                }
+                Component { id: moreSep; QQC2.MenuSeparator {} }
+                Component {
+                    id: moreEntry
+                    QQC2.MenuItem {
+                        property var entry
+                        text: entry.name
+                        icon.source: entry.icon
+                        icon.color: "transparent"
+                        enabled: entry.enabled
+                        onTriggered: ribbonFlick.useTool(entry)
+                    }
+                }
+            }
+        }
         WheelHandler {
             acceptedDevices: PointerDevice.Mouse | PointerDevice.TouchPad
             onWheel: (event) => {
                 // (a handler's parent is the Flickable's contentItem, so name the Flickable itself)
                 const d = event.angleDelta.y !== 0 ? event.angleDelta.y : event.angleDelta.x
-                ribbonFlick.contentX = Math.max(0, Math.min(ribbonFlick.contentWidth - ribbonFlick.width, ribbonFlick.contentX - d / 2))
+                ribbonFlick.scrollTo(ribbonFlick.contentX - d / 2, false)
             }
+        }
+    }
+    // ‹ and ›: click pages through the row, press and hold glides
+    component EdgeArrow: Rectangle {
+        id: ea
+        required property Flickable flick // the RibbonRow
+        property int dir: 1
+        color: Kirigami.Theme.backgroundColor
+        width: Math.round(Kirigami.Units.gridUnit * 1.6)
+        anchors { top: parent.top; bottom: parent.bottom }
+        // a short fade on the side facing the tools
+        Rectangle {
+            width: Kirigami.Units.smallSpacing * 2
+            anchors { top: parent.top; bottom: parent.bottom
+                      right: ea.dir > 0 ? parent.left : undefined; left: ea.dir < 0 ? parent.right : undefined }
+            gradient: Gradient {
+                orientation: Gradient.Horizontal
+                GradientStop { position: 0; color: Qt.alpha(Kirigami.Theme.backgroundColor, ea.dir > 0 ? 0 : 1) }
+                GradientStop { position: 1; color: Qt.alpha(Kirigami.Theme.backgroundColor, ea.dir > 0 ? 1 : 0) }
+            }
+        }
+        QQC2.ToolButton {
+            id: arrowBtn
+            objectName: ea.dir > 0 ? "ribbonScrollRight" : "ribbonScrollLeft"
+            anchors.fill: parent
+            anchors.topMargin: Kirigami.Units.smallSpacing
+            anchors.bottomMargin: Kirigami.Units.smallSpacing
+            focusPolicy: Qt.NoFocus
+            display: QQC2.AbstractButton.IconOnly
+            icon.source: Icons.get(ea.dir > 0 ? "go-next" : "go-previous")
+            icon.width: Kirigami.Units.iconSizes.small
+            icon.height: Kirigami.Units.iconSizes.small
+            property bool held: false
+            onPressed: { held = false; holdStart.restart() }
+            onReleased: { holdStart.stop(); holdGlide.stop() }
+            onCanceled: { holdStart.stop(); holdGlide.stop() }
+            onClicked: if (!held) ea.flick.pageBy(ea.dir)
+            Timer { id: holdStart; interval: 350; onTriggered: { arrowBtn.held = true; holdGlide.start() } }
+            Timer {
+                id: holdGlide
+                interval: 16; repeat: true
+                onTriggered: ea.flick.scrollTo(ea.flick.contentX + ea.dir * Kirigami.Units.gridUnit * 0.6, false)
+            }
+            QQC2.ToolTip.text: ea.dir > 0 ? i18n("More tools") : i18n("Back to the first tools")
+            QQC2.ToolTip.visible: hovered && !held
+            QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         }
     }
     // a ribbon button with a drop-down arrow (OneNote's "Styles ▾"); with a menu it opens under the button

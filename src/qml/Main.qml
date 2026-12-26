@@ -148,6 +148,8 @@ Kirigami.ApplicationWindow {
         property bool railNames: false
         // clicking the ribbon tab that's already open folds its tools away
         property bool ribbonFoldOnClick: true
+        // ribbon tools that don't fit the window: see ribbonOverflows
+        property string ribbonOverflow: "both"
         // Full Page: the title and ribbon coming back from the top strip push the page down, or float over it
         property string fullPageReveal: "push"
         // the notebook and page panes hidden with the Notebooks button (top right of the page)
@@ -481,6 +483,14 @@ Kirigami.ApplicationWindow {
     // ---- used by the ribbon (FormatBar) ----
     readonly property bool historyOpen: history.open
     readonly property bool ribbonFoldOnClick: settings.ribbonFoldOnClick
+    // presets for a ribbon row wider than the window (add one with an entry here and a case in FormatBar's RibbonRow)
+    readonly property var ribbonOverflows: [
+        { key: "both", label: i18nc("@option ribbon overflow", "Arrows and a menu of hidden tools") },
+        { key: "arrows", label: i18nc("@option ribbon overflow", "Arrows at the edges") },
+        { key: "menu", label: i18nc("@option ribbon overflow", "A menu of hidden tools (⋯)") },
+        { key: "scroll", label: i18nc("@option ribbon overflow", "Just scroll (wheel or drag)") }
+    ]
+    readonly property string ribbonOverflow: settings.ribbonOverflow
     // ---- tags ----
     readonly property var tagDefinitions: lib.tagDefinitions
     readonly property alias searchIndex: searchIndex

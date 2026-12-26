@@ -1772,8 +1772,10 @@ Item {
             function onPathChanged() { flick.contentX = 0; flick.contentY = 0 }
         }
 
-        QQC2.ScrollBar.vertical: QQC2.ScrollBar { id: vbar }
-        QQC2.ScrollBar.horizontal: QQC2.ScrollBar { id: hbar }
+        // full desktop bars whenever the page is bigger than the view; the desktop style otherwise shrinks them to a
+        // 2 px line that only shows while scrolling once any touch input has been seen
+        QQC2.ScrollBar.vertical: QQC2.ScrollBar { id: vbar; interactive: !Kirigami.Settings.isMobile }
+        QQC2.ScrollBar.horizontal: QQC2.ScrollBar { id: hbar; interactive: !Kirigami.Settings.isMobile }
 
         Item {
             id: pageArea
