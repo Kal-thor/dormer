@@ -282,7 +282,7 @@ void PenIcon::paintOneNote(QPainter *p)
     p->scale(scale, scale);
     const QColor edge = m_outline.lightnessF() > 0.5 ? QColor(250, 250, 250) : QColor(53, 55, 59);
     const QBrush ink = inkBrush(QRectF(-9, 1, 18, 30), 0.18 / scale);
-    const QPen outline(edge, 2, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
+    const QPen outline(edge, 1.6, Qt::SolidLine, Qt::RoundCap, Qt::RoundJoin);
     const auto draw = [&](const QPainterPath &path, const QBrush &fill = Qt::NoBrush) {
         p->setPen(outline);
         p->setBrush(fill);
