@@ -10,8 +10,10 @@ system keychain (KWallet, GNOME Keyring, Windows Credential Manager), never in a
 
 - **Where:** a **Dormer** folder in your Drive, which you can browse and back up like any other folder. "Hide the files
   in Google Drive" keeps them in Dormer's hidden app folder instead (switching starts a new copy there).
-- **What:** the whole library, or chosen notebooks on this device ("Get Notebooks from Google Drive…" brings over one
-  that another device syncs).
+- **What:** the whole library, or chosen notebooks on this device. Right-click a notebook → **Sync with Google Drive** /
+  **Stop Syncing with Google Drive** (and **Sync Now**). When you sign in and Drive already has notebooks from other
+  devices, Dormer asks which ones to bring to this device (or all of them) before syncing anything. Later, Settings →
+  Sync → "Get Notebooks from Google Drive…" picks more.
 - **When:** at start, every minute (5 on Android; Settings → Check for changes), a few seconds after you change
   something, and when you switch away from Dormer. The header's sync button syncs right away; its tooltip shows the
   state.
