@@ -364,12 +364,27 @@ Kirigami.ApplicationWindow {
         id: cloudSyncCtl
         library: lib
         property int shownState: SyncController.Off
+        onFirstChoiceNeeded: (remote, local) => firstSyncPicker.show(remote.map(f => ({
+            name: f, note: local.indexOf(f) >= 0 ? i18n("also on this device (merged)") : ""
+        })))
         onStateChanged: {
             // say it once when something needs the user (not on every retry)
             if (state !== shownState && (state === SyncController.Error || state === SyncController.SignedOut))
                 root.showPassiveNotification(i18n("Sync: %1", message))
             shownState = state
         }
+    }
+
+    NotebookPicker {
+        id: firstSyncPicker
+        title: i18nc("@title:window", "Notebooks in Google Drive")
+        allText: i18n("All of Them")
+        hint: i18n("Google Drive already has notebooks from your other devices. Pick the ones to bring to this device. The notebooks already here sync either way, and you can change this later in Settings ▸ Sync.")
+        closePolicy: QQC2.Popup.NoAutoClose
+        showCloseButton: false
+        // the notebooks this device has itself always sync; this picks what comes over from Drive
+        onChosen: (items) => cloudSyncCtl.chooseFirstNotebooks(items.map(i => i.name), false)
+        onChosenAll: cloudSyncCtl.chooseFirstNotebooks([], true)
     }
 
     Library {
@@ -937,45 +952,93 @@ Kirigami.ApplicationWindow {
     }
 
     // ---- OneNote import (converter: importer/, runs in a separate process) ----
+    // Several notebooks import one after another (a queue); the result dialog sums them up at the end.
     OneNoteImport {
         id: oneNote
+        property var queue: []
+        property var results: []
         onFinished: (summary) => {
-            lib.reload()
-            const nb = lib.indexForPath(summary.notebook)
-            const first = lib.firstPage(nb)
-            if (first.valid)
-                root.open(first)
-            importResult.summary = summary
-            importResult.open()
+            results = results.concat([summary])
+            if (!next())
+                done()
         }
         onFailed: (message) => {
-            importResult.summary = { error: message }
+            results = results.concat([{ error: message }])
+            if (!next())
+                done()
+        }
+        function next() {
+            while (queue.length > 0) {
+                const path = queue[0]
+                queue = queue.slice(1)
+                if (start(path, lib.rootPath))
+                    return true
+            }
+            return false
+        }
+        function done() {
+            lib.reload()
+            const ok = results.filter(r => r.error === undefined)
+            if (ok.length > 0) {
+                const first = lib.firstPage(lib.indexForPath(ok[0].notebook))
+                if (first.valid)
+                    root.open(first)
+            }
+            importResult.summary = results.length === 1 ? results[0] : { several: results }
+            results = []
             importResult.open()
         }
     }
-    function importOneNote(path) {
-        if (oneNote.start(path, lib.rootPath))
-            root.showPassiveNotification(i18n("Importing from OneNote…"))
+    function importOneNote(paths) {
+        paths = Array.isArray(paths) ? paths : [paths]
+        oneNote.queue = oneNote.queue.concat(paths)
+        oneNote.results = []
+        if (!oneNote.busy && oneNote.next())
+            root.showPassiveNotification(paths.length > 1 ? i18n("Importing %1 notebooks from OneNote…", paths.length)
+                                                          : i18n("Importing from OneNote…"))
     }
     FileDialog {
         id: oneNoteFileDialog
-        title: i18nc("@title:window", "Import OneNote Notebook")
-        fileMode: FileDialog.OpenFile
+        title: i18nc("@title:window", "Import OneNote Notebooks")
+        fileMode: FileDialog.OpenFiles
         nameFilters: [i18n("OneNote notebooks (*.onetoc2 *.onepkg *.one)"), i18n("All files (*)")]
-        onAccepted: root.importOneNote(selectedFile.toString())
+        onAccepted: root.importOneNote(selectedFiles.map(u => u.toString()))
     }
     FolderDialog {
         id: oneNoteFolderDialog
         title: i18nc("@title:window", "Import OneNote Notebook Folder")
-        onAccepted: root.importOneNote(selectedFolder.toString())
+        onAccepted: root.importOneNoteFrom(selectedFolder.toString())
+    }
+    // one notebook (or a file): straight in; a folder of notebooks: pick which
+    function importOneNoteFrom(path) {
+        const found = oneNote.scanFolder(path)
+        if (found.length <= 1)
+            root.importOneNote([found.length === 1 ? found[0].path : path])
+        else {
+            const here = cloudSyncCtl.localNotebooks().map(n => n.folder.toLowerCase())
+            oneNotePicker.show(found.map(f => ({
+                name: f.name, path: f.path, detail: f.path,
+                note: here.indexOf(f.name.toLowerCase()) >= 0 ? i18n("already in your library (adds a copy)") : ""
+            })))
+        }
+    }
+    NotebookPicker {
+        id: oneNotePicker
+        title: i18nc("@title:window", "Import OneNote Notebooks")
+        onChosen: (items) => root.importOneNote(items.map(i => i.path))
     }
     Kirigami.PromptDialog {
         id: importResult
         objectName: "importResult"
         property var summary: ({})
         readonly property bool ok: summary.error === undefined
-        title: ok ? i18nc("@title:dialog", "Imported “%1”", summary.name || "") : i18nc("@title:dialog", "Import failed")
+        title: summary.several ? i18nc("@title:dialog", "OneNote import")
+             : ok ? i18nc("@title:dialog", "Imported “%1”", summary.name || "") : i18nc("@title:dialog", "Import failed")
         subtitle: {
+            if (summary.several)
+                return summary.several.map(r => r.error !== undefined ? i18n("✗ %1", r.error)
+                    : i18n("✓ %1: %2, %3", r.name, i18np("%1 section", "%1 sections", r.sections), i18np("%1 page", "%1 pages", r.pages))
+                      + ((r.warnings || []).length ? i18np(" (1 thing skipped)", " (%1 things skipped)", r.warnings.length) : "")).join("\n")
             if (!ok)
                 return summary.error
             let parts = [i18np("%1 section", "%1 sections", summary.sections), i18np("%1 page", "%1 pages", summary.pages)]
@@ -2107,6 +2170,11 @@ Kirigami.ApplicationWindow {
         id: nodeMenu
         property string path: ""
         property int kind: -1
+        // built-in sync, per notebook (folder name = the notebook's folder in the library)
+        readonly property string folder: path.split("/").pop()
+        // from the properties themselves, so it follows changes (a bare read in a block isn't tracked once compiled)
+        readonly property bool synced: cloudSyncCtl.wholeLibrary || cloudSyncCtl.notebooks.indexOf(folder) >= 0
+        readonly property bool syncShown: kind === Library.Notebook && cloudSyncCtl.available
         property string nodeId: ""
         property bool hasSubpages: false
         readonly property bool folded: root.collapsedPageIds.indexOf(nodeId) >= 0
@@ -2128,6 +2196,37 @@ Kirigami.ApplicationWindow {
             text: i18nc("@action:inmenu", "Notebook Icon and Color…")
             icon.source: Icons.get("color-picker"); icon.color: "transparent"
             onTriggered: bookColors.pick(nodeMenu.path)
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.syncShown
+            height: visible ? implicitHeight : 0
+            text: cloudSyncCtl.account === "" ? i18nc("@action:inmenu", "Sync with Google Drive…")
+                : nodeMenu.synced ? i18nc("@action:inmenu", "Stop Syncing with Google Drive")
+                : i18nc("@action:inmenu", "Sync with Google Drive")
+            icon.source: Icons.get("folder-sync"); icon.color: "transparent"
+            onTriggered: {
+                if (cloudSyncCtl.account === "") {
+                    root.pageStack.layers.push(Qt.createComponent("Dormer", "SettingsPage"), { app: root })
+                    return
+                }
+                const wasWhole = cloudSyncCtl.wholeLibrary
+                const name = lib.nameAt(lib.indexForPath(nodeMenu.path))
+                cloudSyncCtl.setNotebookSynced(nodeMenu.folder, !nodeMenu.synced)
+                if (cloudSyncCtl.isNotebookSynced(nodeMenu.folder))
+                    root.showPassiveNotification(i18n("“%1” now syncs with Google Drive.", name))
+                else if (wasWhole)
+                    root.showPassiveNotification(i18n("“%1” no longer syncs. The other notebooks still do (Settings ▸ Sync).", name))
+                else
+                    root.showPassiveNotification(i18n("“%1” no longer syncs. Its copy in Google Drive stays.", name))
+            }
+        }
+        QQC2.MenuItem {
+            visible: nodeMenu.syncShown && cloudSyncCtl.account !== "" && nodeMenu.synced
+            height: visible ? implicitHeight : 0
+            enabled: cloudSyncCtl.enabled && cloudSyncCtl.state !== SyncController.Syncing
+            text: i18nc("@action:inmenu", "Sync Now")
+            icon.source: Icons.get("document-sync"); icon.color: "transparent"
+            onTriggered: cloudSyncCtl.syncNow()
         }
         QQC2.MenuItem {
             visible: nodeMenu.kind === Library.Section || nodeMenu.kind === Library.Group
@@ -3162,7 +3261,7 @@ Kirigami.ApplicationWindow {
             Qt.callLater(() => root.setAlwaysOnTop(true))
         if (Qt.application.arguments.indexOf("--import") >= 0) {
             const a = Qt.application.arguments
-            Qt.callLater(() => root.importOneNote(a[a.indexOf("--import") + 1]))
+            Qt.callLater(() => root.importOneNoteFrom(a[a.indexOf("--import") + 1]))
         }
         if (typeof smokeOpenAll !== "undefined" && smokeOpenAll) {
             Qt.callLater(() => { smoke.collect(lib.index(-1, -1)); smoke.start() })

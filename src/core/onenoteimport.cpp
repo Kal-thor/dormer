@@ -70,6 +70,26 @@ void OneNoteImport::cancel()
     cleanup();
 }
 
+QVariantList OneNoteImport::scanFolder(const QString &folderArg) const
+{
+    const QString folder = folderArg.startsWith(u"file:"_s) ? QUrl(folderArg).toLocalFile() : folderArg;
+    const QDir dir(folder);
+    auto hasToc = [](const QDir &d) {
+        return !d.entryList({u"*.onetoc2"_s}, QDir::Files).isEmpty();
+    };
+    if (hasToc(dir))
+        return {QVariantMap{{u"name"_s, dir.dirName()}, {u"path"_s, dir.absolutePath()}}};
+    QVariantList out;
+    for (const QFileInfo &fi : dir.entryInfoList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name | QDir::IgnoreCase))
+        if (hasToc(QDir(fi.absoluteFilePath())))
+            out << QVariantMap{{u"name"_s, fi.fileName()}, {u"path"_s, fi.absoluteFilePath()}};
+    for (const QFileInfo &fi : dir.entryInfoList({u"*.onepkg"_s}, QDir::Files, QDir::Name | QDir::IgnoreCase))
+        out << QVariantMap{{u"name"_s, fi.completeBaseName()}, {u"path"_s, fi.absoluteFilePath()}};
+    if (out.isEmpty() && !dir.entryList({u"*.one"_s}, QDir::Files).isEmpty())
+        out << QVariantMap{{u"name"_s, dir.dirName()}, {u"path"_s, dir.absolutePath()}}; // loose sections
+    return out;
+}
+
 bool OneNoteImport::start(const QString &inputArg, const QString &libraryRoot)
 {
 #if QT_CONFIG(process)

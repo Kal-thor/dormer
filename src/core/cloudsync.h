@@ -55,6 +55,13 @@ public:
     // same moment; the extra ones are trashed). The engine keeps any that differ from the local file as conflict
     // copies. Default: none.
     virtual QList<QPair<QString, QByteArray>> takeStrayVersions() { return {}; }
+    // Before deleting a local file because a listing no longer shows it: is it really gone remotely? Listings can
+    // lag behind writes (Drive), so a file uploaded moments ago may be missing from one. Default: yes.
+    virtual bool confirmGone(const RemoteEntry &known, QString *error)
+    {
+        Q_UNUSED(known) Q_UNUSED(error)
+        return true;
+    }
     // Called after a successful upload (`known` as passed to upload(), `mine` the result). Backends whose uploads
     // can't be conditional (Drive) check here whether another device wrote in between, so their version was replaced
     // by ours: then its bytes go to *theirs and the engine keeps them as a conflict copy. Default: never.

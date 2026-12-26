@@ -76,11 +76,17 @@ public:
     Q_INVOKABLE void syncNow();
     // Notebook folders of the library (name + whether it syncs), for the per-notebook list.
     Q_INVOKABLE QVariantList localNotebooks() const;
+    // Syncing one notebook on/off (right-click menu, Settings). Turning one off while the whole library syncs
+    // switches this device to "chosen notebooks" with every other notebook still on.
     Q_INVOKABLE void setNotebookSynced(const QString &folder, bool on);
+    Q_INVOKABLE bool isNotebookSynced(const QString &folder) const;
     // Asks Drive for the notebook folders under "Dormer" (answers with remoteNotebooksListed).
     Q_INVOKABLE void listRemoteNotebooks();
     // Starts syncing a notebook that only exists in Drive so far (it downloads on the next run, right away).
     Q_INVOKABLE void downloadNotebook(const QString &folder);
+    Q_INVOKABLE void downloadNotebooks(const QStringList &folders);
+    // Answer to firstChoiceNeeded: the Drive notebooks wanted on this device (all = the whole library).
+    Q_INVOKABLE void chooseFirstNotebooks(const QStringList &folders, bool all);
 
 Q_SIGNALS:
     void libraryChanged();
@@ -92,6 +98,9 @@ Q_SIGNALS:
     // A finished run that changed something here (for a toast): counts.
     void synced(int downloaded, int uploaded, int conflicts);
     void signInFailed(const QString &error);
+    // Right after sign-in, when Google Drive already holds notebooks: which should come to this device? Nothing
+    // syncs until chooseFirstNotebooks() answers.
+    void firstChoiceNeeded(const QStringList &remoteFolders, const QStringList &localFolders);
 
 private:
     void load();
@@ -108,6 +117,7 @@ private:
     QString m_account, m_refreshToken, m_message;
     bool m_signingIn = false, m_enabled = true, m_hide = false, m_whole = true, m_running = false, m_again = false;
     bool m_tokenRead = false;
+    bool m_awaitingChoice = false;
     int m_interval = 1;
     State m_state = Off;
     QDateTime m_lastSync;

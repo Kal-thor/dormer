@@ -79,6 +79,7 @@ qt_add_qml_module(dormer
         qml/FormatBar.qml
         qml/SettingsPage.qml
         qml/SyncSettings.qml
+        qml/NotebookPicker.qml
         qml/PenEditor.qml
         qml/EraserEditor.qml
         qml/RecorderBar.qml

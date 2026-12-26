@@ -39,7 +39,7 @@ ColumnLayout {
             }
             const local = box.notebookRows.map(r => r.folder)
             box.remoteOnly = folders.filter(f => local.indexOf(f) < 0)
-            remotePicker.open()
+            remotePicker.show(box.remoteOnly.map(f => ({ name: f, detail: i18n("In Google Drive, not on this device yet") })))
         }
         function onSignInFailed(error) { box.app.showPassiveNotification(i18n("Google sign-in failed: %1", error)) }
     }
@@ -116,7 +116,7 @@ ColumnLayout {
         FormCard.FormButtonDelegate {
             visible: box.signedIn && !box.sync.wholeLibrary
             text: i18n("Get Notebooks from Google Drive…")
-            description: i18n("Notebooks another device syncs that aren't on this one yet")
+            description: i18n("Pick which notebooks that other devices sync to bring to this one")
             icon.source: Icons.get("folder-open"); icon.color: "transparent"
             onClicked: box.sync.listRemoteNotebooks()
         }
@@ -172,27 +172,10 @@ ColumnLayout {
         }
     }
 
-    Kirigami.PromptDialog {
+    NotebookPicker {
         id: remotePicker
-        parent: QQC2.Overlay.overlay
         title: i18nc("@title:window", "Notebooks in Google Drive")
-        subtitle: box.remoteOnly.length ? i18n("Pick a notebook to bring to this device:")
-                                        : i18n("Every notebook in Google Drive is already on this device.")
-        standardButtons: Kirigami.Dialog.Close
-        ColumnLayout {
-            Repeater {
-                model: box.remoteOnly
-                delegate: QQC2.Button {
-                    required property string modelData
-                    Layout.fillWidth: true
-                    text: modelData
-                    icon.source: Icons.get("folder-notes"); icon.color: "transparent"
-                    onClicked: {
-                        box.sync.downloadNotebook(modelData)
-                        remotePicker.close()
-                    }
-                }
-            }
-        }
+        emptyText: i18n("Every notebook in Google Drive is already on this device.")
+        onChosen: (items) => box.sync.downloadNotebooks(items.map(i => i.name))
     }
 }

@@ -27,6 +27,10 @@ public:
 
     // input: .onetoc2 / .one / .onepkg file or a notebook folder (local path or file:// URL)
     Q_INVOKABLE bool start(const QString &input, const QString &libraryRoot);
+    // The notebooks a folder holds: [{name, path}]. A notebook folder (its own .onetoc2) is one entry; a folder of
+    // notebooks (OneDrive's "Notebooks", a backup folder) lists each subfolder with a .onetoc2 and each .onepkg,
+    // so the user can pick which to import. Empty when nothing importable is there.
+    Q_INVOKABLE QVariantList scanFolder(const QString &folder) const;
     Q_INVOKABLE void cancel();
 
 Q_SIGNALS:

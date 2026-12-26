@@ -450,9 +450,8 @@ void GoogleDriveBackend::mergeTwinFolders(const QHash<QString, std::optional<QSt
                                           const QList<QJsonObject> &files)
 {
     // Twin folders (same path, made by two devices at once) are tidied for people browsing Drive: everything in a
-    // twin moves into the oldest, which every device agrees on, so moves never fight. A twin is trashed only once
-    // empty and older than 10 minutes: by then no device can still be putting new files into it.
-    const QString cutoff = QDateTime::currentDateTimeUtc().addSecs(-600).toString(Qt::ISODateWithMs);
+    // twin moves into the oldest, which every device agrees on, so moves never fight. Twins are never trashed: the
+    // listing lags behind writes, so a file that just arrived in one would go to the trash with it.
     for (auto it = pathOf.cbegin(); it != pathOf.cend(); ++it) {
         if (!it.value())
             continue; // outside the synced root
@@ -460,21 +459,40 @@ void GoogleDriveBackend::mergeTwinFolders(const QHash<QString, std::optional<QSt
         const QString twin = it.key();
         if (target.isEmpty() || twin == target)
             continue;
-        int left = 0;
         for (const QJsonObject &f : files) {
             const QJsonArray parents = f.value(u"parents"_s).toArray();
             if (parents.isEmpty() || parents.first().toString() != twin)
                 continue;
-            const Reply r = request("PATCH", api(u"/drive/v3/files/%1"_s.arg(f.value(u"id"_s).toString()),
-                                                 {{u"addParents"_s, target}, {u"removeParents"_s, twin}, {u"fields"_s, u"id"_s}}),
-                                    "{}", "application/json");
-            if (r.status != 200)
-                ++left;
+            request("PATCH", api(u"/drive/v3/files/%1"_s.arg(f.value(u"id"_s).toString()),
+                                 {{u"addParents"_s, target}, {u"removeParents"_s, twin}, {u"fields"_s, u"id"_s}}),
+                    "{}", "application/json");
         }
-        if (left == 0 && folders.value(twin).value(u"createdTime"_s).toString() < cutoff)
-            request("PATCH", api(u"/drive/v3/files/%1"_s.arg(twin), {{u"fields"_s, u"id"_s}}), R"({"trashed":true})",
-                    "application/json");
     }
+}
+
+bool GoogleDriveBackend::confirmGone(const RemoteEntry &known, QString *error)
+{
+    if (known.id.isEmpty())
+        return true;
+    const Reply r = request("GET", api(u"/drive/v3/files/%1"_s.arg(known.id), {{u"fields"_s, u"trashed,parents"_s}}));
+    if (r.status == 404)
+        return true;
+    if (r.status != 200) {
+        if (error)
+            *error = describe(r);
+        return false; // can't tell: keep the local file
+    }
+    const QJsonObject o = r.json();
+    if (o.value(u"trashed"_s).toBool())
+        return true;
+    // a file in a trashed folder still says trashed: false
+    const QJsonArray parents = o.value(u"parents"_s).toArray();
+    if (!parents.isEmpty()) {
+        const Reply p = request("GET", api(u"/drive/v3/files/%1"_s.arg(parents.first().toString()), {{u"fields"_s, u"trashed"_s}}));
+        if (p.status == 200 && p.json().value(u"trashed"_s).toBool())
+            return true;
+    }
+    return false; // still there: the listing was just behind
 }
 
 bool GoogleDriveBackend::download(const RemoteEntry &entry, QByteArray *data, QString *error)

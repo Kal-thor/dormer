@@ -86,6 +86,9 @@ private:
     CloudSync::RemoteEntry entryFrom(const QString &path, const QJsonObject &f) const;
     void mergeTwinFolders(const QHash<QString, std::optional<QString>> &pathOf, const QHash<QString, QString> &oldest,
                           const QHash<QString, QJsonObject> &folders, const QList<QJsonObject> &files);
+public:
+    bool confirmGone(const CloudSync::RemoteEntry &known, QString *error) override;
+private:
 
     Config m_cfg;
     std::unique_ptr<QNetworkAccessManager> m_nam;

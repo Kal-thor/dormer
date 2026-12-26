@@ -470,6 +470,11 @@ Report Engine::run(const std::function<bool()> &cancelled)
             break;
         }
         case DeleteLocal: {
+            // a listing that merely lags must never delete anything here
+            if (base && !m_backend->confirmGone(RemoteEntry{path, base->id, base->version, base->md5}, &e)) {
+                remoteApplied = false; // look again next time
+                break;
+            }
             // re-check: an edit since the scan wins over the remote deletion
             const Local now = scanFile(path, nullptr);
             if (now.present && base && now.sha1 != base->sha1) {

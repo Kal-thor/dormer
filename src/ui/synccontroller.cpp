@@ -262,14 +262,29 @@ QVariantList SyncController::localNotebooks() const
     return out;
 }
 
+bool SyncController::isNotebookSynced(const QString &folder) const
+{
+    return m_whole || m_notebooks.contains(folder);
+}
+
 void SyncController::setNotebookSynced(const QString &folder, bool on)
 {
-    if (on == m_notebooks.contains(folder) || folder.isEmpty() || folder.contains(u'/'))
+    if (folder.isEmpty() || folder.contains(u'/') || on == isNotebookSynced(folder))
         return;
-    if (on)
+    if (!on && m_whole) {
+        // from "the whole library" to "chosen notebooks": every notebook here except this one
+        m_whole = false;
+        m_notebooks.clear();
+        for (const QVariant &v : localNotebooks()) {
+            const QString f = v.toMap().value(u"folder"_s).toString();
+            if (f != folder)
+                m_notebooks << f;
+        }
+    } else if (on) {
         m_notebooks << folder;
-    else
+    } else {
         m_notebooks.removeAll(folder);
+    }
     save();
     Q_EMIT settingsChanged();
     if (on)
@@ -279,6 +294,33 @@ void SyncController::setNotebookSynced(const QString &folder, bool on)
 void SyncController::downloadNotebook(const QString &folder)
 {
     setNotebookSynced(folder, true);
+}
+
+void SyncController::chooseFirstNotebooks(const QStringList &folders, bool all)
+{
+    m_awaitingChoice = false;
+    if (all) {
+        m_whole = true;
+    } else {
+        // the picked Drive notebooks plus this device's own (except an untouched starter notebook)
+        m_whole = false;
+        m_notebooks = folders;
+        const bool starter = m_library && Library::isUntouchedStarter(m_library->rootPath());
+        for (const QVariant &v : localNotebooks()) {
+            const QString f = v.toMap().value(u"folder"_s).toString();
+            if (!m_notebooks.contains(f) && !(starter && f == u"My Notebook"_s))
+                m_notebooks << f;
+        }
+    }
+    save();
+    Q_EMIT settingsChanged();
+    syncNow();
+}
+
+void SyncController::downloadNotebooks(const QStringList &folders)
+{
+    for (const QString &f : folders)
+        setNotebookSynced(f, true);
 }
 
 // ---- keychain ----
@@ -399,7 +441,24 @@ void SyncController::signIn()
                 self->save();
                 Q_EMIT self->accountChanged();
                 self->setState(Idle);
-                self->syncNow();
+                // Drive may already hold notebooks from other devices: let the user pick before anything comes over
+                self->m_awaitingChoice = true;
+                QPointer<SyncController> again(self);
+                QObject::connect(self, &SyncController::remoteNotebooksListed, self,
+                    [again](const QStringList &folders, const QString &error) {
+                        if (!again || !again->m_awaitingChoice)
+                            return;
+                        QStringList local;
+                        for (const QVariant &v : again->localNotebooks())
+                            local << v.toMap().value(u"folder"_s).toString();
+                        if (!error.isEmpty() || folders.isEmpty()) {
+                            again->m_awaitingChoice = false;
+                            again->syncNow();
+                        } else {
+                            Q_EMIT again->firstChoiceNeeded(folders, local);
+                        }
+                    }, Qt::SingleShotConnection);
+                self->listRemoteNotebooks();
             });
         });
         connect(t, &QThread::finished, t, &QObject::deleteLater);
@@ -448,7 +507,7 @@ void SyncController::syncNow()
         setState(Off);
         return;
     }
-    if (m_account.isEmpty() || !m_tokenRead)
+    if (m_account.isEmpty() || !m_tokenRead || m_awaitingChoice)
         return;
     if (m_refreshToken.isEmpty()) {
         setState(SignedOut, tr("Sign in to Google again."));

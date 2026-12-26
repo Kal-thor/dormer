@@ -33,6 +33,8 @@ public:
     int seq = 0, nextId = 1, downloads = 0, failDownloads = 0;
     bool md5 = true;
     bool noCompareAndSwap = false; // like Drive: an update can't be made conditional
+    QSet<QString> hiddenFromListing;   // like Drive's lagging listing: exists, but full listings leave it out
+    bool confirmGone(const RemoteEntry &known, QString *) override { return !files.contains(known.path); }
     int lagFetches = 0;            // like Drive's change feed: the next fetches don't see changes yet
     QHash<QString, QList<QPair<int, QByteArray>>> history; // path → (rev, data)
     QList<QPair<QString, QByteArray>> strays;             // handed out once by takeStrayVersions()
@@ -77,7 +79,8 @@ public:
         }
         if (cursor.isEmpty()) {
             for (auto it = files.cbegin(); it != files.cend(); ++it)
-                out->append(entry(it.key()));
+                if (!hiddenFromListing.contains(it.key()))
+                    out->append(entry(it.key()));
             *full = true;
         } else {
             QSet<QString> seen;
@@ -550,6 +553,31 @@ private Q_SLOTS:
         r = b.sync(&r2);
         QCOMPARE(r.conflicts, 0);
         QCOMPARE(r.downloaded, 1);
+    }
+
+    void laggingListingNeverDeletes()
+    {
+        MemoryBackend remote;
+        Device a;
+        const QString page = makeLibrary(a.lib.path());
+        a.sync(&remote);
+        // a fresh full listing (cursor reset) that doesn't show the page yet
+        Manifest m;
+        QVERIFY(m.load(a.manifest()));
+        m.cursor.clear();
+        QVERIFY(m.save(a.manifest()));
+        remote.hiddenFromListing.insert(page);
+        Report r = a.sync(&remote);
+        QCOMPARE(r.deletedLocal, 0);
+        QVERIFY(QFile::exists(a.path(page)));
+        // once it really is gone, it goes here too
+        remote.hiddenFromListing.clear();
+        remote.files.remove(page);
+        m.load(a.manifest());
+        m.cursor.clear();
+        m.save(a.manifest());
+        r = a.sync(&remote);
+        QCOMPARE(r.deletedLocal, 1);
     }
 
     void starterNotebookDetection()
