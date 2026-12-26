@@ -11,7 +11,9 @@ QtObject {
         property string customAccent: "#de8642"
     }
     readonly property SystemPalette colors: SystemPalette {}
-    readonly property var families: ["chisel", "ink", "block"]
+    readonly property var families: ["chisel", "ink", "block", "onenote"]
+    readonly property bool oneNote: families[index] === "onenote"
+    readonly property bool canTint: !oneNote && families[index] !== "ink"
     readonly property int index: Math.max(0, families.indexOf(prefs.family))
     readonly property string mode: colors.window.hslLightness < 0.5 ? "dark" : "light"
     readonly property var accents: [
@@ -24,15 +26,14 @@ QtObject {
         { key: "custom", label: qsTr("Custom"), value: prefs.customAccent }
     ]
     readonly property int accentIndex: Math.max(0, accents.findIndex(a => a.key === prefs.accentMode))
-    readonly property color accent: accents[accentIndex].value
+    readonly property color accent: oneNote ? (mode === "dark" ? "#ffda35" : "#d89a00") : accents[accentIndex].value
     readonly property string base: accent.toString().slice(-6) + "/"
                                    + families[index] + "/" + mode + "/"
 
-    // The tabbed cover shares geometry across families. Use its two-paint
-    // version even in Ink when the user explicitly picks a cover colour.
+    // Ink shares Chisel’s geometry but needs the two-paint file for a cover tint.
     function cover(name, tint, enabled) {
         if (!enabled || name !== "folder-notes" || !/^#[a-f0-9]{6}$/i.test(tint)) return ""
-        return dormerIcons.url(tint.slice(1) + "/chisel/" + mode + "/folder-notes.svg").toString()
+        return dormerIcons.url(tint.slice(1) + (oneNote ? "/onenote/" : "/chisel/") + mode + "/folder-notes.svg").toString()
     }
 
     function get(name) {

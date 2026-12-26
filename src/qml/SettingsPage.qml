@@ -103,14 +103,14 @@ FormCard.FormCardPage {
     FormCard.FormCard {
         FormCard.FormComboBoxDelegate {
             text: i18n("Icon style")
-            model: [i18n("Chisel"), i18n("Ink"), i18n("Block")]
+            model: [i18n("Chisel"), i18n("Ink"), i18n("Block"), i18n("OneNote")]
             currentIndex: Icons.index
             onActivated: (i) => Icons.prefs.family = Icons.families[i]
         }
         FormCard.FormComboBoxDelegate {
             id: accentCombo
             text: i18n("Icon accent")
-            visible: Icons.prefs.family !== "ink"
+            visible: Icons.canTint
             model: Icons.accents
             textRole: "label"
             currentIndex: Icons.accentIndex
@@ -123,7 +123,7 @@ FormCard.FormCardPage {
             }
         }
         FormCard.FormButtonDelegate {
-            visible: Icons.prefs.family !== "ink" && Icons.prefs.accentMode === "custom"
+            visible: Icons.canTint && Icons.prefs.accentMode === "custom"
             text: i18n("Change custom accent…")
             description: Icons.prefs.customAccent
             icon.source: Icons.get("color-picker"); icon.color: "transparent"

@@ -2,7 +2,7 @@
 
 Dormer is built milestone by milestone; each one is tested on a real Plasma desktop before it is marked done.
 
-Dormer’s in-app icons default to Chisel. Ink and Block are available under Settings → Layout → Icon style. Chisel and Block follow the system accent by default, with preset and custom overrides in Layout. The launcher artwork is separate. Settings → Layout → Pen Icons offers Dormer’s filled tools or the OneNote-style outlined gallery with open barrels, colored bands and tips. Notebook icons default to a tabbed cover with Color cover only on. Turn it off per notebook to tint the spine and tabs too. Right-click → Notebook Icon and Color… lets you preview and save an icon and color together for each notebook, including the previous Classic design.
+Dormer’s in-app icons default to Chisel. Ink, Block and OneNote are available under Settings → Layout → Icon style. OneNote uses fine outlines, action-specific colors, a yellow default notebook and flat-ended section tabs. Choose the matching pens separately under Draw tab pen pictures. Chisel and Block follow the system accent by default, with preset and custom overrides in Layout. The launcher artwork is separate. Settings → Layout → Pen Icons offers Dormer’s filled tools or the OneNote-style outlined gallery with open barrels, colored bands and tips. Notebook icons default to a tabbed cover with Color cover only on. Turn it off per notebook to tint the tabs too. Right-click → Notebook Icon and Color… lets you preview and save an icon and color together for each notebook, including the previous Classic design.
 
 | # | Milestone | Contents | Status |
 |---|---|---|---|

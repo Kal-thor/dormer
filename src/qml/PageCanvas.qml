@@ -1616,10 +1616,10 @@ Item {
     signal searchEverywhere(string term)
 
     // The page's top-right buttons, as in OneNote: in Full Page the notebook drop-down and the floating Draw toolbar's
-    // switch, then Full Page itself (always there on desktop).
+    // switch, then Search and Full Page in both desktop modes.
     component CornerButton: QQC2.ToolButton {
         id: cb
-        property bool framed: true
+        property int glyphSize: Kirigami.Units.iconSizes.smallMedium
         property string tip
         focusPolicy: Qt.NoFocus
         implicitHeight: Math.round(Kirigami.Units.gridUnit * 1.9)
@@ -1629,7 +1629,7 @@ Item {
             implicitHeight: Kirigami.Units.iconSizes.smallMedium
             Kirigami.Icon {
                 anchors.centerIn: parent
-                width: Kirigami.Units.iconSizes.smallMedium
+                width: cb.glyphSize
                 height: width
                 source: cb.icon.source
             }
@@ -1639,12 +1639,27 @@ Item {
             color: cb.checked ? Qt.alpha(Kirigami.Theme.highlightColor, 0.25)
                  : cb.down ? Qt.alpha(Kirigami.Theme.textColor, 0.15)
                  : cb.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.08) : "transparent"
-            border.width: cb.framed || cb.checked ? 1 : 0
+            border.width: 1
             border.color: cb.checked ? Kirigami.Theme.highlightColor : Qt.alpha(Kirigami.Theme.textColor, 0.3)
         }
         QQC2.ToolTip.visible: hovered && tip.length > 0
         QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
         QQC2.ToolTip.text: tip
+    }
+    component PageAction: CornerButton {
+        id: pageAction
+        glyphSize: Kirigami.Units.iconSizes.small
+        implicitHeight: Math.max(glyphSize + 10, Math.round(Kirigami.Units.gridUnit * 1.45))
+        implicitWidth: implicitHeight
+        anchors.verticalCenter: parent.verticalCenter
+        display: QQC2.AbstractButton.IconOnly
+        icon.color: "transparent"
+        background: Rectangle {
+            radius: 4
+            color: pageAction.down ? Qt.alpha(Kirigami.Theme.textColor, 0.22)
+                 : pageAction.hovered ? Qt.alpha(Kirigami.Theme.textColor, 0.14) : "transparent"
+            border.color: pageAction.hovered || pageAction.down ? Qt.alpha("black", 0.65) : "transparent"
+        }
     }
     Row {
         id: cornerButtons
@@ -1695,14 +1710,18 @@ Item {
             Accessible.name: i18n("Draw")
             tip: checked ? i18n("Hide the Draw toolbar") : i18n("Draw: pens, eraser and lasso over the page")
         }
-        CornerButton {
+        PageAction {
+            objectName: "pageSearchButton"
+            icon.source: Icons.get("page-search")
+            Accessible.name: i18n("Search notes")
+            tip: i18n("Search all notebooks (Ctrl+E)")
+            onClicked: canvas.searchEverywhere(canvas.findTerm)
+        }
+        PageAction {
             id: fullPageButton
             objectName: "fullPageButton"
-            framed: false
-            implicitWidth: implicitHeight
-            display: QQC2.AbstractButton.IconOnly
             readonly property bool on: !!canvas.app && canvas.app.focusMode
-            icon.source: Icons.get(on ? "view-restore" : "view-fullscreen"); icon.color: "transparent"
+            icon.source: Icons.get(on ? "page-contract" : "page-expand")
             Accessible.name: on ? i18n("Leave Full Page View") : i18n("Full Page View")
             tip: on ? i18n("Leave Full Page View (F11)") : i18n("Full Page View: just the page (F11)")
             onClicked: canvas.app.focusMode = !canvas.app.focusMode

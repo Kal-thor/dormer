@@ -1993,7 +1993,7 @@ Kirigami.ApplicationWindow {
                 text: i18n("Color cover only")
                 checked: bookColors.coverOnly
                 onToggled: bookColors.coverOnly = checked
-                QQC2.ToolTip.text: i18n("Keep the spine and tabs in the theme’s text color.")
+                QQC2.ToolTip.text: i18n("Keep the tabs in the theme’s text color.")
                 QQC2.ToolTip.visible: hovered
                 QQC2.ToolTip.delay: Kirigami.Units.toolTipDelay
             }

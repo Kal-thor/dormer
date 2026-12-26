@@ -17,7 +17,7 @@ private Q_SLOTS:
     void recolor()
     {
         IconProvider provider;
-        for (const QString &family : {QStringLiteral("chisel"), QStringLiteral("block"), QStringLiteral("ink")}) {
+        for (const QString &family : {QStringLiteral("chisel"), QStringLiteral("block"), QStringLiteral("onenote"), QStringLiteral("ink")}) {
             for (const QString &mode : {QStringLiteral("light"), QStringLiteral("dark")}) {
                 const auto path = u'/' + family + u'/' + mode + QStringLiteral("/search.svg");
                 const auto render = [&](const QString &rgb) {
@@ -26,7 +26,7 @@ private Q_SLOTS:
                 const auto a = render(QStringLiteral("ff0000"));
                 const auto b = render(QStringLiteral("0000ff"));
                 QCOMPARE(a.size(), QSize(48, 48));
-                QCOMPARE(a == b, family == QStringLiteral("ink"));
+                QCOMPARE(a == b, family == QStringLiteral("ink") || family == QStringLiteral("onenote"));
                 int unchanged = 0;
                 for (int x = 0; x < a.width(); ++x) {
                     for (int y = 0; y < a.height(); ++y) {

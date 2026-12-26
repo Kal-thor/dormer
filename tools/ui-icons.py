@@ -47,10 +47,13 @@ T = 'M4 8V4H20V8M12 4V20M8 20H16'
 CROSS = 'M5 5L19 19M5 19L19 5'
 SYNC = 'M3 10L9 4H20M16 1L20 4L16 8|M21 14L15 20H4M8 16L4 20L8 23'
 PATHS = {
-    # A bound cover with a cut-out label. Keep the spine and tabs separated
-    # from the cover so they stay legible when tinted as a single mask.
-    'folder-notes': ('!M4 2H5V22H4Q2 22 2 20V4Q2 2 4 2Z M20 5H23V9H20Z M20 11H23V15H20Z M20 17H23V20H20Z'
-                     '|!M7 1.5H18L18.5 2V22L18 22.5H7Z M9.75 6H15.75V9H9.75Z'),
+    # Compact page controls; independent of the ribbon's window icons.
+    'page-search': 'M16 10A6.5 6.5 0 1 1 3 10A6.5 6.5 0 1 1 16 10M14.2 14.5L21 21',
+    'page-expand': 'M4 20L20 4M4 13V20H11M13 4H20V11',
+    'page-contract': 'M3 21L10 14M3 14H10V21M21 3L14 10M14 3V10H21',
+    # A full-width cover with a centered cut-out label and separate tabs.
+    'folder-notes': ('!M20 5H23V9H20Z M20 11H23V15H20Z M20 17H23V20H20Z'
+                     '|!M4 1.5H18L18.5 2V22L18 22.5H4Q2 22.5 2 20.5V3.5Q2 1.5 4 1.5Z M6.5 6H14V9H6.5Z'),
     'notebook-spiral': 'M6 3H20V21H6Z M10 8H16M10 12H14|M3 7H7M3 12H7M3 17H7',
     'folder': FOLDER,
     'folder-new': 'M11 19H2V5H9L12 8H22V10|' + PLUS,
@@ -246,14 +249,113 @@ ALIASES = {
     'page-templates': 'document-new-from-template', 'date-time': 'view-calendar-time-spent',
 }
 STYLES = [('chisel', 'miter', 'square', 1.8), ('ink', 'round', 'round', 2),
-          ('block', 'bevel', 'square', 2.65)]
+          ('block', 'bevel', 'square', 2.65), ('onenote', 'round', 'round', 1.55)]
 PALETTES = {'dark': ('#e5ebf2', '#7ed9cf'), 'light': ('#273347', '#00766f')}
+
+
+# OneNote ribbon: fine neutral outlines with action-specific colour cues.
+# A named action can override a shared alias (e.g. Page Versions vs History).
+ONE_PATHS = {
+    # Portrait cover, centred label and three compact tabs from the sidebar reference.
+    'folder-notes': ('!M20.25 6.5H22.25V10H20.25Z M20.25 11H22.25V14.5H20.25Z M20.25 15.5H22.25V19H20.25Z'
+                     '|!M3.5 1H17.5Q19 1 19 2.5V21.5Q19 23 17.5 23H3.5Q2 23 2 21.5V2.5Q2 1 3.5 1Z M6.5 5.5H14.5V8H6.5Z'),
+    'edit-undo': 'M3 3V11H11M3 11L9 5C16-2 26 8 18 15L10 21',
+    'edit-paste': 'M7 4H4V20H10M15 4H18V7M8 2H14V6H8Z M12 9H21V22H12Z',
+    'edit-copy': 'M8 17H3V3H12V6M9 8H17L21 12V21H9ZM17 8V12H21',
+    'format-painter': 'M3 12L10 19L16 13L14 11L21 5L19 3L12 10L10 8ZM6 10L12 16M2 17L7 22',
+    'format-text-bold': '!M6 4H13C19 4 20 10 16 11.5C21 13 20 20 13 20H6ZM10 7V10.5H13C16 10.5 16 7 13 7ZM10 13.5V17H13C17 17 17 13.5 13 13.5Z',
+    'format-text-italic': '!M10 4H19V6H16L11 18H14V20H5V18H8L13 6H10Z',
+    'format-text-underline': 'M6 4V11C6 19 18 19 18 11V4M5 20H19',
+    'format-text-strikethrough': 'M1 12H23M7 9Q2 6 2 13Q2 19 7 16M7 8V17M10 4V17Q16 18 16 13Q16 7 10 9M22 9Q18 7 18 13Q18 18 22 17',
+    'format-fill-color': 'M4 16L6 12L16 2L21 7L11 17L7 18ZM6 12L11 17|!M2 20H22V23H2Z',
+    'format-clear': '|M5 5L19 19M19 5L5 19',
+    'format-list-unordered': 'M9 5H21M9 12H21M9 19H21|!M2 3.5H5V6.5H2ZM2 10.5H5V13.5H2ZM2 17.5H5V20.5H2Z',
+    'checkbox': 'M3 3H17V17H3Z M6 9L9 12L14 6|M20 17A4 4 0 1 1 12 17A4 4 0 1 1 20 17M19 20L22 23',
+    'mail-send': 'M2 9L12 3L22 9V20H2ZM2 9L12 15L22 9M2 20L9 13M22 20L15 13',
+    'insert-table': 'M2 4H22V20H2ZM2 9H22M2 14.5H22M9 9V20M15 9V20',
+    'insert-space': 'M2 10H22V14H2Z|M12 2V8M8 6L12 2L16 6M12 16V22M8 18L12 22L16 18',
+    'mail-attachment': 'M6 10V16C6 24 18 24 18 16V6C18 0 9 0 9 6V16C9 19 14 19 14 16V7',
+    'document-print-preview': PAGE + ' M7 13H16M7 17H13',
+    'screen-clipping': 'M3 7V3H7M17 3H21V7M6 10H22V21H6Z|M2 9V11M2 14V16M2 19V21',
+    'insert-image': 'M2 4H22V20H2ZM18 9A1.5 1.5 0 1 1 15 9A1.5 1.5 0 1 1 18 9|!M3 16L9 10L15 16L18 13L21 16V19H3Z',
+    'page-templates': PAGE + ' M7 7H11M7 11H11|!M7 14H17V19H7Z',
+    'insert-link': 'M9 7H7A5 5 0 1 0 7 17H9M15 7H17A5 5 0 1 1 17 17H15M7 12H17',
+    'online-video': 'M12 18H2V4H22V10M9 18V21H5|M22 16A5 5 0 1 1 12 16A5 5 0 1 1 22 16M16 14L19 16L16 18Z',
+    'transcribe': 'M3 4H10M3 8H8M3 12H8M3 16H9M3 20H17|M13 5A3 3 0 0 1 19 5V10A3 3 0 0 1 13 10ZM10 10A6 6 0 0 0 22 10M16 16V20',
+    'edit-select-text': 'M5 2L19 13L13 14L17 21L13 22L9 15L5 19Z',
+    'edit-select-lasso': 'M17 19C-4 24-2 2 12 2C24 2 25 16 15 18Q12 20 21 22',
+    'format-background': 'M2 3H22V21H2Z|M7 3V21M2 8H22M2 13H22M2 18H22',
+    'page-versions': 'M10 18H4V2H14L20 8V11M14 2V8H20|!M8 9H14L18 13V22H8Z',
+    'notebook-recycle-bin': 'M3 5H21M9 5V2H15V5M5 5L6 21H18L19 5M9 9V18M12 9V18M15 9V18',
+    'recent-edits': 'M8 19A9 9 0 1 1 20 9M11 5V11L13 12|!M9 22L10 18L20 8L23 11L13 21Z',
+    'find-by-author': 'M16 8A6 6 0 1 1 4 8A6 6 0 1 1 16 8M9 14Q3 15 2 21|M20 16A4 4 0 1 1 12 16A4 4 0 1 1 20 16M19 19L22 22',
+    'hide-authors': 'M12 21H3V3H20V12M7 7H16M7 11H14M7 15H10|M20 15A3 3 0 1 1 14 15A3 3 0 1 1 20 15M12 22Q17 14 22 22',
+    'mark-read': 'M11 21H4V3H15L20 8V11M15 3V8H20M7 8H11M7 12H14M7 16H10|M13 17L16 20L22 13',
+    'tools-check-spelling': 'M6 7Q2 5 2 9Q2 12 6 10M6 6V11M10 2V11Q15 12 15 8Q15 5 10 7M22 6Q18 5 18 9Q18 12 22 11|M6 16L11 21L20 13',
+    'check-accessibility': 'M10 21H3V3H13L18 8V10M13 3V8H18|M19 11A2 2 0 1 1 15 11A2 2 0 1 1 19 11M12 14L17 15L22 14M17 15V18L14 22M17 18L20 22',
+    'languages': 'M2 20L8 5L14 20M5 14H11|M13 5H22M17 2V5M15 8L21 14M20 5Q19 11 14 14',
+    'linked-notes': 'M8 15V3H21V19H17|!M2 11H15V22H2ZM5 19V13H6L10 17V13H11V20H10L6 16V19Z',
+    'dock-desktop': 'M2 3H22V21H2ZM2 7H22M14 7V21|!M15 8H21V20H15Z',
+    'view-fullscreen': 'M2 3H22V21H2ZM7 3V21|M19 12H10L14 8M10 12L14 16',
+    'normal-view': 'M2 3H22V21H2ZM2 7H22M15 7V21M18 10H19M18 13H19M18 16H19|!M3 8H14V20H3Z',
+    'tabs-layout': 'M2 3H22V21H2ZM2 7H22M7 7V21M16 7V21M9 11H13M9 15H13|!M3 8H6V20H3Z',
+    'zoom-original': 'M5 2H19V22H5ZM8 7H16M8 11H16M8 15H16',
+    'page-width': 'M4 16V3H20V16|M2 19H22M5 16L2 19L5 22M19 16L22 19L19 22',
+    'rule-lines': 'M2 3H22V21H2ZM7 3V21|M3 8H21M3 13H21M3 18H21',
+    'page-color': 'M3 12L12 3L20 11L11 19ZM6 2L13 9M5 12H18M20 14L18 18H22Z|!M2 20H22V23H2Z',
+    'paper-size': 'M7 5H20V21H7Z|M3 3V21M1 6L3 3L5 6M11 2H22M19 1L22 2L19 4',
+    'new-window': 'M12 5H22V21H2V12M12 9H22|M6 2V11M2 6H11',
+    'new-docked-window': 'M2 3H22V21H2ZM2 7H22M14 7V21|!M15 8H21V20H15ZM3 15H11V20H3Z',
+    'quick-note': 'M3 3H21V15L15 21H3ZM15 21V15H21',
+    'always-on-top': 'M12 2L22 12M14 4L8 9L5 8L3 10L14 21L16 19L15 16L20 10M8 16L2 22',
+}
+
+
+def one_note(name, key, palette):
+    dark = palette == PALETTES['dark']
+    neutral = '#f5f5f5' if dark else '#353535'
+    cyan = '#58d5ff' if dark else '#0078b8'
+    green = '#84e8ab' if dark else '#138246'
+    gold = '#ffda35' if dark else '#bc7900'
+    if name in ONE_PATHS:
+        key = name
+    if key in ONE_PATHS:
+        paths = ONE_PATHS[key]
+    elif key in MASTERS:
+        paths = MASTERS[key][1]
+    else:
+        paths = PATHS[key]
+    accent = cyan
+    if key == 'folder-notes':
+        # Keep the cover replaceable for explicit notebook colour overrides.
+        return paths, (gold, palette[1])
+    if key in ('format-clear', 'page-versions', 'page-templates', 'format-fill-color'):
+        accent = gold
+    elif key in ('tools-check-spelling', 'new-window', 'translate', 'dialog-ok', 'mark-read'):
+        accent = green
+    elif key == 'linked-notes':
+        accent = '#f583ee' if dark else '#9c30a6'
+    elif key in ('hide-page-title', 'edit-delete', 'edit-table-delete-row', 'edit-table-delete-column'):
+        accent = '#ff9684' if dark else '#c53c28'
+    elif key in ('edit-cut', 'format-text-subscript', 'format-text-superscript', 'ruler',
+                 'insert-equation', 'insert-symbol', 'clock', 'password', 'switch-background',
+                 'media-record-audio', 'media-record-video', 'view-calendar-day', 'mail-attachment'):
+        accent = neutral
+    if key == 'format-fill-color':
+        accent = '#fff000' if dark else '#dfac00'
+    if key in ('list-add', 'dialog-ok'):
+        neutral = green
+    elif key == 'translate':
+        neutral = cyan
+    return paths, (neutral, accent)
 
 
 def render(name, index, palette):
     family, join, cap, width = STYLES[index]
     key = ALIASES.get(name, name)
-    if key in MASTERS:
+    if family == 'onenote':
+        paths, palette = one_note(name, key, palette)
+    elif key in MASTERS:
         paths = MASTERS[key][index]
         if family == 'block':
             width = 2.5
@@ -269,6 +371,8 @@ def render(name, index, palette):
     result = [f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24" '
               f'stroke-linejoin="{join}" stroke-linecap="{cap}" stroke-width="{width}">']
     for path, color in zip(paths.split('|'), palette):
+        if not path:
+            continue
         paint = (f'fill="{color}" fill-rule="evenodd"' if path.startswith('!')
                  else f'fill="none" stroke="{color}"')
         result.append(f'<path d="{path.lstrip("!")}" {paint}{transform}/>')

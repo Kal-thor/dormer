@@ -203,6 +203,8 @@ QQC2.Control {
                             Layout.preferredWidth: Math.round(Kirigami.Units.smallSpacing * 1.75)
                             Layout.fillHeight: true
                             radius: width / 2
+                            topRightRadius: Icons.oneNote ? 0 : radius
+                            bottomRightRadius: Icons.oneNote ? 0 : radius
                             color: item.color.length > 0 ? item.color : Kirigami.Theme.highlightColor
                         }
                         Kirigami.Icon {
