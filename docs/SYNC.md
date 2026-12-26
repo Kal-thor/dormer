@@ -1,7 +1,30 @@
 # Syncing Dormer between devices
 
 Dormer keeps notebooks as plain files in one folder (see [FORMAT.md](FORMAT.md)), so any file-sync tool can share
-them. Dormer itself has no server and no account.
+them. Dormer can also sync with Google Drive by itself (below); OneDrive and WebDAV are planned.
+
+## Built in: Google Drive
+Settings → **Sync** → **Sign In with Google…**. Google asks in your browser which account Dormer may use. Dormer only
+gets access to the files it creates itself; nothing else in your Drive is visible to it. The sign-in is kept in the
+system keychain (KWallet, GNOME Keyring, Windows Credential Manager), never in a file.
+
+- **Where:** a **Dormer** folder in your Drive, which you can browse and back up like any other folder. "Hide the files
+  in Google Drive" keeps them in Dormer's hidden app folder instead (switching starts a new copy there).
+- **What:** the whole library, or chosen notebooks on this device ("Get Notebooks from Google Drive…" brings over one
+  that another device syncs).
+- **When:** at start, every minute (5 on Android; Settings → Check for changes), a few seconds after you change
+  something, and when you switch away from Dormer. The header's sync button syncs right away; its tooltip shows the
+  state.
+- **Safety:**
+  - Two devices changing the same page keep both versions. The page then offers **Merge Both** / **Compare…** /
+    **Keep Mine**, the same as with Syncthing below.
+  - Files deleted on another device are kept for 30 days in Dormer's cache folder (`sync-removed`). Deleted files go
+    to the Drive trash.
+  - A sync that would delete more than half of the synced files stops and says so instead.
+- A new device joining an existing Drive copy drops its untouched starter notebook, so you don't get a "My Notebook"
+  from every device.
+
+Use one way of syncing per device: don't also let the Google Drive desktop app mirror the same folder.
 
 ## Recommended: Syncthing
 Syncthing syncs folders directly between your devices (peer to peer, no cloud). It runs on Linux, Windows, macOS and

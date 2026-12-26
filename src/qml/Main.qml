@@ -358,6 +358,20 @@ Kirigami.ApplicationWindow {
     readonly property real defaultTitleSize: Math.round(Kirigami.Theme.defaultFont.pointSize * 1.9)
     readonly property real titleSize: settings.titleFontSize > 0 ? settings.titleFontSize : defaultTitleSize
 
+    // built-in sync (M10): Settings ▸ Sync, header button
+    readonly property SyncController cloudSync: cloudSyncCtl
+    SyncController {
+        id: cloudSyncCtl
+        library: lib
+        property int shownState: SyncController.Off
+        onStateChanged: {
+            // say it once when something needs the user (not on every retry)
+            if (state !== shownState && (state === SyncController.Error || state === SyncController.SignedOut))
+                root.showPassiveNotification(i18n("Sync: %1", message))
+            shownState = state
+        }
+    }
+
     Library {
         id: lib
         onErrorOccurred: (message) => root.showPassiveNotification(message)
@@ -2462,6 +2476,27 @@ Kirigami.ApplicationWindow {
                 visible: nav.back.length > 0
                 tooltip: i18n("Back to the page you came from (Alt+Left)")
                 onTriggered: nav.goBack()
+            },
+            Kirigami.Action {
+                // built-in sync: shown once signed in; click = sync now, the tooltip tells the state
+                text: i18nc("@action:button", "Sync")
+                visible: cloudSyncCtl.account !== ""
+                icon.source: Icons.get("document-sync"); icon.color: "transparent"
+                displayHint: Kirigami.DisplayHint.IconOnly
+                enabled: cloudSyncCtl.enabled && cloudSyncCtl.state !== SyncController.Syncing
+                tooltip: {
+                    switch (cloudSyncCtl.state) {
+                    case SyncController.Syncing: return i18n("Syncing with Google Drive…")
+                    case SyncController.Off: return i18n("Sync is off (Settings ▸ Sync)")
+                    case SyncController.Offline:
+                    case SyncController.Error:
+                    case SyncController.SignedOut: return cloudSyncCtl.message
+                    }
+                    return cloudSyncCtl.lastSync.getTime
+                        ? i18n("Synced with Google Drive %1. Click to sync now.", Qt.formatDateTime(cloudSyncCtl.lastSync, Locale.ShortFormat))
+                        : i18n("Sync now with Google Drive")
+                }
+                onTriggered: cloudSyncCtl.syncNow()
             },
             Kirigami.Action {
                 text: i18nc("@action:button", "Search")

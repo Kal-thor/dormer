@@ -97,6 +97,8 @@ FormCard.FormCardPage {
         }
     }
 
+    SyncSettings { app: page.app }
+
     FormCard.FormHeader { title: i18nc("@title:group", "Layout") }
     FormCard.FormCard {
         FormCard.FormComboBoxDelegate {

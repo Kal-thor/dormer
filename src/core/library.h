@@ -62,6 +62,9 @@ public:
     Q_INVOKABLE QVariantList defaultTagDefinitions() const;
     // Creates "My Notebook / Quick Notes / Welcome" when the library is empty.
     Q_INVOKABLE bool ensureStarterContent();
+    // True when the folder holds only the untouched starter notebook (a fresh install): a first sync from a cloud
+    // copy that already has notebooks drops it instead of adding another "My Notebook" everywhere.
+    static bool isUntouchedStarter(const QString &rootPath);
     Q_INVOKABLE QModelIndex createNotebook(const QString &name);
     // inContainer: a notebook or section group (or anything inside one: the section goes next to it).
     Q_INVOKABLE QModelIndex createSection(const QModelIndex &inContainer, const QString &name);

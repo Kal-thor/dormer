@@ -32,6 +32,21 @@ public:
     QList<QPair<int, QString>> log; // (seq, path)
     int seq = 0, nextId = 1, downloads = 0, failDownloads = 0;
     bool md5 = true;
+    bool noCompareAndSwap = false; // like Drive: an update can't be made conditional
+    int lagFetches = 0;            // like Drive's change feed: the next fetches don't see changes yet
+    QHash<QString, QList<QPair<int, QByteArray>>> history; // path → (rev, data)
+    QList<QPair<QString, QByteArray>> strays;             // handed out once by takeStrayVersions()
+    QList<QPair<QString, QByteArray>> takeStrayVersions() override { return std::exchange(strays, {}); }
+    // another device deleting and re-creating the file: same path, new id
+    void recreate(const QString &path, const QByteArray &data)
+    {
+        File f;
+        f.id = u"id%1"_s.arg(nextId++);
+        f.data = data;
+        f.rev = ++seq;
+        files.insert(path, f);
+        log.append({seq, path});
+    }
     std::function<void(const QString &)> onDownload;
 
     QString name() const override { return u"memory"_s; }
@@ -54,6 +69,12 @@ public:
     bool fetch(const QString &cursor, QList<RemoteEntry> *out, QString *newCursor, bool *full, QString *) override
     {
         out->clear();
+        if (lagFetches > 0 && !cursor.isEmpty()) {
+            --lagFetches;
+            *newCursor = cursor;
+            *full = false;
+            return true;
+        }
         if (cursor.isEmpty()) {
             for (auto it = files.cbegin(); it != files.cend(); ++it)
                 out->append(entry(it.key()));
@@ -88,7 +109,8 @@ public:
     Put upload(const QString &path, const QByteArray &data, const RemoteEntry &known, RemoteEntry *result, QString *) override
     {
         const bool exists = files.contains(path);
-        if (known.id.isEmpty() ? exists : (!exists || files[path].id != known.id || QString::number(files[path].rev) != known.version))
+        const bool stale = !noCompareAndSwap && exists && !known.id.isEmpty() && QString::number(files[path].rev) != known.version;
+        if (known.id.isEmpty() ? exists : (!exists || files[path].id != known.id || stale))
             return Put::Conflict;
         File &f = files[path];
         if (f.id.isEmpty())
@@ -96,6 +118,7 @@ public:
         f.data = data;
         f.rev = ++seq;
         log.append({seq, path});
+        history[path].append({f.rev, data});
         *result = entry(path);
         return Put::Ok;
     }
@@ -108,6 +131,16 @@ public:
         files.remove(known.path);
         log.append({++seq, known.path});
         return Put::Ok;
+    }
+    bool replacedOther(const RemoteEntry &known, const RemoteEntry &mine, QByteArray *theirs, QString *) override
+    {
+        const auto &h = history.value(mine.path);
+        for (int i = 1; i < h.size(); ++i)
+            if (QString::number(h.at(i).first) == mine.version && QString::number(h.at(i - 1).first) != known.version) {
+                *theirs = h.at(i - 1).second;
+                return true;
+            }
+        return false;
     }
     // another client changing the remote directly
     void put(const QString &path, const QByteArray &data)
@@ -457,6 +490,94 @@ private Q_SLOTS:
         QVERIFY(r.ok());
         QCOMPARE(r.downloaded, 1);
         QCOMPARE(textOf(b.path(page)), u"news"_s);
+    }
+
+    void simultaneousUploadKeepsBoth()
+    {
+        // Drive: both devices see an unchanged file (the change feed lags) and both upload; the second replaces
+        // the first. The second device notices from the revision history and keeps the first as a conflict copy.
+        MemoryBackend remote;
+        remote.noCompareAndSwap = true;
+        Device a, b;
+        const QString page = makeLibrary(a.lib.path());
+        a.sync(&remote);
+        b.sync(&remote);
+        setText(a.path(page), u"from A"_s);
+        setText(b.path(page), u"from B"_s);
+        QCOMPARE(a.sync(&remote).uploaded, 1);
+        remote.lagFetches = 1;
+        const Report r = b.sync(&remote);
+        QCOMPARE(r.uploaded, 1);
+        QCOMPARE(r.conflicts, 1);
+        QCOMPARE(textOf(conflictCopyIn(QFileInfo(b.path(page)).path())), u"from A"_s);
+        // A later takes B's version; A's text lives on in B's conflict copy (and from there in the page history)
+        QCOMPARE(a.sync(&remote).downloaded, 1);
+        QCOMPARE(textOf(a.path(page)), u"from B"_s);
+    }
+
+    void foldedDuplicatesAndNewIdentity()
+    {
+        MemoryBackend remote;
+        Device a;
+        const QString page = makeLibrary(a.lib.path());
+        a.sync(&remote);
+        // a duplicate the backend folded away (Drive: two devices created the file at once)
+        QByteArray other = readAll(a.path(page)).replace("first draft", "the other copy");
+        remote.strays.append({page, other});
+        Report r = a.sync(&remote);
+        QCOMPARE(r.conflicts, 1);
+        QCOMPARE(textOf(conflictCopyIn(QFileInfo(a.path(page)).path())), u"the other copy"_s);
+        QFile::remove(conflictCopyIn(QFileInfo(a.path(page)).path()));
+        // an identical stray is just dropped
+        remote.strays.append({page, readAll(a.path(page))});
+        QCOMPARE(a.sync(&remote).conflicts, 0);
+        // the remote file was replaced by a different one (new id): ours isn't silently overwritten
+        remote.recreate(page, readAll(a.path(page)).replace("first draft", "recreated elsewhere"));
+        r = a.sync(&remote);
+        QCOMPARE(r.conflicts, 1);
+        QCOMPARE(textOf(a.path(page)), u"first draft"_s);
+        QCOMPARE(textOf(conflictCopyIn(QFileInfo(a.path(page)).path())), u"recreated elsewhere"_s);
+
+        // same content under a new id (our duplicate was folded into another device's): adopt the id, so later
+        // changes from the other device download cleanly instead of turning into conflicts
+        Device b;
+        const QString p2 = makeLibrary(b.lib.path());
+        MemoryBackend r2;
+        b.sync(&r2);
+        r2.recreate(p2, readAll(b.path(p2)));
+        QCOMPARE(b.sync(&r2).changes(), 0);
+        r2.put(p2, readAll(b.path(p2)).replace("first draft", "edited on the other device"));
+        r = b.sync(&r2);
+        QCOMPARE(r.conflicts, 0);
+        QCOMPARE(r.downloaded, 1);
+    }
+
+    void starterNotebookDetection()
+    {
+        QTemporaryDir dir;
+        {
+            Library lib;
+            lib.setRootPath(dir.path());
+            QVERIFY(lib.ensureStarterContent());
+        }
+        QVERIFY(Library::isUntouchedStarter(dir.path()));
+        const QString page = [&] {
+            QDirIterator it(dir.path(), {u"*.page.json"_s}, QDir::Files, QDirIterator::Subdirectories);
+            return it.next();
+        }();
+        setText(page, u"my own note"_s);
+        QVERIFY(!Library::isUntouchedStarter(dir.path()));
+
+        QTemporaryDir dir2;
+        {
+            Library lib;
+            lib.setRootPath(dir2.path());
+            QVERIFY(lib.ensureStarterContent());
+            lib.createNotebook(u"Work"_s);
+        }
+        QVERIFY(!Library::isUntouchedStarter(dir2.path()));
+        QTemporaryDir empty;
+        QVERIFY(!Library::isUntouchedStarter(empty.path()));
     }
 
     void remoteOnlyChangeWithDelta()

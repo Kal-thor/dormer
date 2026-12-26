@@ -17,6 +17,7 @@
 #include <QSet>
 
 #include <algorithm>
+#include <functional>
 
 using namespace Qt::StringLiterals;
 
@@ -257,6 +258,23 @@ Report Engine::run(const std::function<bool()> &cancelled)
     for (const RemoteEntry &e : std::as_const(entries))
         if (!excluded(e.path))
             remote.insert(e.path, e);
+    // duplicates the backend folded away: anything that differs from ours is kept as a conflict copy
+    for (const auto &[path, bytes] : m_backend->takeStrayVersions()) {
+        if (excluded(path))
+            continue;
+        QByteArray mine;
+        if (readFile(m_root + u'/' + path, &mine) && sha1Hex(mine) == sha1Hex(bytes))
+            continue;
+        if (remote.contains(path) && !remote.value(path).md5.isEmpty() && remote.value(path).md5 == md5Hex(bytes))
+            continue; // the same as the copy that stays
+        const QString dir = QFileInfo(path).path();
+        const QString copy = (dir == u"."_s ? QString() : dir + u'/') + conflictName(QFileInfo(path).fileName(), m_tag);
+        QString e;
+        if (writeAtomic(m_root + u'/' + copy, bytes, &e))
+            ++rep.conflicts;
+        else
+            rep.errors << e;
+    }
 
     QSet<QString> paths;
     const QStringList localFiles = listFiles(m_root);
@@ -304,6 +322,10 @@ Report Engine::run(const std::function<bool()> &cancelled)
         const bool lPresent = s.local.present;
         const bool localChanged = lPresent && (!base || s.local.sha1 != base->sha1);
         const bool remoteChanged = rPresent && (!base || s.remote.version != base->version);
+        // the remote file is a different one than we synced (recreated, or a duplicate folded away): never let it
+        // silently replace ours; handle it like both sides changed (ours stays, theirs becomes a conflict copy)
+        const bool identityChanged = rPresent && base && !base->id.isEmpty() && !s.remote.id.isEmpty()
+            && base->id != s.remote.id && remoteChanged;
 
         if (!lPresent && !rPresent)
             s.action = base ? Forget : Nothing;
@@ -312,11 +334,12 @@ Report Engine::run(const std::function<bool()> &cancelled)
         else if (!lPresent)
             s.action = (base && !remoteChanged) ? DeleteRemote : Download;
         else if (!localChanged && !remoteChanged)
-            s.action = (s.local.mtime != base->mtime || s.local.size != base->size) ? Refresh : Nothing;
+            s.action = (s.local.mtime != base->mtime || s.local.size != base->size
+                        || (!s.remote.id.isEmpty() && s.remote.id != base->id)) ? Refresh : Nothing;
         else if (localChanged && !remoteChanged)
             s.action = Upload;
         else if (!localChanged)
-            s.action = Download;
+            s.action = identityChanged ? Both : Download;
         else
             s.action = Both;
         if (s.action == DeleteLocal || s.action == DeleteRemote)
@@ -345,6 +368,7 @@ Report Engine::run(const std::function<bool()> &cancelled)
         const FileState *base = m.files.contains(path) ? &m.files[path] : nullptr;
         QString e;
         auto fail = [&](const QString &what) { rep.errors << u"%1: %2"_s.arg(path, what); };
+        std::function<void(const RemoteEntry &)> checkReplaced;
         auto upload = [&](const RemoteEntry &knownRemote) -> Put {
             QByteArray data;
             if (!readFile(m_root + u'/' + path, &data)) {
@@ -353,15 +377,43 @@ Report Engine::run(const std::function<bool()> &cancelled)
             }
             RemoteEntry result;
             const Put r = m_backend->upload(path, data, knownRemote, &result, &e);
+            if (r == Put::Ok && !result.md5.isEmpty() && result.md5 != md5Hex(data)) {
+                // another device's upload landed right after ours (no conditional uploads on Drive): ours isn't
+                // the remote content, so leave the manifest as it was; the next run sees both sides changed
+                ++rep.uploaded;
+                return Put::Conflict;
+            }
             if (r == Put::Ok) {
                 m.files.insert(path, stateFor(path, result, &data));
                 ++rep.uploaded;
+                checkReplaced(knownRemote);
             } else if (r == Put::Error) {
                 fail(e);
             }
             // Conflict: it changed remotely after our listing; the next run sees that change and merges
             return r;
         };
+        // our upload replaced another device's version that we never saw: keep theirs as a conflict copy
+        auto keepReplaced = [&](const RemoteEntry &knownRemote) {
+            const FileState &now = m.files[path];
+            RemoteEntry mine{path, now.id, now.version, now.md5};
+            QByteArray theirs;
+            QString err2;
+            if (!m_backend->replacedOther(knownRemote, mine, &theirs, &err2)) {
+                if (!err2.isEmpty())
+                    fail(err2);
+                return;
+            }
+            if (sha1Hex(theirs) == now.sha1)
+                return;
+            const QString dir = QFileInfo(path).path();
+            const QString copy = (dir == u"."_s ? QString() : dir + u'/') + conflictName(QFileInfo(path).fileName(), m_tag);
+            if (writeLocal(copy, theirs, &err2))
+                ++rep.conflicts;
+            else
+                fail(err2);
+        };
+        checkReplaced = keepReplaced;
         auto both = [&](const RemoteEntry &r) {
             if (!r.md5.isEmpty() && r.md5 == s.local.md5) {
                 m.files.insert(path, stateFor(path, r, nullptr));
@@ -396,6 +448,8 @@ Report Engine::run(const std::function<bool()> &cancelled)
         case Refresh:
             m.files[path].size = s.local.size;
             m.files[path].mtime = stableMtime(s.local.mtime);
+            if (!s.remote.id.isEmpty())
+                m.files[path].id = s.remote.id; // same content, another copy of it (a folded duplicate) stays
             break;
         case Forget:
             m.files.remove(path);

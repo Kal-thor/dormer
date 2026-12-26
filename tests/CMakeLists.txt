@@ -22,6 +22,16 @@ target_link_libraries(tst_cloudsync PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Sql
 add_test(NAME tst_cloudsync COMMAND tst_cloudsync)
 set_tests_properties(tst_cloudsync PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# Google Drive backend against the real service: skipped unless DORMER_GOOGLE_* credentials are in the environment
+find_package(Qt6 QUIET COMPONENTS Network)
+if(TARGET Qt6::Network)
+    add_executable(tst_googledrive tst_googledrive.cpp ${CORE_DIR}/cloudsync.cpp ${CORE_DIR}/googledrive.cpp
+        ${CORE_DIR}/syncmerge.cpp ${CORE_DIR}/storage.cpp ${CORE_DIR}/ulid.cpp)
+    target_include_directories(tst_googledrive PRIVATE ${CORE_DIR})
+    target_link_libraries(tst_googledrive PRIVATE Qt6::Core Qt6::Network Qt6::Test)
+    add_test(NAME tst_googledrive COMMAND tst_googledrive)
+endif()
+
 add_executable(tst_markdown tst_markdown.cpp ${CORE_DIR}/styledtext.cpp ${CORE_DIR}/templates.cpp ${CORE_DIR}/ulid.cpp ${CORE_DIR}/printout.cpp)
 target_include_directories(tst_markdown PRIVATE ${CORE_DIR})
 target_link_libraries(tst_markdown PRIVATE Qt6::Gui Qt6::Test)

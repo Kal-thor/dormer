@@ -816,12 +816,42 @@ QModelIndex Library::createPageWith(const QModelIndex &parent, const QString &ti
     return indexOf(raw);
 }
 
+namespace {
+constexpr auto StarterNotebook = "My Notebook";
+constexpr auto StarterSection = "Quick Notes";
+constexpr auto StarterWelcome = "**Welcome to Dormer.**";
+}
+
+bool Library::isUntouchedStarter(const QString &rootPath)
+{
+    // exactly what ensureStarterContent() writes, unchanged: one notebook, one section, the Welcome page
+    const QDir root(rootPath);
+    QStringList files;
+    QDirIterator it(rootPath, QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+    while (it.hasNext())
+        files << root.relativeFilePath(it.next());
+    files.removeAll(QLatin1String(Storage::LibraryFile));
+    const QString nb = QLatin1String(StarterNotebook), sec = nb + u'/' + QLatin1String(StarterSection);
+    if (files.size() != 3 || !files.contains(nb + u'/' + QLatin1String(Storage::NotebookFile))
+        || !files.contains(sec + u'/' + QLatin1String(Storage::SectionFile)))
+        return false;
+    QString page;
+    for (const QString &f : std::as_const(files))
+        if (f.startsWith(sec + u"/Welcome~"_s) && f.endsWith(QLatin1String(Storage::PageSuffix)))
+            page = f;
+    if (page.isEmpty())
+        return false;
+    const QJsonArray objects = Storage::readJson(root.filePath(page)).value(u"objects"_s).toArray();
+    return objects.size() == 1
+        && objects.first().toObject().value(u"md"_s).toString().startsWith(QLatin1String(StarterWelcome));
+}
+
 bool Library::ensureStarterContent()
 {
     if (!m_root->children.empty())
         return false;
-    const QModelIndex nb = createNotebook(u"My Notebook"_s);
-    const QModelIndex sec = createSection(nb, u"Quick Notes"_s);
+    const QModelIndex nb = createNotebook(QLatin1String(StarterNotebook));
+    const QModelIndex sec = createSection(nb, QLatin1String(StarterSection));
     const QJsonArray objects{QJsonObject{
         {u"id"_s, Ulid::generate()},
         {u"type"_s, u"text"_s},
@@ -829,8 +859,8 @@ bool Library::ensureStarterContent()
         {u"y"_s, 140},
         {u"w"_s, 440},
         {u"z"_s, 1},
-        {u"md"_s, u"**Welcome to Dormer.**\n\nClick anywhere on a page to start typing. Drag a box by the bar on top to move it, "
-                  u"or by its right edge to make it wider.\n\nThere is no save button: everything is saved as you go."_s}}};
+        {u"md"_s, QString(QLatin1String(StarterWelcome) + u"\n\nClick anywhere on a page to start typing. Drag a box by the bar on top to move it, "
+                  u"or by its right edge to make it wider.\n\nThere is no save button: everything is saved as you go."_s)}}};
     return createPage(sec, u"Welcome"_s, objects).isValid();
 }
 

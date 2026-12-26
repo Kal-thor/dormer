@@ -15,7 +15,7 @@ Dormer’s in-app icons default to Chisel. Ink and Block are available under Set
 | M7 | **History and conflicts** | Snapshots, page history viewer and restore, sync-conflict detection and merge | ✅ history done 2026-12-11 (versions, viewer in 2 styles, restore + undo, thinning, settings); sync 2026-12-12 (folder watching, live reload and 3-way merge of the open page, conflict copies from Syncthing/Nextcloud/Dropbox merged or offered as Merge Both / Compare / Keep Mine) |
 | M8 | **OneNote import** | `dormer-onenote` (Rust, onenote.rs) → Dormer format: text, images, tables, ink, page hierarchy; import wizard for .one/.onetoc2/.onepkg | ✅ 2026-12-11 (importer/: Rust CLI on onenote_parser; .onetoc2/.one/.onepkg/folder; text, lists, to-dos, tables, pictures + OCR text, ink, attachments, subpages; staging + atomic move) |
 | M9 | **OCR and release** | Text in images (Tesseract, on the device), packaging (AUR, Flathub, Windows installer, F-Droid/APK), translations, README, publishing to GitHub (`Kal-thor/dormer`) | 🟡 published on GitHub; packaging, OCR and translations to do |
-| M10 | **Built-in cloud sync** | Sign in from Settings and Dormer syncs itself: Google Drive first, then OneDrive, then WebDAV for self-hosting (Nextcloud etc.). Whole library or chosen notebooks per device; files visible in the cloud drive by default. See [Built-in cloud sync](#built-in-cloud-sync-m10) | 🟡 step 1 done 2026-12-25: sync engine (manifest, change detection, conflict copies, deletion safety) + plain-folder backend, unit-tested; next: Google Drive backend + sign-in |
+| M10 | **Built-in cloud sync** | Sign in from Settings and Dormer syncs itself: Google Drive first, then OneDrive, then WebDAV for self-hosting (Nextcloud etc.). Whole library or chosen notebooks per device; files visible in the cloud drive by default. See [Built-in cloud sync](#built-in-cloud-sync-m10) | 🟡 steps 1–2 done 2026-12-25/26: sync engine + plain-folder backend; Google Drive backend, browser sign-in (keychain), Settings ▸ Sync, header sync button, tested live against Google Drive with two devices (edits, conflicts, simultaneous uploads, simultaneous first syncs); next: status icons, Android sign-in, OneDrive, WebDAV |
 
 ## Built-in cloud sync (M10)
 Folder sync through outside tools (Syncthing, the OneDrive / Google Drive desktop apps) keeps working. M10 adds sync that
@@ -62,7 +62,12 @@ Dormer does itself, mainly for convenience on Android and Linux, where those pro
    `tests/tst_cloudsync.cpp` (folder remote and a Drive-like in-memory change feed). Conflicts become Syncthing-style
    conflict copies, so Library's existing merge handles them; local deletions are stashed in the cache; a run that would
    delete over half the synced files is refused; an edit saved during a download is kept.
-2. Google Drive backend + sign-in + keychain; Settings ▸ Sync; whole library and per-notebook; visible / hidden option.
+2. ✅ Google Drive backend + sign-in + keychain; Settings ▸ Sync; whole library and per-notebook; visible / hidden option.
+   Done 2026-12-26: `src/core/googledrive.*`, `src/ui/synccontroller.*`, `src/qml/SyncSettings.qml`, live test
+   `tests/tst_googledrive.cpp` (needs `DORMER_GOOGLE_*` credentials). Drive lessons: versions are content hashes
+   (racing uploads can both get the same headRevisionId); a write that raced another device's is caught afterwards
+   from the revision history; twin files/folders from simultaneous creates are folded (the oldest stays, nothing is
+   trashed unread); `drive.file` can't read My Drive's own metadata, so the root is addressed by alias.
 3. Status indicator, Android sign-in and sync-on-open/pause, tested on the phone.
 4. OneDrive backend.
 5. WebDAV backend (self-hosted), tested against a local Nextcloud.

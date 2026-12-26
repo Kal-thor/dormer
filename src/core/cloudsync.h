@@ -51,6 +51,18 @@ public:
                        QString *error) = 0;
     // Deletes `known`; Conflict when it changed remotely since. A file that's already gone counts as Ok.
     virtual Put remove(const RemoteEntry &known, QString *error) = 0;
+    // Versions the last fetch() found but folded away (Drive: two files with one name, made by two devices at the
+    // same moment; the extra ones are trashed). The engine keeps any that differ from the local file as conflict
+    // copies. Default: none.
+    virtual QList<QPair<QString, QByteArray>> takeStrayVersions() { return {}; }
+    // Called after a successful upload (`known` as passed to upload(), `mine` the result). Backends whose uploads
+    // can't be conditional (Drive) check here whether another device wrote in between, so their version was replaced
+    // by ours: then its bytes go to *theirs and the engine keeps them as a conflict copy. Default: never.
+    virtual bool replacedOther(const RemoteEntry &known, const RemoteEntry &mine, QByteArray *theirs, QString *error)
+    {
+        Q_UNUSED(known) Q_UNUSED(mine) Q_UNUSED(theirs) Q_UNUSED(error)
+        return false;
+    }
 };
 
 // What this device knew about each file after its last sync.
