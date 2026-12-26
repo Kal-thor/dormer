@@ -7,6 +7,7 @@ set(DORMER_CORE_SOURCES
     core/searchindex.cpp core/searchindex.h
     core/pagehistory.cpp core/pagehistory.h
     core/syncmerge.cpp core/syncmerge.h
+    core/cloudsync.cpp core/cloudsync.h
     core/tags.cpp core/tags.h
     core/templates.cpp core/templates.h
     core/fuzzy.cpp core/fuzzy.h

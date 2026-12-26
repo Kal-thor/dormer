@@ -15,6 +15,13 @@ target_link_libraries(tst_sync PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Sql Qt6:
 add_test(NAME tst_sync COMMAND tst_sync)
 set_tests_properties(tst_sync PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
 
+# built-in sync engine (M10): two library folders and one remote (a folder, or an in-memory change feed)
+add_executable(tst_cloudsync tst_cloudsync.cpp ${STORAGE_SOURCES} ${CORE_DIR}/cloudsync.cpp)
+target_include_directories(tst_cloudsync PRIVATE ${CORE_DIR})
+target_link_libraries(tst_cloudsync PRIVATE Qt6::Core Qt6::Gui Qt6::Qml Qt6::Sql Qt6::Test)
+add_test(NAME tst_cloudsync COMMAND tst_cloudsync)
+set_tests_properties(tst_cloudsync PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen")
+
 add_executable(tst_markdown tst_markdown.cpp ${CORE_DIR}/styledtext.cpp ${CORE_DIR}/templates.cpp ${CORE_DIR}/ulid.cpp ${CORE_DIR}/printout.cpp)
 target_include_directories(tst_markdown PRIVATE ${CORE_DIR})
 target_link_libraries(tst_markdown PRIVATE Qt6::Gui Qt6::Test)
@@ -32,7 +39,7 @@ set_tests_properties(tst_fonts PROPERTIES ENVIRONMENT "QT_QPA_PLATFORM=offscreen
 # printouts: Qt PDF when available
 find_package(Qt6 QUIET COMPONENTS Pdf)
 if(TARGET Qt6::Pdf)
-    foreach(t tst_storage tst_sync tst_markdown)
+    foreach(t tst_storage tst_sync tst_cloudsync tst_markdown)
         target_link_libraries(${t} PRIVATE Qt6::Pdf)
         target_compile_definitions(${t} PRIVATE HAVE_QTPDF)
     endforeach()
