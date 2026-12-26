@@ -34,6 +34,10 @@ QStringList shapes();
 QVector<QPointF> shapePoints(const QString &shape, QPointF a, QPointF b, bool constrain, qreal width);
 // the stroke as drawn: a smooth curve through its points, sampled every `step` page pixels (rendering only)
 PageDocument::Stroke smoothed(const PageDocument::Stroke &s, qreal step = 1.5);
+// the stroke with the shake between input samples evened out: each point moves towards its neighbours (a Gaussian over
+// `sigma` samples, not pixels, so a fast flick is smoothed over a long stretch and slow writing keeps its detail).
+// Ends and sharp corners stay where they are (rendering only)
+PageDocument::Stroke steadied(const PageDocument::Stroke &s, qreal sigma = 1.5);
 // the stroke without the points that lie within `tolerance` page px of a straight run (rendering only)
 PageDocument::Stroke simplified(const PageDocument::Stroke &s, qreal tolerance);
 // the laser pointer's trail (never saved): points older than fadeAfter ms fade out over fadeFor ms; `age0` is how long

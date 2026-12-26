@@ -1013,6 +1013,23 @@ private Q_SLOTS:
             for (int k = 25; k <= 35; ++k)
                 stairs.pts[k * 4 + 2] = 1.f;
             QVERIFY(InkStyle::simplified(stairs, 0.75).pointCount() >= 4);
+            // a quick mouse flick: samples ~40 px apart, each a few px off the line, alternately; drawn nearly straight
+            PageDocument::Stroke flick;
+            flick.tool = u"pen"_s;
+            for (int k = 0; k <= 20; ++k)
+                flick.pts << float(k * 40) << float(k == 0 || k == 20 ? 0 : (k % 2 ? 4 : -4)) << 0.6f << float(k * 8);
+            const PageDocument::Stroke calm = InkStyle::smoothed(flick);
+            QCOMPARE(calm.pts.mid(0, 4), flick.pts.mid(0, 4)); // ends stay put
+            QCOMPARE(calm.pts.mid(calm.pts.size() - 4), flick.pts.mid(flick.pts.size() - 4));
+            for (int i = 0; i < calm.pointCount(); ++i)
+                QVERIFY2(qAbs(calm.pts[i * 4 + 1]) < 1.6, qPrintable(u"%1: %2"_s.arg(i).arg(calm.pts[i * 4 + 1])));
+            // a sharp corner (a V) keeps its tip
+            PageDocument::Stroke vee;
+            vee.tool = u"pen"_s;
+            for (int k = 0; k <= 10; ++k)
+                vee.pts << float(k * 20) << float(k <= 5 ? k * 30 : (10 - k) * 30) << 0.6f << float(k * 8);
+            const PageDocument::Stroke vs = InkStyle::steadied(vee);
+            QCOMPARE(vs.pts.mid(5 * 4, 2), vee.pts.mid(5 * 4, 2));
             // a shape keeps its corners
             zig.shape = u"line"_s;
             QCOMPARE(InkStyle::smoothed(zig).pts, zig.pts);

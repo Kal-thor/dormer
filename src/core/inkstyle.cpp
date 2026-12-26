@@ -7,6 +7,7 @@
 #include <QMutex>
 #include <QPainter>
 #include <QPainterPath>
+#include <QtMath>
 #include <cmath>
 #include <functional>
 
@@ -346,6 +347,51 @@ PageDocument::Stroke InkStyle::simplified(const PageDocument::Stroke &s, qreal t
     return out;
 }
 
+PageDocument::Stroke InkStyle::steadied(const PageDocument::Stroke &s, qreal sigma)
+{
+    const int n = s.pointCount();
+    if (n < 3 || sigma <= 0)
+        return s;
+    const auto pt = [&](int i) { return QPointF(s.pts[i * 4], s.pts[i * 4 + 1]); };
+    // pinned: the ends and the sharp corners (a turn of more than 70° between two runs of at least 3 px; shorter runs
+    // are pixel jitter, and slow writing's corners are made of many samples, which the smoothing hardly moves)
+    QVector<bool> pinned(n, false);
+    pinned[0] = pinned[n - 1] = true;
+    const qreal cosCorner = std::cos(qDegreesToRadians(70.0));
+    for (int i = 1; i + 1 < n; ++i) {
+        const QPointF a = pt(i) - pt(i - 1), b = pt(i + 1) - pt(i);
+        const qreal la = std::hypot(a.x(), a.y()), lb = std::hypot(b.x(), b.y());
+        if (la >= 3 && lb >= 3 && (a.x() * b.x() + a.y() * b.y()) / (la * lb) < cosCorner)
+            pinned[i] = true;
+    }
+    const int r = std::max(1, int(std::ceil(2.5 * sigma)));
+    QVector<qreal> w(r + 1);
+    for (int k = 0; k <= r; ++k)
+        w[k] = std::exp(-0.5 * (k / sigma) * (k / sigma));
+    PageDocument::Stroke out = s;
+    for (int i = 1; i + 1 < n; ++i) {
+        if (pinned[i])
+            continue;
+        // a symmetric window that stops at the ends and at pinned corners, so neither gets pulled around
+        int reach = std::min({r, i, n - 1 - i});
+        for (int k = 1; k < reach; ++k)
+            if (pinned[i - k] || pinned[i + k]) {
+                reach = k;
+                break;
+            }
+        qreal x = 0, y = 0, sum = 0;
+        for (int k = -reach; k <= reach; ++k) {
+            const qreal wk = w[std::abs(k)];
+            x += s.pts[(i + k) * 4] * wk;
+            y += s.pts[(i + k) * 4 + 1] * wk;
+            sum += wk;
+        }
+        out.pts[i * 4] = float(x / sum);
+        out.pts[i * 4 + 1] = float(y / sum);
+    }
+    return out;
+}
+
 PageDocument::Stroke InkStyle::smoothed(const PageDocument::Stroke &raw, qreal step)
 {
     // A curve through the recorded points (Catmull-Rom as cubic Béziers, with each tangent weighted by the lengths of
@@ -356,7 +402,9 @@ PageDocument::Stroke InkStyle::smoothed(const PageDocument::Stroke &raw, qreal s
     // First drop the jitter: input arrives on whole pixels (a mouse, a coarse tablet), so a straight line is a
     // staircase, and a curve through every step wobbles. Points that lie within the tolerance of a straight run are
     // left out (Ramer-Douglas-Peucker); corners and real bends stay.
-    const PageDocument::Stroke s = simplified(raw, 0.75);
+    // Before that, even out the shake between samples (a mouse or touchpad moved quickly lands each event a few pixels
+    // off the line the hand meant, and a curve through all of them wobbles).
+    const PageDocument::Stroke s = simplified(steadied(raw), 0.75);
     const int n = s.pointCount();
     if (n < 3)
         return s;
