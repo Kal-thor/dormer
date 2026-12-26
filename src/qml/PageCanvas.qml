@@ -1774,8 +1774,24 @@ Item {
 
         // full desktop bars whenever the page is bigger than the view; the desktop style otherwise shrinks them to a
         // 2 px line that only shows while scrolling once any touch input has been seen
-        QQC2.ScrollBar.vertical: QQC2.ScrollBar { id: vbar; interactive: !Kirigami.Settings.isMobile }
-        QQC2.ScrollBar.horizontal: QQC2.ScrollBar { id: hbar; interactive: !Kirigami.Settings.isMobile }
+        // Laid out here rather than by the Flickable (which runs both the full length, so they cross in the
+        // bottom-right corner): each stops short of the other, leaving the corner square empty.
+        QQC2.ScrollBar.vertical: QQC2.ScrollBar {
+            id: vbar
+            parent: flick.parent
+            z: 1
+            interactive: !Kirigami.Settings.isMobile
+            anchors { top: flick.top; right: flick.right; bottom: flick.bottom
+                      bottomMargin: hbar.visible ? hbar.height : 0 }
+        }
+        QQC2.ScrollBar.horizontal: QQC2.ScrollBar {
+            id: hbar
+            parent: flick.parent
+            z: 1
+            interactive: !Kirigami.Settings.isMobile
+            anchors { left: flick.left; right: flick.right; bottom: flick.bottom
+                      rightMargin: vbar.visible ? vbar.width : 0 }
+        }
 
         Item {
             id: pageArea
