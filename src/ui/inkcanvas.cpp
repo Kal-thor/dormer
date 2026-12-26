@@ -62,6 +62,22 @@ InkCanvas::InkCanvas(QQuickItem *parent)
     updateInput();
 }
 
+qreal InkCanvas::steadiness() const
+{
+    return InkStyle::steadiness();
+}
+
+void InkCanvas::setSteadiness(qreal sigma)
+{
+    if (qFuzzyCompare(1 + sigma, 1 + InkStyle::steadiness()))
+        return;
+    InkStyle::setSteadiness(sigma);
+    m_tiles.clear(); // every stroke is drawn again with the new smoothing
+    ++m_tilesGeneration;
+    update();
+    Q_EMIT steadinessChanged();
+}
+
 void InkCanvas::setDocument(PageDocument *doc)
 {
     if (m_doc == doc)

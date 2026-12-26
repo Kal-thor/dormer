@@ -1030,6 +1030,13 @@ private Q_SLOTS:
                 vee.pts << float(k * 20) << float(k <= 5 ? k * 30 : (10 - k) * 30) << 0.6f << float(k * 8);
             const PageDocument::Stroke vs = InkStyle::steadied(vee);
             QCOMPARE(vs.pts.mid(5 * 4, 2), vee.pts.mid(5 * 4, 2));
+            // Steady strokes: Off leaves the points alone; the app-wide setting is what smoothed() uses
+            QCOMPARE(InkStyle::steadied(flick, 0).pts, flick.pts);
+            InkStyle::setSteadiness(0);
+            QCOMPARE(InkStyle::steadied(flick).pts, flick.pts);
+            InkStyle::setSteadiness(3);
+            QVERIFY(InkStyle::steadied(flick).pts != InkStyle::steadied(flick, 1.5).pts);
+            InkStyle::setSteadiness(InkStyle::DefaultSteadiness);
             // a shape keeps its corners
             zig.shape = u"line"_s;
             QCOMPARE(InkStyle::smoothed(zig).pts, zig.pts);

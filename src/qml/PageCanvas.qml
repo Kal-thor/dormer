@@ -137,6 +137,7 @@ Item {
         property bool holdToStraighten: true      // rest the pen at the end of a straight-ish stroke: a straight line
         property bool inkToShape: false           // Draw ▸ Ink to Shape: drawn rectangles, circles… become neat shapes
         property bool touchPansOnly: false        // Draw ▸ Pen Mode: fingers scroll instead of drawing
+        property real steadiness: 1.5             // Settings ▸ Pens: smoothing of the shake in quick strokes, 0 = off
     }
     // the eraser on the ribbon: whole strokes, or the ink under a circle whose size you set (EraserEditor)
     readonly property bool eraserArea: inkSettings.eraserMode !== "stroke"
@@ -241,6 +242,15 @@ Item {
     readonly property bool holdToStraighten: inkSettings.holdToStraighten
     function setKeepShape(on) { inkSettings.keepShape = on }
     function setHoldToStraighten(on) { inkSettings.holdToStraighten = on }
+    // how strongly the wobble of quick strokes is evened out when drawn (saved points never change)
+    readonly property var steadinessPresets: [
+        { key: 0, label: i18nc("stroke smoothing", "Off: exactly as recorded") },
+        { key: 0.8, label: i18nc("stroke smoothing", "Light") },
+        { key: 1.5, label: i18nc("stroke smoothing", "Normal") },
+        { key: 3, label: i18nc("stroke smoothing", "Strong") }
+    ]
+    readonly property real steadiness: Math.max(0, Math.min(6, inkSettings.steadiness))
+    function setSteadiness(v) { inkSettings.steadiness = v }
     function pickShape(key) {
         // shapes use the pen in hand; from Type, the eraser, the lasso or the laser, take up the last pen
         if (!drawTool || tool === "laser") {
@@ -2030,6 +2040,7 @@ Item {
         eraseWholeStrokes: !canvas.eraserArea
         shape: canvas.drawTool ? canvas.shape : ""
         holdToStraighten: canvas.holdToStraighten
+        steadiness: canvas.steadiness
         onShapeDrawn: if (!canvas.keepShape) canvas.shape = ""
         offsetX: flick.contentX
         offsetY: flick.contentY

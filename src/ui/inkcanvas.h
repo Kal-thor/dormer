@@ -50,6 +50,8 @@ class InkCanvas : public QQuickItem
     Q_PROPERTY(qreal nibAngle MEMBER m_nib NOTIFY styleChanged) // the fountain pen's nib (Stroke::nib)
     // holding the pen still at the end of a roughly straight stroke turns it into a straight line
     Q_PROPERTY(bool holdToStraighten MEMBER m_holdToStraighten NOTIFY styleChanged)
+    // how much the shake in quick strokes is evened out when drawn (InkStyle::steadied's sigma; 0 = off). App-wide.
+    Q_PROPERTY(qreal steadiness READ steadiness WRITE setSteadiness NOTIFY steadinessChanged)
     // Ink to Shape: a freehand stroke that looks like a line, rectangle, ellipse or triangle is replaced by that shape
     // (InkShape::recognise) when the pen lifts; anything else stays as drawn
     Q_PROPERTY(bool inkToShape MEMBER m_inkToShape NOTIFY styleChanged)
@@ -71,6 +73,8 @@ public:
 
     PageDocument *document() const { return m_doc; }
     void setDocument(PageDocument *doc);
+    qreal steadiness() const;
+    void setSteadiness(qreal sigma);
     QString tool() const { return m_tool; }
     void setTool(const QString &tool);
     qreal offsetX() const { return m_offset.x(); }
@@ -144,6 +148,7 @@ Q_SIGNALS:
     void documentChanged();
     void toolChanged();
     void styleChanged();
+    void steadinessChanged();
     void shapeDrawn(); // a shape (not a straightened line) was added to the page
     void shapeRecognised(const QString &shape); // Ink to Shape turned the stroke just drawn into this shape
     void replayingChanged();

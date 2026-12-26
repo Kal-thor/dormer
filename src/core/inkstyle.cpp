@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
 #include "inkstyle.h"
 #include <algorithm>
+#include <atomic>
 #include <QHash>
 #include <QImage>
 #include <QLinearGradient>
@@ -347,8 +348,24 @@ PageDocument::Stroke InkStyle::simplified(const PageDocument::Stroke &s, qreal t
     return out;
 }
 
+namespace {
+std::atomic<double> g_steadiness{InkStyle::DefaultSteadiness}; // read by the tile painting threads too
+}
+
+qreal InkStyle::steadiness()
+{
+    return g_steadiness.load(std::memory_order_relaxed);
+}
+
+void InkStyle::setSteadiness(qreal sigma)
+{
+    g_steadiness.store(std::clamp<double>(sigma, 0, 6), std::memory_order_relaxed);
+}
+
 PageDocument::Stroke InkStyle::steadied(const PageDocument::Stroke &s, qreal sigma)
 {
+    if (sigma < 0)
+        sigma = steadiness();
     const int n = s.pointCount();
     if (n < 3 || sigma <= 0)
         return s;

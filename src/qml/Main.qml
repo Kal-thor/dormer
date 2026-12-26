@@ -857,6 +857,10 @@ Kirigami.ApplicationWindow {
     function openSettings() { root.pageStack.layers.push(Qt.createComponent("Dormer", "SettingsPage"), { app: root }) }
     function setLayout(key) { settings.layout = key }
     function resetPens() { canvas.resetPens() }
+    // Settings → Pens → Steady strokes (stored with the other ink choices in PageCanvas)
+    readonly property real steadiness: canvas.steadiness
+    function setSteadiness(v) { canvas.setSteadiness(v) }
+    readonly property var steadinessPresets: canvas.steadinessPresets
     Component {
         id: focusLayout
         Item {

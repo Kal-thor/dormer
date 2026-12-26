@@ -3,6 +3,7 @@
 import QtQuick
 import QtQuick.Controls as QQC2
 import QtQuick.Dialogs
+import QtQuick.Layouts
 import org.kde.kirigami as Kirigami
 import org.kde.kirigamiaddons.formcard as FormCard
 import Dormer
@@ -255,6 +256,43 @@ FormCard.FormCardPage {
             description: i18n("Ink, blue, red, pencil, galaxy, lava, and yellow and green highlighters")
             icon.source: Icons.get("edit-reset"); icon.color: "transparent"
             onClicked: page.app.resetPens()
+        }
+        FormCard.FormDelegateSeparator {}
+        FormCard.FormComboBoxDelegate {
+            id: steadyCombo
+            readonly property var presets: page.app.steadinessPresets
+            readonly property int preset: presets.findIndex(p => Math.abs(p.key - page.app.steadiness) < 0.01)
+            property bool customChosen: false
+            readonly property bool custom: customChosen || preset < 0
+            text: i18n("Steady strokes")
+            description: i18n("Evens out the wobble of quick strokes, mostly drawn with a mouse or touchpad. Corners stay sharp; your ink is saved as you drew it.")
+            model: presets.map(p => p.label).concat([i18nc("stroke smoothing", "Custom")])
+            currentIndex: custom ? presets.length : preset
+            onActivated: (i) => {
+                customChosen = i === presets.length
+                if (!customChosen)
+                    page.app.setSteadiness(presets[i].key)
+            }
+        }
+        FormCard.AbstractFormDelegate {
+            visible: steadyCombo.custom
+            background: null
+            contentItem: RowLayout {
+                spacing: Kirigami.Units.largeSpacing
+                QQC2.Label { text: i18nc("stroke smoothing", "Less") }
+                QQC2.Slider {
+                    Layout.fillWidth: true
+                    from: 0; to: 6; stepSize: 0.1
+                    value: page.app.steadiness
+                    onMoved: page.app.setSteadiness(Math.round(value * 10) / 10)
+                }
+                QQC2.Label { text: i18nc("stroke smoothing", "More") }
+                QQC2.Label {
+                    text: page.app.steadiness.toFixed(1)
+                    Layout.minimumWidth: Kirigami.Units.gridUnit * 1.5
+                    horizontalAlignment: Text.AlignRight
+                }
+            }
         }
     }
 
