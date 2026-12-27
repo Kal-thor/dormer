@@ -144,7 +144,7 @@ void InkCanvas::updateInput()
         refresh();
     }
     if (on)
-        setCursor(QCursor(eraser ? (m_eraseWholeStrokes ? Qt::PointingHandCursor : Qt::CrossCursor) : Qt::CrossCursor));
+        setCursor(QCursor(Qt::CrossCursor)); // the eraser also shows its circle (both modes)
     else
         unsetCursor();
 }
@@ -269,7 +269,7 @@ void InkCanvas::paintOverlay(QPainter *p)
     if (m_active && m_current.tool == QLatin1String("laser"))
         InkStyle::paintLaser(p, m_current, now - m_laserStart, LaserFadeAfter, LaserFadeFor);
     // the area eraser's outline, so you can see what it will cut
-    if (m_eraserRing && m_tool == QLatin1String("eraser") && !m_eraseWholeStrokes) {
+    if (m_eraserRing && m_tool == QLatin1String("eraser")) {
         p->save();
         p->setTransform(base);
         const QPointF centre = (*m_eraserRing + m_offset) / m_zoom;
@@ -317,7 +317,7 @@ void InkCanvas::paintOverlay(QPainter *p)
 bool InkCanvas::overlayHasContent() const
 {
     return m_replaying || m_active || hasSelection() || !m_laser.isEmpty() || m_drag != Drag::None
-        || (m_eraserRing && m_tool == QLatin1String("eraser") && !m_eraseWholeStrokes);
+        || (m_eraserRing && m_tool == QLatin1String("eraser"));
 }
 
 void InkCanvas::updateOverlay(const QRect &rect)
@@ -828,7 +828,7 @@ void InkCanvas::hoverMoveEvent(QHoverEvent *e)
 {
     if ((m_tool == QLatin1String("lasso") || m_tool == QLatin1String("none")) && m_drag == Drag::None)
         updateCursor(e->position());
-    if (m_tool == QLatin1String("eraser") && !m_eraseWholeStrokes) {
+    if (m_tool == QLatin1String("eraser")) {
         m_eraserRing = e->position();
         refresh();
     }
@@ -849,7 +849,9 @@ void InkCanvas::eraseTo(const QPointF &pos, bool first)
     if (!m_doc)
         return;
     if (m_eraseWholeStrokes) {
-        m_doc->eraseAt(pos, m_eraserRadius);
+        m_doc->eraseAt(pos, m_eraserRadius); // any stroke the circle touches goes
+        m_eraserRing = pos * m_zoom - m_offset;
+        refresh();
     } else {
         // sweep the circle from the last position, so a fast drag leaves no gaps
         const QPointF from = first ? pos : m_eraserPos;
