@@ -469,11 +469,12 @@ const PageDocument::Stroke &InkStyle::smoothedLive(const PageDocument::Stroke &r
     if (n < 2 * Tail || !raw.shape.isEmpty() || n < live.raw || cache.pointCount() == 0) {
         cache = smoothed(raw);
         live.raw = n;
+        live.stable = 0;
         return cache;
     }
     const int from = (n - Tail) / Step * Step;
     const float join = raw.pts[from * 4 + 3];
-    int keep = 0;
+    int keep = std::min(live.stable, cache.pointCount()); // those are before the join already
     while (keep < cache.pointCount() && cache.pts[keep * 4 + 3] <= join)
         ++keep;
     cache.pts.resize(keep * 4);
@@ -485,6 +486,7 @@ const PageDocument::Stroke &InkStyle::smoothedLive(const PageDocument::Stroke &r
             cache.pts.append(sm.pts.mid(i * 4, 4));
     cache.bounds = raw.bounds;
     live.raw = n;
+    live.stable = keep;
     return cache;
 }
 
@@ -493,11 +495,13 @@ void InkStyle::paintStroke(QPainter *p, const PageDocument::Stroke &raw)
     paintSmoothed(p, smoothed(raw));
 }
 
-void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s)
+void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s, int from, int to)
 {
     const int n = s.pointCount();
     if (n == 0)
         return;
+    if (to < 0 || to > n - 1)
+        to = n - 1;
     const auto pt = [&](int i) { return QPointF(s.pts[i * 4], s.pts[i * 4 + 1]); };
     // Pieces that can't touch the picture are skipped (a tile, or the dirty part of the view, is usually a small part
     // of a long stroke): page coordinates that can show up, generously
@@ -510,7 +514,12 @@ void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s)
         if (invertible)
             view = inv.mapRect(QRectF(0, 0, p->device()->width(), p->device()->height()));
     }
-    const auto shows = [&](const QPointF &a, const QPointF &b, qreal w) {
+    // segment i runs from point i - 1 to point i; only segments from + 1 … to are painted (a stroke being drawn is
+    // painted in parts), while lengths along the stroke, tapers and texture origins still count from its start
+    const auto shows = [&](int i, qreal w) {
+        if (i <= from || i > to)
+            return false;
+        const QPointF a = pt(i - 1), b = pt(i);
         if (view.isNull())
             return true;
         const qreal m = w / 2 + 2;
@@ -526,7 +535,7 @@ void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s)
         // left out (moveTo), so repainting a small part of a long stroke stays cheap.
         QPainterPath path(pt(0));
         for (int i = 1; i < n; ++i) {
-            if (shows(pt(i - 1), pt(i), s.width))
+            if (shows(i, s.width))
                 path.lineTo(pt(i));
             else
                 path.moveTo(pt(i));
@@ -589,7 +598,7 @@ void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s)
                 area += quad[k].x() * quad[(k + 1) % 4].y() - quad[(k + 1) % 4].x() * quad[k].y();
             if (area < 0)
                 std::reverse(quad.begin(), quad.end());
-            if (!shows(pt(a), pt(c), s.width)) {
+            if (!shows(c, s.width)) {
                 along += QLineF(pt(a), pt(c)).length();
                 continue;
             }
@@ -631,7 +640,7 @@ void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s)
             const qreal dt = std::max<qreal>(1, s.pts[i * 4 + 3] - s.pts[(i - 1) * 4 + 3]);
             const qreal speed = (dist[i] - dist[i - 1]) / dt; // page px per ms
             const qreal pace = std::clamp(1.15 - speed * 0.12, 0.6, 1.1);
-            if (!shows(pt(i - 1), pt(i), s.width * 1.2))
+            if (!shows(i, s.width * 1.2))
                 continue;
             if (rainbow)
                 pen.setColor(rainbowAt(dist[i]));
@@ -654,7 +663,7 @@ void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s)
     for (int i = 1; i < n; ++i) {
         if (rainbow)
             along += QLineF(pt(i - 1), pt(i)).length();
-        if (!shows(pt(i - 1), pt(i), s.width))
+        if (!shows(i, s.width))
             continue;
         if (rainbow)
             pen.setColor(rainbowAt(along));

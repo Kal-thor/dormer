@@ -189,6 +189,49 @@ const PageDocument::Stroke &InkCanvas::liveSmoothed()
     return InkStyle::smoothedLive(m_current, m_live);
 }
 
+void InkCanvas::paintLive(QPainter *p, const QTransform &viewTransform)
+{
+    // The stroke being drawn. Its settled start (InkStyle::LiveSmoothing::stable) is painted once into m_liveLayer and
+    // only the end is painted every frame: going round and round (colouring in, a circle drawn over and over) keeps
+    // crossing the part of the view being repainted, and painting every earlier lap again each frame made drawing
+    // slower the longer the stroke got, until it fell behind the pointer.
+    const PageDocument::Stroke &s = liveSmoothed();
+    const int settled = m_live.stable - 1; // segments up to this point won't change
+    if (settled < 1) {
+        m_liveLayerUpTo = 0;
+        InkStyle::paintSmoothed(p, s);
+        return;
+    }
+    const qreal dpr = devicePixelRatio();
+    const QSize px = (size() * dpr).toSize();
+    if (m_liveLayerUpTo == 0 || m_liveLayerUpTo > settled || m_liveLayer.size() != px || m_liveLayerOffset != m_offset
+        || !qFuzzyCompare(m_liveLayerZoom, m_zoom)) {
+        if (m_liveLayer.size() != px)
+            m_liveLayer = QImage(px, QImage::Format_ARGB32_Premultiplied);
+        m_liveLayer.setDevicePixelRatio(dpr);
+        m_liveLayer.fill(Qt::transparent);
+        m_liveLayerUpTo = 0;
+        m_liveLayerOffset = m_offset;
+        m_liveLayerZoom = m_zoom;
+    }
+    if (m_liveLayerUpTo < settled) {
+        QPainter lp(&m_liveLayer);
+        lp.setRenderHint(QPainter::Antialiasing, true);
+        lp.translate(-m_offset);
+        lp.scale(m_zoom, m_zoom);
+        // a highlighter is one translucent path: laps painted in parts replace each other instead of darkening
+        if (s.tool == QLatin1String("highlighter"))
+            lp.setCompositionMode(QPainter::CompositionMode_Source);
+        InkStyle::paintSmoothed(&lp, s, m_liveLayerUpTo, settled);
+        m_liveLayerUpTo = settled;
+    }
+    p->save();
+    p->setTransform(viewTransform);
+    p->drawImage(QPointF(0, 0), m_liveLayer);
+    p->restore();
+    InkStyle::paintSmoothed(p, s, m_liveLayerUpTo);
+}
+
 static constexpr qreal LaserFadeAfter = 450, LaserFadeFor = 650;
 
 void InkCanvas::laserTick()
@@ -215,6 +258,7 @@ void InkCanvas::paintOverlay(QPainter *p)
         paintReplay(p);
         return;
     }
+    const QTransform viewTransform = p->transform(); // view pixels
     p->translate(-m_offset);
     p->scale(m_zoom, m_zoom);
     const bool sel = !m_selected.isEmpty();
@@ -261,7 +305,7 @@ void InkCanvas::paintOverlay(QPainter *p)
         p->setTransform(base);
     }
     if (m_active && m_drag == Drag::None && m_current.pointCount() > 0 && m_current.tool != QLatin1String("laser"))
-        InkStyle::paintSmoothed(p, liveSmoothed());
+        paintLive(p, viewTransform);
     // laser trails on top of everything
     const qint64 now = m_clock.elapsed();
     for (const LaserTrail &t : std::as_const(m_laser))
@@ -1174,6 +1218,8 @@ void InkCanvas::finish()
     if (!m_active)
         return;
     m_active = false;
+    m_liveLayer = QImage(); // the finished stroke goes to the tiles
+    m_liveLayerUpTo = 0;
     if (m_drag != Drag::None) {
         const Drag drag = m_drag;
         m_drag = Drag::None;

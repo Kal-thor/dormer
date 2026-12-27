@@ -26,7 +26,8 @@ QColor rainbowAt(qreal length);
 qreal pressureWidth(const QString &tool, qreal base, qreal pressure);
 void paintStroke(QPainter *p, const PageDocument::Stroke &s); // draws smoothed(s)
 // draws a stroke that already went through smoothed() (the tile renderer caches the smoothing)
-void paintSmoothed(QPainter *p, const PageDocument::Stroke &s);
+// `from`/`to`: only the segments between those points (a stroke being drawn is painted in parts; -1 = to the end)
+void paintSmoothed(QPainter *p, const PageDocument::Stroke &s, int from = 0, int to = -1);
 // shapes drawn with the pens: line, arrow, double-arrow, rectangle, ellipse, triangle, diamond
 QStringList shapes();
 // the outline of `shape` dragged from a to b, as the points of one stroke; `constrain` (Shift) keeps lines to 15°
@@ -41,7 +42,8 @@ PageDocument::Stroke smoothed(const PageDocument::Stroke &s, qreal step = 1.5);
 // it). Only the end is worked out again, so a long stroke doesn't get slower to draw as it grows
 struct LiveSmoothing {
     PageDocument::Stroke out;
-    int raw = 0; // raw points `out` was made from
+    int raw = 0;    // raw points `out` was made from
+    int stable = 0; // points at the start of `out` that won't change any more while the stroke goes on
 };
 const PageDocument::Stroke &smoothedLive(const PageDocument::Stroke &raw, LiveSmoothing &live);
 // sigma < 0: the app-wide steadiness (Settings → Pens → Steady strokes), 0 = off

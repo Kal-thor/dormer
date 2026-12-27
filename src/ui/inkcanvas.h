@@ -260,6 +260,11 @@ private:
     // a long stroke (colouring in) doesn't get slower to draw as it grows
     const PageDocument::Stroke &liveSmoothed();
     InkStyle::LiveSmoothing m_live;
+    void paintLive(QPainter *p, const QTransform &viewTransform);
+    QImage m_liveLayer;         // the settled start of the stroke being drawn, in view pixels
+    int m_liveLayerUpTo = 0;    // smoothed point it's painted up to (0: empty)
+    QPointF m_liveLayerOffset;  // the view it was painted for
+    qreal m_liveLayerZoom = 1;
     QString m_lastDevice;
     QString m_toolBeforeEraser;
     QElapsedTimer m_penTimer;

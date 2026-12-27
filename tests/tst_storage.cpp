@@ -896,6 +896,52 @@ private Q_SLOTS:
                   sc.pointCount(), sm.pointCount(), minX, maxX);
         }
         InkStyle::setSteadiness(InkStyle::DefaultSteadiness);
+        // round and round (a circle drawn over and over): the settled part painted once into a layer, only the end
+        // every frame (InkCanvas::paintLive), against painting the whole stroke every frame
+        PageDocument::Stroke circle;
+        circle.tool = u"pen"_s;
+        circle.width = 2.5;
+        for (int k = 0; k < 1500; ++k) // 30 samples a lap, 50 laps
+            circle.pts << float(200 + 80 * std::cos(k * 2 * M_PI / 30)) << float(200 + 80 * std::sin(k * 2 * M_PI / 30))
+                       << 0.6f << float(k * 8);
+        for (bool layered : {false, true}) {
+            QImage view(400, 400, QImage::Format_ARGB32_Premultiplied), layer = view;
+            layer.fill(Qt::transparent);
+            int upTo = 0;
+            InkStyle::LiveSmoothing live;
+            QElapsedTimer t;
+            t.start();
+            qint64 last100 = 0;
+            for (int n = 2; n <= circle.pointCount(); ++n) {
+                if (n == circle.pointCount() - 100)
+                    last100 = t.elapsed();
+                PageDocument::Stroke part = circle;
+                part.pts = circle.pts.mid(0, n * 4);
+                const PageDocument::Stroke &s = InkStyle::smoothedLive(part, live);
+                view.fill(Qt::transparent);
+                QPainter p(&view);
+                p.setRenderHint(QPainter::Antialiasing);
+                QRectF end;
+                for (int i = std::max(0, n - 8); i < n; ++i)
+                    end |= QRectF(circle.pts[i * 4], circle.pts[i * 4 + 1], 1, 1);
+                p.setClipRect(end.adjusted(-9, -9, 9, 9));
+                const int settled = live.stable - 1;
+                if (!layered || settled < 1) {
+                    InkStyle::paintSmoothed(&p, s);
+                    continue;
+                }
+                if (upTo < settled) {
+                    QPainter lp(&layer);
+                    lp.setRenderHint(QPainter::Antialiasing);
+                    InkStyle::paintSmoothed(&lp, s, upTo, settled);
+                    upTo = settled;
+                }
+                p.drawImage(0, 0, layer);
+                InkStyle::paintSmoothed(&p, s, upTo);
+            }
+            qInfo("circle, %s: %lld ms in all, the last 100 frames %lld ms", layered ? "layered" : "whole every frame",
+                  t.elapsed(), t.elapsed() - last100);
+        }
     }
 
     // pen gallery inks: pencil and effects in the format, restyling, and how they render
@@ -1119,6 +1165,39 @@ private Q_SLOTS:
                 QVERIFY2(worst < 1.0, qPrintable(QString::number(worst)));
                 for (int i = 1; i < live.out.pointCount(); ++i)
                     QVERIFY(live.out.pts[i * 4 + 3] >= live.out.pts[(i - 1) * 4 + 3]);
+            }
+            // painting a stroke in parts (the settled start once, then the rest) gives the same picture as painting it
+            // whole, for every kind of pen
+            for (const QString &tool : {u"pen"_s, u"pencil"_s, u"brush"_s, u"fountain"_s, u"highlighter"_s}) {
+                PageDocument::Stroke st;
+                st.tool = tool;
+                st.width = tool == u"highlighter"_s ? 12 : 3;
+                st.color = QColor(200, 40, 40);
+                for (int k = 0; k < 120; ++k)
+                    st.pts << float(100 + 60 * std::cos(k * 0.13)) << float(60 + k * 1.2f) << 0.6f << float(k * 8);
+                st.updateBounds();
+                const PageDocument::Stroke sm = InkStyle::smoothed(st);
+                QImage whole(220, 240, QImage::Format_ARGB32_Premultiplied), parts = whole;
+                whole.fill(Qt::transparent);
+                parts.fill(Qt::transparent);
+                {
+                    QPainter p(&whole);
+                    p.setRenderHint(QPainter::Antialiasing);
+                    InkStyle::paintSmoothed(&p, sm);
+                    QPainter q(&parts);
+                    q.setRenderHint(QPainter::Antialiasing);
+                    const int mid = sm.pointCount() / 2;
+                    if (tool == u"highlighter"_s)
+                        q.setCompositionMode(QPainter::CompositionMode_Source);
+                    InkStyle::paintSmoothed(&q, sm, 0, mid);
+                    q.setCompositionMode(QPainter::CompositionMode_SourceOver);
+                    InkStyle::paintSmoothed(&q, sm, mid);
+                }
+                int off = 0;
+                for (int y = 0; y < whole.height(); ++y)
+                    for (int x = 0; x < whole.width(); ++x)
+                        off += std::abs(qAlpha(whole.pixel(x, y)) - qAlpha(parts.pixel(x, y))) > 40;
+                QVERIFY2(off < 30, qPrintable(u"%1: %2 pixels differ"_s.arg(tool).arg(off)));
             }
             // a shape keeps its corners
             zig.shape = u"line"_s;
