@@ -340,7 +340,28 @@ void PenIcon::paintOneNote(QPainter *p)
         polygon({{-3, 24}, {3, 24}, {0, 31}}, ink);
         band(7, 6, 11, ink);
         band(8, 1, 6, ink);
-    } else if (m_kind == u"fountain" || m_kind == u"brush") {
+    } else if (m_kind == u"brush") {
+        // OneNote's brush pen: two stacked ink bands (cap and ferrule), an open tapering barrel and a small
+        // ink drop at the point. No breather hole or slit, so it cannot be mistaken for the fountain pen.
+        QPainterPath drop;
+        drop.moveTo(-3.4, 22.6);
+        drop.quadTo(0, 21.2, 3.4, 22.6);
+        drop.cubicTo(2.6, 25.5, 1.4, 27.6, 0, 29.8);
+        drop.cubicTo(-1.4, 27.6, -2.6, 25.5, -3.4, 22.6);
+        drop.closeSubpath();
+        p->setPen(Qt::NoPen);
+        p->setBrush(ink);
+        p->drawPath(drop);
+        QPainterPath barrel;
+        barrel.moveTo(-5.5, 10.4);
+        barrel.lineTo(-5.5, 14);
+        barrel.cubicTo(-5.5, 21, -2.6, 26.5, 0, 30.5);
+        barrel.cubicTo(2.6, 26.5, 5.5, 21, 5.5, 14);
+        barrel.lineTo(5.5, 10.4);
+        draw(barrel);
+        band(8.5, 1, 5.3, ink);
+        band(6.5, 5.3, 10.4, ink);
+    } else if (m_kind == u"fountain") {
         polygon({{-7, 10}, {7, 10}, {7, 17}, {0, 30}, {-7, 17}}, Qt::NoBrush);
         band(8, 1, 10, ink);
         p->setBrush(edge);
