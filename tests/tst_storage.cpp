@@ -840,6 +840,64 @@ private Q_SLOTS:
         }
     }
 
+    // colouring in: a quick back-and-forth scribble, repainted whole after every move as the live overlay does
+    void inkScribbleBench()
+    {
+        if (qEnvironmentVariableIsEmpty("DORMER_SCRIBBLE_BENCH"))
+            QSKIP("set DORMER_SCRIBBLE_BENCH=1");
+        PageDocument::Stroke sc;
+        sc.tool = u"pen"_s;
+        sc.width = 2.5;
+        for (int k = 0; k < 600; ++k) { // 3 samples per sweep, 120 px wide, drifting down
+            const int ph = k % 6;
+            const float x = ph <= 3 ? ph * 40 : (6 - ph) * 40;
+            sc.pts << x + float(k % 2) * 3 << float(k) * 1.2f << 0.6f << float(k * 8);
+        }
+        // a rounder scribble: a sweep every 2.5 samples, so no single sample turns sharply enough to count as a corner
+        PageDocument::Stroke round = sc;
+        round.pts.clear();
+        for (int k = 0; k < 600; ++k)
+            round.pts << float(60 + 60 * std::sin(k * 2 * M_PI / 5)) << float(k) * 1.2f << 0.6f << float(k * 8);
+        for (qreal sigma : {0.0, 1.5, 3.0}) {
+            InkStyle::setSteadiness(sigma);
+            const PageDocument::Stroke rs = InkStyle::steadied(round);
+            qreal lo = 1e9, hi = -1e9;
+            for (int i = 0; i < rs.pointCount(); ++i) {
+                lo = std::min<qreal>(lo, rs.pts[i * 4]);
+                hi = std::max<qreal>(hi, rs.pts[i * 4]);
+            }
+            qInfo("sigma %.1f: round scribble reaches x %.1f..%.1f (raw %.1f..%.1f)", sigma, lo, hi, 60 - 60 * std::sin(0.4 * M_PI), 60 + 60 * std::sin(0.4 * M_PI));
+        }
+        for (qreal sigma : {0.0, 1.5, 3.0}) {
+            InkStyle::setSteadiness(sigma);
+            QImage img(400, 800, QImage::Format_ARGB32_Premultiplied);
+            QElapsedTimer t;
+            t.start();
+            InkStyle::LiveSmoothing live;
+            for (int n = 2; n <= sc.pointCount(); n += 1) {
+                PageDocument::Stroke part = sc;
+                part.pts = sc.pts.mid(0, n * 4);
+                img.fill(Qt::transparent);
+                QPainter p(&img);
+                p.setRenderHint(QPainter::Antialiasing);
+                QRectF end;
+                for (int i = std::max(0, n - 8); i < n; ++i)
+                    end |= QRectF(sc.pts[i * 4], sc.pts[i * 4 + 1], 1, 1);
+                p.setClipRect(end.adjusted(-9, -9, 9, 9)); // the overlay repaints only the stroke's end
+                InkStyle::paintSmoothed(&p, InkStyle::smoothedLive(part, live));
+            }
+            const PageDocument::Stroke sm = InkStyle::smoothed(sc);
+            qreal maxX = 0, minX = 1e9;
+            for (int i = 100; i < sm.pointCount() - 100; ++i) {
+                maxX = std::max<qreal>(maxX, sm.pts[i * 4]);
+                minX = std::min<qreal>(minX, sm.pts[i * 4]);
+            }
+            qInfo("sigma %.1f: live %lld ms, %d -> %d drawn points, reach x %.1f..%.1f (raw 0..123)", sigma, t.elapsed(),
+                  sc.pointCount(), sm.pointCount(), minX, maxX);
+        }
+        InkStyle::setSteadiness(InkStyle::DefaultSteadiness);
+    }
+
     // pen gallery inks: pencil and effects in the format, restyling, and how they render
     void inkPens()
     {
@@ -1037,6 +1095,31 @@ private Q_SLOTS:
             InkStyle::setSteadiness(3);
             QVERIFY(InkStyle::steadied(flick).pts != InkStyle::steadied(flick, 1.5).pts);
             InkStyle::setSteadiness(InkStyle::DefaultSteadiness);
+            // drawing: the stroke is smoothed again only near its end, and ends up where smoothing it whole puts it
+            {
+                PageDocument::Stroke sc;
+                sc.tool = u"pen"_s;
+                for (int k = 0; k < 300; ++k)
+                    sc.pts << float(60 + 60 * std::sin(k * 0.9) + (k % 3)) << float(k) * 1.5f << 0.6f << float(k * 8);
+                InkStyle::LiveSmoothing live;
+                for (int n = 1; n <= sc.pointCount(); ++n) {
+                    PageDocument::Stroke part = sc;
+                    part.pts = sc.pts.mid(0, n * 4);
+                    InkStyle::smoothedLive(part, live);
+                }
+                const PageDocument::Stroke whole = InkStyle::smoothed(sc);
+                QCOMPARE(live.out.pts.mid(live.out.pts.size() - 4), sc.pts.mid(sc.pts.size() - 4));
+                qreal worst = 0;
+                for (int i = 0; i < live.out.pointCount(); ++i) {
+                    qreal best = 1e9;
+                    for (int j = 0; j < whole.pointCount(); ++j)
+                        best = std::min(best, std::hypot(qreal(live.out.pts[i * 4] - whole.pts[j * 4]), qreal(live.out.pts[i * 4 + 1] - whole.pts[j * 4 + 1])));
+                    worst = std::max(worst, best);
+                }
+                QVERIFY2(worst < 1.0, qPrintable(QString::number(worst)));
+                for (int i = 1; i < live.out.pointCount(); ++i)
+                    QVERIFY(live.out.pts[i * 4 + 3] >= live.out.pts[(i - 1) * 4 + 3]);
+            }
             // a shape keeps its corners
             zig.shape = u"line"_s;
             QCOMPARE(InkStyle::smoothed(zig).pts, zig.pts);

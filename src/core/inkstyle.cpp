@@ -403,8 +403,14 @@ PageDocument::Stroke InkStyle::steadied(const PageDocument::Stroke &s, qreal sig
             y += s.pts[(i + k) * 4 + 1] * wk;
             sum += wk;
         }
-        out.pts[i * 4] = float(x / sum);
-        out.pts[i * 4 + 1] = float(y / sum);
+        // The shake is a few pixels; anything bigger is meant (a quick back-and-forth when colouring in turns over a
+        // couple of samples, which the average would cut short). So a point moves at most `limit` towards the average.
+        QPointF shift(x / sum - s.pts[i * 4], y / sum - s.pts[i * 4 + 1]);
+        const qreal len = std::hypot(shift.x(), shift.y()), limit = 2 * sigma;
+        if (len > limit)
+            shift *= limit / len;
+        out.pts[i * 4] = float(s.pts[i * 4] + shift.x());
+        out.pts[i * 4 + 1] = float(s.pts[i * 4 + 1] + shift.y());
     }
     return out;
 }
@@ -451,6 +457,37 @@ PageDocument::Stroke InkStyle::smoothed(const PageDocument::Stroke &raw, qreal s
     return out;
 }
 
+const PageDocument::Stroke &InkStyle::smoothedLive(const PageDocument::Stroke &raw, LiveSmoothing &live)
+{
+    // Steadying and the curve only reach a few samples, so a point well back from the end is drawn the same however
+    // the stroke goes on. Keep last frame's smoothed stroke up to a raw point well back from the end and smooth again
+    // from there (with some samples before it for context), joining the two by time, which only goes forward. The
+    // join moves on every 16 samples.
+    const int n = raw.pointCount();
+    constexpr int Tail = 32, Step = 16, Context = 20;
+    PageDocument::Stroke &cache = live.out;
+    if (n < 2 * Tail || !raw.shape.isEmpty() || n < live.raw || cache.pointCount() == 0) {
+        cache = smoothed(raw);
+        live.raw = n;
+        return cache;
+    }
+    const int from = (n - Tail) / Step * Step;
+    const float join = raw.pts[from * 4 + 3];
+    int keep = 0;
+    while (keep < cache.pointCount() && cache.pts[keep * 4 + 3] <= join)
+        ++keep;
+    cache.pts.resize(keep * 4);
+    PageDocument::Stroke tail = raw;
+    tail.pts = raw.pts.mid(std::max(0, from - Context) * 4);
+    const PageDocument::Stroke sm = smoothed(tail);
+    for (int i = 0; i < sm.pointCount(); ++i)
+        if (sm.pts[i * 4 + 3] > join)
+            cache.pts.append(sm.pts.mid(i * 4, 4));
+    cache.bounds = raw.bounds;
+    live.raw = n;
+    return cache;
+}
+
 void InkStyle::paintStroke(QPainter *p, const PageDocument::Stroke &raw)
 {
     paintSmoothed(p, smoothed(raw));
@@ -485,10 +522,15 @@ void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s)
     if (textured)
         p->setRenderHint(QPainter::SmoothPixmapTransform, true);
     if (s.tool == u"highlighter") {
-        // one path, so overlapping segments don't darken; translucent so text shows through
+        // one path, so overlapping segments don't darken; translucent so text shows through. Pieces out of sight are
+        // left out (moveTo), so repainting a small part of a long stroke stays cheap.
         QPainterPath path(pt(0));
-        for (int i = 1; i < n; ++i)
-            path.lineTo(pt(i));
+        for (int i = 1; i < n; ++i) {
+            if (shows(pt(i - 1), pt(i), s.width))
+                path.lineTo(pt(i));
+            else
+                path.moveTo(pt(i));
+        }
         if (n == 1)
             path.lineTo(pt(0) + QPointF(0.1, 0));
         QBrush b;

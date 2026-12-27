@@ -8,6 +8,7 @@
 // trails, the eraser ring) is painted on a small overlay item on top.
 #pragma once
 #include "inkshape.h"
+#include "inkstyle.h"
 #include "inktiles.h"
 #include "pagedocument.h"
 #include <QElapsedTimer>
@@ -255,6 +256,10 @@ private:
     bool m_tabletActive = false;
     qint64 m_t0 = 0;
     PageDocument::Stroke m_current;
+    // the stroke being drawn, smoothed: the start is kept from earlier frames and only the end is worked out again, so
+    // a long stroke (colouring in) doesn't get slower to draw as it grows
+    const PageDocument::Stroke &liveSmoothed();
+    InkStyle::LiveSmoothing m_live;
     QString m_lastDevice;
     QString m_toolBeforeEraser;
     QElapsedTimer m_penTimer;

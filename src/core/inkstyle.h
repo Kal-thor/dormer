@@ -37,6 +37,13 @@ PageDocument::Stroke smoothed(const PageDocument::Stroke &s, qreal step = 1.5);
 // the stroke with the shake between input samples evened out: each point moves towards its neighbours (a Gaussian over
 // `sigma` samples, not pixels, so a fast flick is smoothed over a long stretch and slow writing keeps its detail).
 // Ends and sharp corners stay where they are (rendering only)
+// smoothed() for a stroke still being drawn, frame after frame: `live` keeps last frame's result (a new stroke resets
+// it). Only the end is worked out again, so a long stroke doesn't get slower to draw as it grows
+struct LiveSmoothing {
+    PageDocument::Stroke out;
+    int raw = 0; // raw points `out` was made from
+};
+const PageDocument::Stroke &smoothedLive(const PageDocument::Stroke &raw, LiveSmoothing &live);
 // sigma < 0: the app-wide steadiness (Settings → Pens → Steady strokes), 0 = off
 PageDocument::Stroke steadied(const PageDocument::Stroke &s, qreal sigma = -1);
 constexpr qreal DefaultSteadiness = 1.5;

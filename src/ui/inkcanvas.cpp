@@ -184,6 +184,11 @@ void InkCanvas::paintStroke(QPainter *p, const PageDocument::Stroke &s)
     InkStyle::paintStroke(p, s);
 }
 
+const PageDocument::Stroke &InkCanvas::liveSmoothed()
+{
+    return InkStyle::smoothedLive(m_current, m_live);
+}
+
 static constexpr qreal LaserFadeAfter = 450, LaserFadeFor = 650;
 
 void InkCanvas::laserTick()
@@ -256,7 +261,7 @@ void InkCanvas::paintOverlay(QPainter *p)
         p->setTransform(base);
     }
     if (m_active && m_drag == Drag::None && m_current.pointCount() > 0 && m_current.tool != QLatin1String("laser"))
-        paintStroke(p, m_current);
+        InkStyle::paintSmoothed(p, liveSmoothed());
     // laser trails on top of everything
     const qint64 now = m_clock.elapsed();
     for (const LaserTrail &t : std::as_const(m_laser))
@@ -1144,8 +1149,15 @@ void InkCanvas::extend(const QPointF &viewPos, qreal pressure, qint64 time)
         m_holdTimer.start();
     }
     m_current.pts << float(pos.x()) << float(pos.y()) << float(pressure) << float(time - m_t0);
-    // the whole stroke: leaving out jitter (InkStyle::simplified) can settle points anywhere along it
-    updateOverlay();
+    // Only the end of the stroke changes: steadying reaches a few samples back, the curve one more. Repainting the
+    // whole stroke on every move made long strokes (colouring in) lag behind the pointer. Leaving out jitter
+    // (InkStyle::simplified) can nudge earlier points by under a pixel; the finished stroke is drawn exactly.
+    const int back = std::min(n + 1, int(std::ceil(2.5 * InkStyle::steadiness())) + 4);
+    QRectF dirty(pos, QSizeF(0, 0));
+    for (int i = n + 1 - back; i <= n; ++i)
+        dirty |= QRectF(QPointF(m_current.pts[i * 4], m_current.pts[i * 4 + 1]), QSizeF(0, 0));
+    const qreal w = (m_current.width * 2 + 4) * m_zoom;
+    updateOverlay(QRectF(dirty.topLeft() * m_zoom - m_offset, dirty.size() * m_zoom).adjusted(-w, -w, w, w).toAlignedRect());
 }
 
 void InkCanvas::finish()
