@@ -1153,9 +1153,16 @@ void InkCanvas::extend(const QPointF &viewPos, qreal pressure, qint64 time)
     // whole stroke on every move made long strokes (colouring in) lag behind the pointer. Leaving out jitter
     // (InkStyle::simplified) can nudge earlier points by under a pixel; the finished stroke is drawn exactly.
     const int back = std::min(n + 1, int(std::ceil(2.5 * InkStyle::steadiness())) + 4);
-    QRectF dirty(pos, QSizeF(0, 0));
-    for (int i = n + 1 - back; i <= n; ++i)
-        dirty |= QRectF(QPointF(m_current.pts[i * 4], m_current.pts[i * 4 + 1]), QSizeF(0, 0));
+    // min/max by hand: QRectF's |= ignores empty rects, so uniting points left just a box round the newest one and a
+    // quick stroke showed gaps until it was finished
+    qreal x0 = pos.x(), y0 = pos.y(), x1 = x0, y1 = y0;
+    for (int i = std::max(0, n + 1 - back - 1); i <= n; ++i) {
+        x0 = std::min<qreal>(x0, m_current.pts[i * 4]);
+        x1 = std::max<qreal>(x1, m_current.pts[i * 4]);
+        y0 = std::min<qreal>(y0, m_current.pts[i * 4 + 1]);
+        y1 = std::max<qreal>(y1, m_current.pts[i * 4 + 1]);
+    }
+    const QRectF dirty(QPointF(x0, y0), QPointF(x1, y1));
     const qreal w = (m_current.width * 2 + 4) * m_zoom;
     updateOverlay(QRectF(dirty.topLeft() * m_zoom - m_offset, dirty.size() * m_zoom).adjusted(-w, -w, w, w).toAlignedRect());
 }
