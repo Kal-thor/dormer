@@ -336,10 +336,12 @@ void PenIcon::paintOneNote(QPainter *p)
         p->setBrush(ink);
         p->drawEllipse(QPointF(0, 10), 3.5, 3.5);
     } else if (m_kind == u"pencil") {
-        polygon({{-6, 11}, {6, 11}, {5, 21}, {0, 31}, {-5, 21}}, Qt::NoBrush);
-        polygon({{-3, 24}, {3, 24}, {0, 31}}, ink);
-        band(7, 6, 11, ink);
-        band(8, 1, 6, ink);
+        // A single band, straight facets and exposed wood distinguish it from the curved brush.
+        band(6, 1, 7, ink);
+        band(6, 7, 20, Qt::NoBrush);
+        p->drawLine(0, 7, 0, 20);
+        polygon({{-6, 20}, {6, 20}, {3, 25}, {-3, 25}}, QColor(236, 187, 130));
+        polygon({{-3, 25}, {3, 25}, {0, 31}}, ink);
     } else if (m_kind == u"brush") {
         // OneNote's brush pen: two stacked ink bands (cap and ferrule), an open tapering barrel and a small
         // ink drop at the point. No breather hole or slit, so it cannot be mistaken for the fountain pen.
