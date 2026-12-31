@@ -19,12 +19,15 @@ permissions:
 env:
   CRAFT_ROOT: C:\CraftRoot
   LOGS: C:\craft-logs
-  # Craft and its blueprints are pinned to the snapshot a complete KDE binary cache was built from (here: 26.10,
-  # built 2026-10-22 with MSVC 2026), so nothing but Dormer compiles. KDE rebuilds a cache from scratch now and then;
-  # following master meant compiling everything during such a rebuild. To move on, pick the Craft commit that set the
-  # new CacheVersion (etc/CraftCoreSettings.ini) and the blueprints commit from the day its cache build started.
-  CRAFT_REV: 589136918a67217d3fbea266da1be088b37ad8aa
-  BLUEPRINTS_REV: 481865d90c874783219a58a2378bf17810d791e8
+  # Craft and its blueprints are pinned to the state a complete KDE binary cache was built from, so nothing but Dormer
+  # compiles. KDE rebuilds a cache from scratch now and then (26.12 was half empty on 2026-12-30), and following
+  # master then means compiling everything. Pinned: the 26.10 msvc2026 cache in its last refresh (Qt 6.12.0, KF 6.32,
+  # built 2026-11-20..12-07). Core blueprints (muon, sqlite, ...) live in the Craft repo, the rest in
+  # craft-blueprints-kde. To move on, compare the versions in files.kde.org/craft/Qt6/<ver>/windows/cl/msvc2026/
+  # x86_64/RelWithDebInfo/manifest.json with the blueprints, then update all three values.
+  CRAFT_REV: d70ee8766a1c20c83241495f911419f9212ab26a
+  BLUEPRINTS_REV: 78d1b6ab6512d67c516b3a478b7b88b3646bb797
+  CRAFT_CACHE_VERSION: '26.10'
 
 defaults:
   run:
@@ -65,8 +68,8 @@ jobs:
             C:\CraftRoot
             !C:\CraftRoot\build
             !C:\CraftRoot\tmp
-          key: craft-win-${{ env.CRAFT_REV }}-${{ env.BLUEPRINTS_REV }}-${{ hashFiles('src/android/craft-blueprints/**') }}
-          restore-keys: craft-win-${{ env.CRAFT_REV }}-${{ env.BLUEPRINTS_REV }}-
+          key: craft-win-${{ env.CRAFT_CACHE_VERSION }}-${{ env.CRAFT_REV }}-${{ env.BLUEPRINTS_REV }}-${{ hashFiles('src/android/craft-blueprints/**') }}
+          restore-keys: craft-win-${{ env.CRAFT_CACHE_VERSION }}-${{ env.CRAFT_REV }}-${{ env.BLUEPRINTS_REV }}-
 
       - name: Bootstrap Craft
         run: |
@@ -82,12 +85,19 @@ jobs:
             git -C "$mirrors\$($m[0]).git" update-ref refs/heads/master $m[1]
             if ($LASTEXITCODE) { exit 1 }
           }
+          # The pinned Craft names a cache version that may not exist (e.g. "26.11-dev"): commit the chosen one on top.
+          $craftSrc = "$env:RUNNER_TEMP\craft-src"
+          git clone -q "$mirrors\craft.git" $craftSrc
+          if ($LASTEXITCODE) { exit 1 }
+          $core = "$craftSrc\etc\CraftCoreSettings.ini"
+          (Get-Content $core -Raw) -replace '(?m)^CacheVersion = .*$', "CacheVersion = $env:CRAFT_CACHE_VERSION" | Set-Content $core -NoNewline
+          git -C $craftSrc -c user.name=ci -c user.email=ci@localhost commit -qam "CacheVersion $env:CRAFT_CACHE_VERSION"
+          git -C $craftSrc push -q origin HEAD:master
+          if ($LASTEXITCODE) { exit 1 }
+          Select-String -Path $core -Pattern '^CacheVersion'
           git config --global url."file:///$($mirrors -replace '\\', '/')/".insteadOf "https://invent.kde.org/packaging/"
           if (-not (Test-Path "$env:CRAFT_ROOT\craft\craftenv.ps1")) {
             if (Test-Path $env:CRAFT_ROOT) { cmd /c rmdir /s /q $env:CRAFT_ROOT }
-            $craftSrc = "$env:RUNNER_TEMP\craft-src"
-            git clone -q "$mirrors\craft.git" $craftSrc
-            if ($LASTEXITCODE) { exit 1 }
             # --use-defaults still picks MSVC 2022, which misses the binary cache and compiles everything from source.
             $boot = Get-Content "$craftSrc\setup\CraftBootstrap.py" -Raw
             $boot = $boot -replace '\("msvc2022", "cl"\),(\s+returnDefaultWithoutPrompt)', '("msvc2026", "cl"),$1'
@@ -119,7 +129,7 @@ jobs:
             C:\CraftRoot
             !C:\CraftRoot\build
             !C:\CraftRoot\tmp
-          key: craft-win-${{ env.CRAFT_REV }}-${{ env.BLUEPRINTS_REV }}-${{ hashFiles('src/android/craft-blueprints/**') }}
+          key: craft-win-${{ env.CRAFT_CACHE_VERSION }}-${{ env.CRAFT_REV }}-${{ env.BLUEPRINTS_REV }}-${{ hashFiles('src/android/craft-blueprints/**') }}
 
       - name: Build Dormer
         env:
