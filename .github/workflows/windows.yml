@@ -66,15 +66,20 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force $env:LOGS | Out-Null
           Start-Transcript -Path "$env:LOGS\bootstrap.log" -Append | Out-Null
+          # invent.kde.org answers GitHub's runners with 403, so Craft and its blueprints come from the GitHub mirrors
+          # (github.com/KDE/<name>); the binary cache on files.kde.org works.
+          git config --global url."https://github.com/KDE/".insteadOf "https://invent.kde.org/packaging/"
           if (-not (Test-Path "$env:CRAFT_ROOT\craft\craftenv.ps1")) {
             if (Test-Path $env:CRAFT_ROOT) { cmd /c rmdir /s /q $env:CRAFT_ROOT }
-            Invoke-WebRequest -UseBasicParsing https://invent.kde.org/packaging/craft/-/raw/master/setup/CraftBootstrap.py -OutFile "$env:RUNNER_TEMP\CraftBootstrap.py"
+            $craftSrc = "$env:RUNNER_TEMP\craft-src"
+            git clone -q --depth 1 https://github.com/KDE/craft $craftSrc
+            if ($LASTEXITCODE) { exit 1 }
             # --use-defaults still picks MSVC 2022, which misses the binary cache and compiles everything from source.
-            $boot = Get-Content "$env:RUNNER_TEMP\CraftBootstrap.py" -Raw
+            $boot = Get-Content "$craftSrc\setup\CraftBootstrap.py" -Raw
             $boot = $boot -replace '\("msvc2022", "cl"\),(\s+returnDefaultWithoutPrompt)', '("msvc2026", "cl"),$1'
             if ($boot -notmatch '\("msvc2026", "cl"\),\s+returnDefaultWithoutPrompt') { throw 'could not set the MSVC 2026 default in CraftBootstrap.py' }
             Set-Content -Path "$env:RUNNER_TEMP\CraftBootstrap.py" -Value $boot -NoNewline
-            python "$env:RUNNER_TEMP\CraftBootstrap.py" --prefix $env:CRAFT_ROOT --use-defaults 2>&1 | Out-Host
+            python "$env:RUNNER_TEMP\CraftBootstrap.py" --prefix $env:CRAFT_ROOT --use-defaults --localDev $craftSrc 2>&1 | Out-Host
             if ($LASTEXITCODE) { exit 1 }
           }
           # Use the blueprint from this checkout.
