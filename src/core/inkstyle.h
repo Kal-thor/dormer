@@ -27,7 +27,10 @@ qreal pressureWidth(const QString &tool, qreal base, qreal pressure);
 void paintStroke(QPainter *p, const PageDocument::Stroke &s); // draws smoothed(s)
 // draws a stroke that already went through smoothed() (the tile renderer caches the smoothing)
 // `from`/`to`: only the segments between those points (a stroke being drawn is painted in parts; -1 = to the end)
-void paintSmoothed(QPainter *p, const PageDocument::Stroke &s, int from = 0, int to = -1);
+// `mask`: a highlighter painted solid (no translucency), so pieces painted at different times join up without darkening
+// where they cross; show the result with highlighterOpacity()
+void paintSmoothed(QPainter *p, const PageDocument::Stroke &s, int from = 0, int to = -1, bool mask = false);
+qreal highlighterOpacity(const PageDocument::Stroke &s);
 // shapes drawn with the pens: line, arrow, double-arrow, rectangle, ellipse, triangle, diamond
 QStringList shapes();
 // the outline of `shape` dragged from a to b, as the points of one stroke; `constrain` (Shift) keeps lines to 15°

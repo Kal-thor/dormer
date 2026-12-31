@@ -263,6 +263,7 @@ private:
     void paintLive(QPainter *p, const QTransform &viewTransform);
     QImage m_liveLayer;         // the settled start of the stroke being drawn, in view pixels
     int m_liveLayerUpTo = 0;    // smoothed point it's painted up to (0: empty)
+    QImage m_liveScratch;       // highlighter: the layer plus the stroke's end, shown translucent
     QPointF m_liveLayerOffset;  // the view it was painted for
     qreal m_liveLayerZoom = 1;
     QString m_lastDevice;

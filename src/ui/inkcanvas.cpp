@@ -18,6 +18,7 @@
 #include <QSGTransformNode>
 #include <QTouchEvent>
 #include <cmath>
+#include <cstring>
 
 // Paints what changes from frame to frame, above the tiles; InkCanvas::paintOverlay does the work.
 class InkOverlay : public QQuickPaintedItem
@@ -214,16 +215,35 @@ void InkCanvas::paintLive(QPainter *p, const QTransform &viewTransform)
         m_liveLayerOffset = m_offset;
         m_liveLayerZoom = m_zoom;
     }
+    // A highlighter is one translucent path whose laps don't darken where they cross. Its layer holds it solid (mask),
+    // the end is added solid to a copy of the layer each frame, and the two are shown together at its translucency.
+    const bool highlighter = s.tool == QLatin1String("highlighter");
     if (m_liveLayerUpTo < settled) {
         QPainter lp(&m_liveLayer);
         lp.setRenderHint(QPainter::Antialiasing, true);
         lp.translate(-m_offset);
         lp.scale(m_zoom, m_zoom);
-        // a highlighter is one translucent path: laps painted in parts replace each other instead of darkening
-        if (s.tool == QLatin1String("highlighter"))
-            lp.setCompositionMode(QPainter::CompositionMode_Source);
-        InkStyle::paintSmoothed(&lp, s, m_liveLayerUpTo, settled);
+        InkStyle::paintSmoothed(&lp, s, m_liveLayerUpTo, settled, highlighter);
         m_liveLayerUpTo = settled;
+    }
+    if (highlighter) {
+        if (m_liveScratch.size() != m_liveLayer.size())
+            m_liveScratch = QImage(m_liveLayer.size(), m_liveLayer.format());
+        std::memcpy(m_liveScratch.bits(), m_liveLayer.constBits(), size_t(m_liveLayer.sizeInBytes()));
+        m_liveScratch.setDevicePixelRatio(dpr);
+        {
+            QPainter sp(&m_liveScratch);
+            sp.setRenderHint(QPainter::Antialiasing, true);
+            sp.translate(-m_offset);
+            sp.scale(m_zoom, m_zoom);
+            InkStyle::paintSmoothed(&sp, s, m_liveLayerUpTo, -1, true);
+        }
+        p->save();
+        p->setTransform(viewTransform);
+        p->setOpacity(p->opacity() * InkStyle::highlighterOpacity(s));
+        p->drawImage(QPointF(0, 0), m_liveScratch);
+        p->restore();
+        return;
     }
     p->save();
     p->setTransform(viewTransform);
@@ -1219,6 +1239,7 @@ void InkCanvas::finish()
         return;
     m_active = false;
     m_liveLayer = QImage(); // the finished stroke goes to the tiles
+    m_liveScratch = QImage();
     m_liveLayerUpTo = 0;
     if (m_drag != Drag::None) {
         const Drag drag = m_drag;

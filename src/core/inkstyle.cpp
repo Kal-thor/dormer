@@ -495,7 +495,12 @@ void InkStyle::paintStroke(QPainter *p, const PageDocument::Stroke &raw)
     paintSmoothed(p, smoothed(raw));
 }
 
-void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s, int from, int to)
+qreal InkStyle::highlighterOpacity(const PageDocument::Stroke &s)
+{
+    return s.effect == u"rainbow" || isEffect(s.effect) ? 0.45 : 0.38;
+}
+
+void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s, int from, int to, bool mask)
 {
     const int n = s.pointCount();
     if (n == 0)
@@ -555,14 +560,15 @@ void InkStyle::paintSmoothed(QPainter *p, const PageDocument::Stroke &s, int fro
         }
         if (b.style() == Qt::NoBrush) {
             QColor c = s.color;
-            c.setAlphaF(0.38);
+            c.setAlphaF(mask ? 1.0 : highlighterOpacity(s));
             p->setPen(QPen(c, s.width, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin));
             p->setBrush(Qt::NoBrush);
             p->drawPath(path);
             return;
         }
         p->save();
-        p->setOpacity(p->opacity() * 0.45);
+        if (!mask)
+            p->setOpacity(p->opacity() * highlighterOpacity(s));
         p->setPen(QPen(b, s.width, Qt::SolidLine, Qt::FlatCap, Qt::RoundJoin));
         p->setBrush(Qt::NoBrush);
         p->drawPath(path);

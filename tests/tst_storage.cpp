@@ -1174,7 +1174,7 @@ private Q_SLOTS:
                 st.width = tool == u"highlighter"_s ? 12 : 3;
                 st.color = QColor(200, 40, 40);
                 for (int k = 0; k < 120; ++k)
-                    st.pts << float(100 + 60 * std::cos(k * 0.13)) << float(60 + k * 1.2f) << 0.6f << float(k * 8);
+                    st.pts << float(100 + 60 * std::cos(k * 0.13)) << float(60 + 40 * std::sin(k * 0.05) + k * 0.4f) << 0.6f << float(k * 8);
                 st.updateBounds();
                 const PageDocument::Stroke sm = InkStyle::smoothed(st);
                 QImage whole(220, 240, QImage::Format_ARGB32_Premultiplied), parts = whole;
@@ -1187,11 +1187,20 @@ private Q_SLOTS:
                     QPainter q(&parts);
                     q.setRenderHint(QPainter::Antialiasing);
                     const int mid = sm.pointCount() / 2;
-                    if (tool == u"highlighter"_s)
-                        q.setCompositionMode(QPainter::CompositionMode_Source);
-                    InkStyle::paintSmoothed(&q, sm, 0, mid);
-                    q.setCompositionMode(QPainter::CompositionMode_SourceOver);
-                    InkStyle::paintSmoothed(&q, sm, mid);
+                    if (tool == u"highlighter"_s) { // solid in parts, shown translucent (InkCanvas::paintLive)
+                        QImage m(parts.size(), parts.format());
+                        m.fill(Qt::transparent);
+                        QPainter mp(&m);
+                        mp.setRenderHint(QPainter::Antialiasing);
+                        InkStyle::paintSmoothed(&mp, sm, 0, mid, true);
+                        InkStyle::paintSmoothed(&mp, sm, mid, -1, true);
+                        mp.end();
+                        q.setOpacity(InkStyle::highlighterOpacity(sm));
+                        q.drawImage(0, 0, m);
+                    } else {
+                        InkStyle::paintSmoothed(&q, sm, 0, mid);
+                        InkStyle::paintSmoothed(&q, sm, mid);
+                    }
                 }
                 int off = 0;
                 for (int y = 0; y < whole.height(); ++y)
