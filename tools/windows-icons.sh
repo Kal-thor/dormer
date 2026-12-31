@@ -5,7 +5,7 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 mkdir -p data/icons/windows
-for s in 16 20 24 32 40 48 64 96 128 256; do
+for s in 16 24 32 48 64 128 256; do  # the sizes ecm_add_app_icon uses
     rsvg-convert -w "$s" -h "$s" data/icons/io.github.kal_thor.dormer.svg -o "data/icons/windows/$s-dormer.png"
 done
 ls data/icons/windows
