@@ -25,7 +25,7 @@ env:
   # built 2026-11-20..12-07). Core blueprints (muon, sqlite, ...) live in the Craft repo, the rest in
   # craft-blueprints-kde. To move on, compare the versions in files.kde.org/craft/Qt6/<ver>/windows/cl/msvc2026/
   # x86_64/RelWithDebInfo/manifest.json with the blueprints, then update all three values.
-  CRAFT_REV: d70ee8766a1c20c83241495f911419f9212ab26a
+  CRAFT_REV: 7ac2212ee535cff372b10987962dcd6548c2f622
   BLUEPRINTS_REV: 78d1b6ab6512d67c516b3a478b7b88b3646bb797
   CRAFT_CACHE_VERSION: '26.10'
 
