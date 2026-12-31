@@ -75,6 +75,9 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force $env:LOGS | Out-Null
           Start-Transcript -Path "$env:LOGS\bootstrap.log" -Append | Out-Null
+          # The runner image sets ANDROID_SDK_ROOT and ANDROID_NDK; with both, Craft takes this for an Android build
+          # (MinSizeRel, which KDE's Windows cache doesn't have) and compiles everything.
+          Remove-Item Env:ANDROID_SDK_ROOT, Env:ANDROID_NDK, Env:ANDROID_NDK_ROOT, Env:ANDROID_NDK_HOME -ErrorAction SilentlyContinue
           # invent.kde.org answers GitHub's runners with 403. Craft clones itself and its blueprints from there, so those
           # URLs are pointed at local mirrors of the GitHub copies (github.com/KDE/...) whose master is the pinned commit.
           # The binary cache on files.kde.org works.
@@ -111,12 +114,15 @@ jobs:
           $loc = "$env:GITHUB_WORKSPACE\src\android\craft-blueprints"
           $text = (Get-Content $ini -Raw) -replace '(?m)^#?Locations = .*$', "Locations = $loc"
           Set-Content -Path $ini -Value $text -NoNewline
-          Select-String -Path $ini -Pattern '^(Locations|ABI) ='
+          $text = (Get-Content $ini -Raw) -replace '(?m)^BuildType = .*$', 'BuildType = RelWithDebInfo'
+          Set-Content -Path $ini -Value $text -NoNewline
+          Select-String -Path $ini -Pattern '^(Locations|ABI|BuildType) ='
 
       - name: Dependencies (binary cache)
         run: |
           New-Item -ItemType Directory -Force $env:LOGS | Out-Null
           Start-Transcript -Path "$env:LOGS\deps.log" -Append | Out-Null
+          Remove-Item Env:ANDROID_SDK_ROOT, Env:ANDROID_NDK, Env:ANDROID_NDK_ROOT, Env:ANDROID_NDK_HOME -ErrorAction SilentlyContinue
           . "$env:CRAFT_ROOT\craft\craftenv.ps1" | Out-Null
           craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" --install-deps dormer 2>&1 | Out-Host
           if ($LASTEXITCODE) { exit 1 }
@@ -137,6 +143,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force $env:LOGS | Out-Null
           Start-Transcript -Path "$env:LOGS\build.log" -Append | Out-Null
+          Remove-Item Env:ANDROID_SDK_ROOT, Env:ANDROID_NDK, Env:ANDROID_NDK_ROOT, Env:ANDROID_NDK_HOME -ErrorAction SilentlyContinue
           . "$env:CRAFT_ROOT\craft\craftenv.ps1" | Out-Null
           craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" -i dormer 2>&1 | Out-Host
           if ($LASTEXITCODE) { exit 1 }
@@ -145,6 +152,7 @@ jobs:
         run: |
           New-Item -ItemType Directory -Force $env:LOGS | Out-Null
           Start-Transcript -Path "$env:LOGS\package.log" -Append | Out-Null
+          Remove-Item Env:ANDROID_SDK_ROOT, Env:ANDROID_NDK, Env:ANDROID_NDK_ROOT, Env:ANDROID_NDK_HOME -ErrorAction SilentlyContinue
           . "$env:CRAFT_ROOT\craft\craftenv.ps1" | Out-Null
           craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" --package dormer 2>&1 | Out-Host
           if ($LASTEXITCODE) { exit 1 }
@@ -187,6 +195,14 @@ jobs:
         run: |
           $log = Get-ChildItem $env:LOGS -Filter *.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
           if (-not $log) { 'no logs'; exit 0 }
+          # Binary-cache misses (why Craft compiled something), as warnings: up to 3 x 15 lines.
+          $miss = @(Select-String -Path $log.FullName -Pattern 'not found in cache|Could not find .* in https|Handling package: .*action: all' |
+            ForEach-Object { $_.Line.Trim() } | Select-Object -Last 45)
+          for ($i = 0; $i -lt $miss.Count; $i += 15) {
+            $chunk = $miss[$i..([Math]::Min($i + 14, $miss.Count - 1))] | ForEach-Object { if ($_.Length -gt 200) { $_.Substring(0, 200) } else { $_ } }
+            $msg = ($chunk -join "`n") -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
+            Write-Output "::warning title=cache misses $($i + 1)-$($i + $chunk.Count)::$msg"
+          }
           $lines = @(Get-Content $log.FullName | Where-Object { $_.Trim() -and $_ -notmatch '^\*{10}' } | Select-Object -Last 80)
           # Annotations are capped in size and count: 8 chunks of 10 lines, each line cut to 300 characters.
           for ($i = 0; $i -lt $lines.Count; $i += 10) {
