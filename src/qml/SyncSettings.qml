@@ -54,8 +54,13 @@ ColumnLayout {
         }
         if (sync.message)
             return sync.message
-        return sync.lastSync.getTime ? i18n("Last synced %1", Qt.formatDateTime(sync.lastSync, Locale.ShortFormat))
-                                     : i18n("Not synced yet")
+        if (!sync.lastSync.getTime)
+            return i18n("Not synced yet")
+        // locale format, time only for today (Qt.formatDateTime(d, Locale.ShortFormat) read the enum as Qt.ISODate)
+        const d = sync.lastSync
+        const today = d.toDateString() === new Date().toDateString()
+        return i18n("Last synced %1", today ? d.toLocaleTimeString(Qt.locale(), Locale.ShortFormat)
+                                            : d.toLocaleString(Qt.locale(), Locale.ShortFormat))
     }
 
     FormCard.FormHeader { title: i18nc("@title:group", "Sync") }

@@ -2615,7 +2615,7 @@ Kirigami.ApplicationWindow {
                     case SyncController.SignedOut: return cloudSyncCtl.message
                     }
                     return cloudSyncCtl.lastSync.getTime
-                        ? i18n("Synced with Google Drive %1. Click to sync now.", Qt.formatDateTime(cloudSyncCtl.lastSync, Locale.ShortFormat))
+                        ? i18n("Synced with Google Drive %1. Click to sync now.", cloudSyncCtl.lastSync.toLocaleString(Qt.locale(), Locale.ShortFormat))
                         : i18n("Sync now with Google Drive")
                 }
                 onTriggered: cloudSyncCtl.syncNow()

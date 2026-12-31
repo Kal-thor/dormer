@@ -73,8 +73,13 @@ int main(int argc, char *argv[])
     QIcon::setThemeName(QStringLiteral("breeze-internal"));
     QIcon::setFallbackThemeName(QStringLiteral("breeze-internal"));
 #else
-    if (QQuickStyle::name().isEmpty())
+    // KDE's style (qqc2-desktop-style) everywhere unless the user picks one with QT_QUICK_CONTROLS_STYLE. Not
+    // "if QQuickStyle::name() is empty": it returns Qt's default when nothing was chosen (Fusion on Linux, the native
+    // Windows style on Windows), so the check never passed outside Plasma. On Windows that meant native controls
+    // with Windows' own colours (white combos and list rows, accent-green selection) under Breeze Dark.
+    if (qEnvironmentVariableIsEmpty("QT_QUICK_CONTROLS_STYLE"))
         QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
+    QQuickStyle::setFallbackStyle(QStringLiteral("Fusion"));
     QIcon::setFallbackThemeName(QStringLiteral("breeze"));
 #endif
 
