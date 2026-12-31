@@ -2145,7 +2145,12 @@ Kirigami.ApplicationWindow {
                 lib.setGroupIcon(idx, value)
             close()
         }
+        // Sizes from the content explicitly: left to the style, the Dialog's implicitWidth looped through its title
+        // header and the layout (a binding-loop warning at startup).
+        contentWidth: groupIconColumn.implicitWidth
+        contentHeight: groupIconColumn.implicitHeight
         contentItem: ColumnLayout {
+            id: groupIconColumn
             GridLayout {
                 columns: 7
                 Layout.alignment: Qt.AlignHCenter
@@ -2479,6 +2484,8 @@ Kirigami.ApplicationWindow {
         onAccepted: root.renameNode(path, renameField.text)
         QQC2.TextField {
             id: renameField
+            // a fixed width: the field's own implicit width depends on the style (tiny with Windows' native one)
+            implicitWidth: Kirigami.Units.gridUnit * 18
             onAccepted: renameDialog.accept()
         }
     }
@@ -2534,6 +2541,7 @@ Kirigami.ApplicationWindow {
         }
         QQC2.TextField {
             id: sectionName
+            implicitWidth: Kirigami.Units.gridUnit * 18
             placeholderText: sectionDialog.makeGroup ? i18n("Group name") : i18n("Section name")
             onAccepted: sectionDialog.accept()
         }
@@ -2554,6 +2562,7 @@ Kirigami.ApplicationWindow {
         }
         QQC2.TextField {
             id: notebookName
+            implicitWidth: Kirigami.Units.gridUnit * 18
             placeholderText: i18n("Notebook name")
             onAccepted: notebookDialog.accept()
         }

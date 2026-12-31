@@ -15,10 +15,34 @@
 #include <KAboutData>
 #include <KLocalizedQmlContext>
 #include <KLocalizedString>
+#ifdef HAVE_KCOLORSCHEME
+#include <KColorSchemeManager>
+#endif
+#ifdef HAVE_KSTYLEMANAGER
+#include <KStyleManager>
+#endif
+#ifdef HAVE_KICONTHEME
+#include <KIconTheme>
+#endif
 
 int main(int argc, char *argv[])
 {
+#ifdef HAVE_KICONTHEME
+    // Outside Plasma (Windows): Breeze icons from the bundled KF6BreezeIcons library, recoloured for the scheme.
+    KIconTheme::initTheme();
+#endif
     QApplication app(argc, argv);
+#ifdef HAVE_KSTYLEMANAGER
+    // Outside Plasma: the Breeze widget style. qqc2-desktop-style draws controls through it; Qt's Windows 11
+    // style drew native dark combo boxes that ignore the app's colours. A no-op under Plasma.
+    KStyleManager::initStyle();
+#endif
+#ifdef HAVE_KCOLORSCHEME
+    // Outside Plasma: apply Breeze or Breeze Dark to match the system setting, and follow changes to it. Without it,
+    // Windows' dark palette mixed with KColorScheme's built-in Breeze Light for the Header/Button colour sets (half
+    // light, half dark ribbon). A no-op under Plasma, where the platform theme provides the scheme.
+    KColorSchemeManager::instance();
+#endif
     // Dev/test runs use a separate settings profile, so the real session state is never touched:
     // DORMER_PROFILE=<name> gives "dormer-<name>"; DORMER_LIBRARY alone gives "dormer-dev".
     QString org = QStringLiteral("dormer");

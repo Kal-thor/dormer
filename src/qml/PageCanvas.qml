@@ -1604,7 +1604,9 @@ Item {
         onActivated: canvas.document.undo()
     }
     Shortcut {
-        sequences: [StandardKey.Redo, "Ctrl+Y"]
+        // Ctrl+Y too, but only where StandardKey.Redo lacks it: on Windows it's already in there, and a sequence listed
+        // twice makes the shortcut ambiguous, so neither fires (ink redo did nothing on Windows).
+        sequences: Qt.platform.os === "windows" ? [StandardKey.Redo] : [StandardKey.Redo, "Ctrl+Y"]
         enabled: canvas.document.canRedo && !canvas.readOnly && !(formatBar.editing) && !canvas.inTableCell
         onActivated: canvas.document.redo()
     }

@@ -1095,7 +1095,7 @@ QQC2.ToolBar {
             Btn {
                 icon.source: Icons.get("edit-redo"); icon.color: "transparent"
                 text: i18n("Redo")
-                tip: i18n("Redo (Ctrl+Shift+Z)")
+                tip: Qt.platform.os === "windows" ? i18n("Redo (Ctrl+Y)") : i18n("Redo (Ctrl+Shift+Z)")
                 enabled: bar.editing ? bar.edit.canRedo : (bar.document && bar.document.canRedo)
                 onClicked: bar.editing ? bar.edit.redo() : bar.inCell ? bar.tbl.undoStep(true) : bar.document.redo()
             }
@@ -1677,7 +1677,7 @@ QQC2.ToolBar {
                     text: i18n("Redo")
                     menu: QQC2.Menu {
                         QQC2.MenuItem {
-                            text: i18n("Redo (Ctrl+Shift+Z)")
+                            text: Qt.platform.os === "windows" ? i18n("Redo (Ctrl+Y)") : i18n("Redo (Ctrl+Shift+Z)")
                             icon.source: Icons.get("edit-redo"); icon.color: "transparent"
                             enabled: bar.document && bar.document.canRedo
                             onTriggered: bar.redoAny()

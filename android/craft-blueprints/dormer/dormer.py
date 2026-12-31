@@ -31,6 +31,11 @@ class subinfo(info.infoclass):
         else:
             self.runtimeDependencies["kde/frameworks/tier3/qqc2-desktop-style"] = None
             self.runtimeDependencies["kde/frameworks/tier1/breeze-icons"] = None
+            # Look outside Plasma: colour scheme following the system's light/dark mode, Breeze widget style, icons.
+            self.runtimeDependencies["kde/frameworks/tier2/kcolorscheme"] = None
+            self.runtimeDependencies["kde/frameworks/tier3/kconfigwidgets"] = None
+            self.runtimeDependencies["kde/frameworks/tier3/kiconthemes"] = None
+            self.runtimeDependencies["kde/plasma/breeze"] = None
             # Optional features (CMake finds them if present): Google Drive sync, spell check,
             # recording and read-aloud.
             self.runtimeDependencies["libs/qt/qtnetworkauth"] = None
