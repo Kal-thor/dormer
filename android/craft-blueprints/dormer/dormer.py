@@ -1,5 +1,5 @@
 # SPDX-License-Identifier: GPL-3.0-or-later
-# Craft blueprint for Dormer (local; used by tools/android-build.sh).
+# Craft blueprint for Dormer (local; used by tools/android-build.sh and .github/workflows/windows.yml).
 # Build with: craft --options dormer.srcDir=/home/user/dormer dormer && craft --package dormer
 import os
 
@@ -31,6 +31,13 @@ class subinfo(info.infoclass):
         else:
             self.runtimeDependencies["kde/frameworks/tier3/qqc2-desktop-style"] = None
             self.runtimeDependencies["kde/frameworks/tier1/breeze-icons"] = None
+            # Optional features (CMake finds them if present): Google Drive sync, spell check,
+            # recording and read-aloud.
+            self.runtimeDependencies["libs/qt/qtnetworkauth"] = None
+            self.runtimeDependencies["qt-libs/qtkeychain"] = None
+            self.runtimeDependencies["kde/frameworks/tier1/sonnet"] = None
+            self.runtimeDependencies["libs/qt/qtmultimedia"] = None
+            self.runtimeDependencies["libs/qt/qtspeech"] = None
 
 
 class Package(CraftPackageObject.get("kde").pattern):

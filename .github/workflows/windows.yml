@@ -1,0 +1,156 @@
+# Windows build: KDE Craft with MSVC 2026 and KDE's binary cache, so only Dormer itself compiles.
+# Produces the NSIS installer (dormer-*.exe) as a run artifact. Pushes to main also refresh the "dev" pre-release, and
+# v* tags make a release, so the installer can be downloaded without signing in.
+name: Windows
+
+on:
+  push:
+    branches: [main]
+    tags: ['v*']
+  workflow_dispatch:
+
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: write
+
+env:
+  CRAFT_ROOT: C:\CraftRoot
+  LOGS: C:\craft-logs
+
+defaults:
+  run:
+    shell: pwsh
+
+jobs:
+  build:
+    runs-on: windows-2025
+    timeout-minutes: 240
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          path: src
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: '3.13'
+
+      # KDE's Windows cache (files.kde.org/craft/Qt6/<version>/windows/cl/) is built with MSVC 2026; the runner image
+      # may ship another Visual Studio. Install the 2026 Build Tools next to it when they're missing.
+      - name: Visual Studio 2026 Build Tools
+        run: |
+          $vswhere = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
+          $found = & $vswhere -products * -version '[18.0,19.0)' -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
+          if ($found) { "Found: $found"; exit 0 }
+          'Installing the VS 2026 Build Tools (C++ workload)'
+          Invoke-WebRequest -UseBasicParsing https://aka.ms/vs/18/stable/vs_buildtools.exe -OutFile "$env:RUNNER_TEMP\vs_buildtools.exe"
+          $p = Start-Process "$env:RUNNER_TEMP\vs_buildtools.exe" -Wait -PassThru -ArgumentList `
+            '--quiet', '--wait', '--norestart', '--nocache', '--add', 'Microsoft.VisualStudio.Workload.VCTools', '--includeRecommended'
+          if ($p.ExitCode -notin 0, 3010) { throw "vs_buildtools exited with $($p.ExitCode)" }
+          & $vswhere -products * -version '[18.0,19.0)' -property installationPath
+
+      - name: Restore the Craft root
+        id: cache
+        uses: actions/cache/restore@v4
+        with:
+          path: |
+            C:\CraftRoot
+            !C:\CraftRoot\build
+            !C:\CraftRoot\tmp
+          key: craft-win-msvc2026-${{ hashFiles('src/android/craft-blueprints/**') }}
+          restore-keys: craft-win-msvc2026-
+
+      - name: Bootstrap Craft
+        run: |
+          New-Item -ItemType Directory -Force $env:LOGS | Out-Null
+          if (-not (Test-Path "$env:CRAFT_ROOT\craft\craftenv.ps1")) {
+            if (Test-Path $env:CRAFT_ROOT) { cmd /c rmdir /s /q $env:CRAFT_ROOT }
+            Invoke-WebRequest -UseBasicParsing https://invent.kde.org/packaging/craft/-/raw/master/setup/CraftBootstrap.py -OutFile "$env:RUNNER_TEMP\CraftBootstrap.py"
+            # --use-defaults still picks MSVC 2022, which misses the binary cache and compiles everything from source.
+            $boot = Get-Content "$env:RUNNER_TEMP\CraftBootstrap.py" -Raw
+            $boot = $boot -replace '\("msvc2022", "cl"\),(\s+returnDefaultWithoutPrompt)', '("msvc2026", "cl"),$1'
+            if ($boot -notmatch '\("msvc2026", "cl"\),\s+returnDefaultWithoutPrompt') { throw 'could not set the MSVC 2026 default in CraftBootstrap.py' }
+            Set-Content -Path "$env:RUNNER_TEMP\CraftBootstrap.py" -Value $boot -NoNewline
+            python "$env:RUNNER_TEMP\CraftBootstrap.py" --prefix $env:CRAFT_ROOT --use-defaults 2>&1 | Tee-Object "$env:LOGS\bootstrap.log"
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          # Use the blueprint from this checkout.
+          $ini = "$env:CRAFT_ROOT\etc\CraftSettings.ini"
+          $loc = "$env:GITHUB_WORKSPACE\src\android\craft-blueprints"
+          $text = (Get-Content $ini -Raw) -replace '(?m)^#?Locations = .*$', "Locations = $loc"
+          Set-Content -Path $ini -Value $text -NoNewline
+          Select-String -Path $ini -Pattern '^(Locations|ABI) ='
+
+      - name: Dependencies (binary cache)
+        run: |
+          . "$env:CRAFT_ROOT\craft\craftenv.ps1" | Out-Null
+          craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" --install-deps dormer 2>&1 | Tee-Object "$env:LOGS\deps.log"
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Save the Craft root
+        if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
+        uses: actions/cache/save@v4
+        with:
+          path: |
+            C:\CraftRoot
+            !C:\CraftRoot\build
+            !C:\CraftRoot\tmp
+          key: craft-win-msvc2026-${{ hashFiles('src/android/craft-blueprints/**') }}
+
+      - name: Build Dormer
+        env:
+          DORMER_GOOGLE_CLIENT_SECRET: ${{ secrets.DORMER_GOOGLE_CLIENT_SECRET }}
+        run: |
+          . "$env:CRAFT_ROOT\craft\craftenv.ps1" | Out-Null
+          craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" -i dormer 2>&1 | Tee-Object "$env:LOGS\build.log"
+          if ($LASTEXITCODE) { exit 1 }
+
+      - name: Package
+        run: |
+          . "$env:CRAFT_ROOT\craft\craftenv.ps1" | Out-Null
+          craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" --package dormer 2>&1 | Tee-Object "$env:LOGS\package.log"
+          if ($LASTEXITCODE) { exit 1 }
+          $inst = Get-ChildItem "$env:CRAFT_ROOT\tmp\dormer-*.exe" | Sort-Object LastWriteTime | Select-Object -Last 1
+          if (-not $inst) { throw "no installer in $env:CRAFT_ROOT\tmp" }
+          New-Item -ItemType Directory -Force dist | Out-Null
+          $name = "dormer-$((git -C src rev-parse --short HEAD))-windows-x86_64.exe"
+          if ($env:GITHUB_REF -like 'refs/tags/v*') { $name = "dormer-$($env:GITHUB_REF_NAME.TrimStart('v'))-windows-x86_64.exe" }
+          Copy-Item $inst.FullName "dist\$name"
+          Get-ChildItem dist | Format-Table Name, Length
+
+      - uses: actions/upload-artifact@v4
+        with:
+          name: dormer-windows-installer
+          path: dist/*.exe
+          if-no-files-found: error
+
+      - name: Publish the dev pre-release
+        if: github.ref == 'refs/heads/main'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release delete dev --repo $env:GITHUB_REPOSITORY --yes --cleanup-tag 2>$null
+          $notes = "Latest Windows build of main ($env:GITHUB_SHA). Untested development build; it is replaced on every push."
+          gh release create dev (Get-ChildItem dist\*.exe).FullName --repo $env:GITHUB_REPOSITORY --prerelease `
+            --title 'Development build (Windows)' --notes $notes --target $env:GITHUB_SHA
+
+      - name: Publish the release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release view $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY 2>$null
+          if ($LASTEXITCODE) { gh release create $env:GITHUB_REF_NAME --repo $env:GITHUB_REPOSITORY --title "Dormer $env:GITHUB_REF_NAME" --generate-notes }
+          gh release upload $env:GITHUB_REF_NAME (Get-ChildItem dist\*.exe).FullName --repo $env:GITHUB_REPOSITORY --clobber
+
+      # Job logs need a signed-in account; annotations are public, so failures stay readable from the API.
+      - name: Report the failing log
+        if: failure()
+        run: |
+          $log = Get-ChildItem $env:LOGS -Filter *.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
+          if (-not $log) { exit 0 }
+          $lines = Get-Content $log.FullName | Where-Object { $_.Trim() } | Select-Object -Last 60
+          $msg = ($lines -join "`n") -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
+          Write-Output "::error title=$($log.Name) (last 60 lines)::$msg"
