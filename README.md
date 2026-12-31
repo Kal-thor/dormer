@@ -5,7 +5,7 @@ Notebooks hold sections and pages; on a page you click anywhere to type, and mix
 Your notes are plain JSON files in ordinary folders that you own, documented in [docs/FORMAT.md](docs/FORMAT.md),
 so they can be diffed, backed up and synced (Syncthing, Nextcloud, git) like any other files.
 
-**Status: early.** Works on Plasma; the format may still change, and Windows and Android aren't ready yet.
+**Status: early.** Works on Plasma; the format may still change. Windows: untested development builds of `main` are on the [dev pre-release](https://github.com/Kal-thor/dormer/releases/tag/dev). Android isn't ready yet.
 See [docs/ROADMAP.md](docs/ROADMAP.md).
 
 ## Features
