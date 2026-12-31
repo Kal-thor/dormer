@@ -37,10 +37,6 @@ int main(int argc, char *argv[])
     // style drew native dark combo boxes that ignore the app's colours. A no-op under Plasma.
     KStyleManager::initStyle();
 #endif
-#ifdef HAVE_KCOLORSCHEME
-    // Outside Plasma: Breeze or Breeze Dark matching the system setting, following changes (ui/apptheme.cpp).
-    AppTheme::init();
-#endif
     // Dev/test runs use a separate settings profile, so the real session state is never touched:
     // DORMER_PROFILE=<name> gives "dormer-<name>"; DORMER_LIBRARY alone gives "dormer-dev".
     QString org = QStringLiteral("dormer");
@@ -81,6 +77,11 @@ int main(int argc, char *argv[])
         QQuickStyle::setStyle(QStringLiteral("org.kde.desktop"));
     QQuickStyle::setFallbackStyle(QStringLiteral("Fusion"));
     QIcon::setFallbackThemeName(QStringLiteral("breeze"));
+#endif
+#ifdef HAVE_KCOLORSCHEME
+    // Outside Plasma: Breeze or Breeze Dark matching the system setting, following changes (ui/apptheme.cpp).
+    // After the Quick style is chosen, so its debug line reports the style in use.
+    AppTheme::init();
 #endif
 
     IconProvider icons;
