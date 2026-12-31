@@ -123,8 +123,8 @@ jobs:
           New-Item -ItemType Directory -Force $env:LOGS | Out-Null
           Start-Transcript -Path "$env:LOGS\deps.log" -Append | Out-Null
           Remove-Item Env:ANDROID_SDK_ROOT, Env:ANDROID_NDK, Env:ANDROID_NDK_ROOT, Env:ANDROID_NDK_HOME -ErrorAction SilentlyContinue
-          function cls {}  # craftenv.ps1 clears the screen, which fails without a console
-          . "$env:CRAFT_ROOT\craft\craftenv.ps1" | Out-Null
+          # craft.py directly: craftenv.ps1 starts with cls, which fails without a console.
+          function craft { python "$env:CRAFT_ROOT\craft\bin\craft.py" @args }
           craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" --install-deps dormer 2>&1 | Out-Host
           if ($LASTEXITCODE) { exit 1 }
 
@@ -145,8 +145,8 @@ jobs:
           New-Item -ItemType Directory -Force $env:LOGS | Out-Null
           Start-Transcript -Path "$env:LOGS\build.log" -Append | Out-Null
           Remove-Item Env:ANDROID_SDK_ROOT, Env:ANDROID_NDK, Env:ANDROID_NDK_ROOT, Env:ANDROID_NDK_HOME -ErrorAction SilentlyContinue
-          function cls {}  # craftenv.ps1 clears the screen, which fails without a console
-          . "$env:CRAFT_ROOT\craft\craftenv.ps1" | Out-Null
+          # craft.py directly: craftenv.ps1 starts with cls, which fails without a console.
+          function craft { python "$env:CRAFT_ROOT\craft\bin\craft.py" @args }
           craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" -i dormer 2>&1 | Out-Host
           if ($LASTEXITCODE) { exit 1 }
 
@@ -155,8 +155,8 @@ jobs:
           New-Item -ItemType Directory -Force $env:LOGS | Out-Null
           Start-Transcript -Path "$env:LOGS\package.log" -Append | Out-Null
           Remove-Item Env:ANDROID_SDK_ROOT, Env:ANDROID_NDK, Env:ANDROID_NDK_ROOT, Env:ANDROID_NDK_HOME -ErrorAction SilentlyContinue
-          function cls {}  # craftenv.ps1 clears the screen, which fails without a console
-          . "$env:CRAFT_ROOT\craft\craftenv.ps1" | Out-Null
+          # craft.py directly: craftenv.ps1 starts with cls, which fails without a console.
+          function craft { python "$env:CRAFT_ROOT\craft\bin\craft.py" @args }
           craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" --package dormer 2>&1 | Out-Host
           if ($LASTEXITCODE) { exit 1 }
           $inst = Get-ChildItem "$env:CRAFT_ROOT\tmp\dormer-*.exe" | Sort-Object LastWriteTime | Select-Object -Last 1
