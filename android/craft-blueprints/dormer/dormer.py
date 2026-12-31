@@ -2,8 +2,10 @@
 # Craft blueprint for Dormer (local; used by tools/android-build.sh and .github/workflows/windows.yml).
 # Build with: craft --options dormer.srcDir=/home/user/dormer dormer && craft --package dormer
 import os
+import re
 
 import info
+import utils
 from Blueprints.CraftPackageObject import CraftPackageObject
 from CraftCore import CraftCore
 
@@ -43,6 +45,11 @@ class subinfo(info.infoclass):
             self.runtimeDependencies["kde/frameworks/tier1/sonnet"] = None
             self.runtimeDependencies["libs/qt/qtmultimedia"] = None
             self.runtimeDependencies["libs/qt/qtspeech"] = None
+            # File printouts: Qt PDF ships inside qtwebengine. Only Qt6Pdf goes into the package (see createPackage).
+            self.runtimeDependencies["libs/qt/qtwebengine"] = None
+        if CraftCore.compiler.platform.isWindows:
+            # icotool, for ecm_add_app_icon (the icon inside dormer.exe)
+            self.buildDependencies["dev-utils/icoutils"] = None
 
 
 class Package(CraftPackageObject.get("kde").pattern):
@@ -64,4 +71,11 @@ class Package(CraftPackageObject.get("kde").pattern):
     def createPackage(self):
         self.defines["executable"] = r"bin\dormer.exe"
         self.addExecutableFilter(r"(bin|libexec)/(?!(dormer)).*")
+        # Installer and uninstaller icon: the one ecm_add_app_icon built into dormer.exe.
+        ico = os.path.join(self.buildDir(), "src", "dormer.ico")
+        if os.path.isfile(ico):
+            self.defines["icon"] = ico
+        # qtwebengine is only here for Qt PDF: leave the browser engine (~200 MB) out.
+        web = re.compile(r"webengine|webview|webchannel", re.IGNORECASE)
+        self.addBlacklistFilter(lambda fileName, root: utils.regexFileFilter(fileName, root, [web]))
         return super().createPackage()

@@ -188,6 +188,14 @@ install(FILES
     ${CMAKE_SOURCE_DIR}/data/icons/${DORMER_APP_ID}-obsidian-cracked.svg
     DESTINATION ${KDE_INSTALL_FULL_ICONDIR}/hicolor/scalable/apps COMPONENT DormerIcons)
 
+# Windows: the icon embedded in dormer.exe (Explorer, taskbar, Start menu; the installer uses the .ico too).
+# PNGs rendered by tools/windows-icons.sh; ecm_add_app_icon needs icotool (icoutils) and writes dormer.ico here.
+if(WIN32)
+    include(ECMAddAppIcon)
+    file(GLOB _win_icons "${CMAKE_SOURCE_DIR}/data/icons/windows/*-dormer.png")
+    ecm_add_app_icon(dormer ICONS ${_win_icons} OUTFILE_BASENAME dormer)
+endif()
+
 install(TARGETS dormer ${KDE_INSTALL_TARGETS_DEFAULT_ARGS})
 configure_file(${DORMER_APP_ID}.desktop.in ${CMAKE_CURRENT_BINARY_DIR}/${DORMER_APP_ID}.desktop @ONLY)
 install(FILES ${CMAKE_CURRENT_BINARY_DIR}/${DORMER_APP_ID}.desktop DESTINATION ${KDE_INSTALL_APPDIR})
