@@ -1,4 +1,4 @@
-# Windows build: KDE Craft with MSVC 2026 and KDE's binary cache, so only Dormer itself compiles.
+# Windows build: KDE Craft with MSVC 2026 and KDE's binary cache (pinned snapshot, see env below), so only Dormer itself compiles.
 # Produces the NSIS installer (dormer-*.exe) as a run artifact. Pushes to main also refresh the "dev" pre-release, and
 # v* tags make a release, so the installer can be downloaded without signing in.
 name: Windows
@@ -19,6 +19,12 @@ permissions:
 env:
   CRAFT_ROOT: C:\CraftRoot
   LOGS: C:\craft-logs
+  # Craft and its blueprints are pinned to the snapshot a complete KDE binary cache was built from (here: 26.10,
+  # built 2026-10-22 with MSVC 2026), so nothing but Dormer compiles. KDE rebuilds a cache from scratch now and then;
+  # following master meant compiling everything during such a rebuild. To move on, pick the Craft commit that set the
+  # new CacheVersion (etc/CraftCoreSettings.ini) and the blueprints commit from the day its cache build started.
+  CRAFT_REV: 589136918a67217d3fbea266da1be088b37ad8aa
+  BLUEPRINTS_REV: 481865d90c874783219a58a2378bf17810d791e8
 
 defaults:
   run:
@@ -59,20 +65,28 @@ jobs:
             C:\CraftRoot
             !C:\CraftRoot\build
             !C:\CraftRoot\tmp
-          key: craft-win-msvc2026-${{ hashFiles('src/android/craft-blueprints/**') }}
-          restore-keys: craft-win-msvc2026-
+          key: craft-win-${{ env.CRAFT_REV }}-${{ env.BLUEPRINTS_REV }}-${{ hashFiles('src/android/craft-blueprints/**') }}
+          restore-keys: craft-win-${{ env.CRAFT_REV }}-${{ env.BLUEPRINTS_REV }}-
 
       - name: Bootstrap Craft
         run: |
           New-Item -ItemType Directory -Force $env:LOGS | Out-Null
           Start-Transcript -Path "$env:LOGS\bootstrap.log" -Append | Out-Null
-          # invent.kde.org answers GitHub's runners with 403, so Craft and its blueprints come from the GitHub mirrors
-          # (github.com/KDE/<name>); the binary cache on files.kde.org works.
-          git config --global url."https://github.com/KDE/".insteadOf "https://invent.kde.org/packaging/"
+          # invent.kde.org answers GitHub's runners with 403. Craft clones itself and its blueprints from there, so those
+          # URLs are pointed at local mirrors of the GitHub copies (github.com/KDE/...) whose master is the pinned commit.
+          # The binary cache on files.kde.org works.
+          $mirrors = "$env:RUNNER_TEMP\mirrors"
+          foreach ($m in @(@('craft', $env:CRAFT_REV), @('craft-blueprints-kde', $env:BLUEPRINTS_REV))) {
+            git clone -q --bare "https://github.com/KDE/$($m[0])" "$mirrors\$($m[0]).git"
+            if ($LASTEXITCODE) { exit 1 }
+            git -C "$mirrors\$($m[0]).git" update-ref refs/heads/master $m[1]
+            if ($LASTEXITCODE) { exit 1 }
+          }
+          git config --global url."file:///$($mirrors -replace '\\', '/')/".insteadOf "https://invent.kde.org/packaging/"
           if (-not (Test-Path "$env:CRAFT_ROOT\craft\craftenv.ps1")) {
             if (Test-Path $env:CRAFT_ROOT) { cmd /c rmdir /s /q $env:CRAFT_ROOT }
             $craftSrc = "$env:RUNNER_TEMP\craft-src"
-            git clone -q --depth 1 https://github.com/KDE/craft $craftSrc
+            git clone -q "$mirrors\craft.git" $craftSrc
             if ($LASTEXITCODE) { exit 1 }
             # --use-defaults still picks MSVC 2022, which misses the binary cache and compiles everything from source.
             $boot = Get-Content "$craftSrc\setup\CraftBootstrap.py" -Raw
@@ -105,7 +119,7 @@ jobs:
             C:\CraftRoot
             !C:\CraftRoot\build
             !C:\CraftRoot\tmp
-          key: craft-win-msvc2026-${{ hashFiles('src/android/craft-blueprints/**') }}
+          key: craft-win-${{ env.CRAFT_REV }}-${{ env.BLUEPRINTS_REV }}-${{ hashFiles('src/android/craft-blueprints/**') }}
 
       - name: Build Dormer
         env:
