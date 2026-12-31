@@ -16,7 +16,7 @@
 #include <KLocalizedQmlContext>
 #include <KLocalizedString>
 #ifdef HAVE_KCOLORSCHEME
-#include <KColorSchemeManager>
+#include "ui/apptheme.h"
 #endif
 #ifdef HAVE_KSTYLEMANAGER
 #include <KStyleManager>
@@ -38,10 +38,8 @@ int main(int argc, char *argv[])
     KStyleManager::initStyle();
 #endif
 #ifdef HAVE_KCOLORSCHEME
-    // Outside Plasma: apply Breeze or Breeze Dark to match the system setting, and follow changes to it. Without it,
-    // Windows' dark palette mixed with KColorScheme's built-in Breeze Light for the Header/Button colour sets (half
-    // light, half dark ribbon). A no-op under Plasma, where the platform theme provides the scheme.
-    KColorSchemeManager::instance();
+    // Outside Plasma: Breeze or Breeze Dark matching the system setting, following changes (ui/apptheme.cpp).
+    AppTheme::init();
 #endif
     // Dev/test runs use a separate settings profile, so the real session state is never touched:
     // DORMER_PROFILE=<name> gives "dormer-<name>"; DORMER_LIBRARY alone gives "dormer-dev".
