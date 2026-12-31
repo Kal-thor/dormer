@@ -53,7 +53,7 @@ jobs:
 
       - name: Restore the Craft root
         id: cache
-        uses: actions/cache/restore@v4
+        uses: actions/cache/restore@v5
         with:
           path: |
             C:\CraftRoot
@@ -65,6 +65,7 @@ jobs:
       - name: Bootstrap Craft
         run: |
           New-Item -ItemType Directory -Force $env:LOGS | Out-Null
+          Start-Transcript -Path "$env:LOGS\bootstrap.log" -Append | Out-Null
           if (-not (Test-Path "$env:CRAFT_ROOT\craft\craftenv.ps1")) {
             if (Test-Path $env:CRAFT_ROOT) { cmd /c rmdir /s /q $env:CRAFT_ROOT }
             Invoke-WebRequest -UseBasicParsing https://invent.kde.org/packaging/craft/-/raw/master/setup/CraftBootstrap.py -OutFile "$env:RUNNER_TEMP\CraftBootstrap.py"
@@ -73,7 +74,7 @@ jobs:
             $boot = $boot -replace '\("msvc2022", "cl"\),(\s+returnDefaultWithoutPrompt)', '("msvc2026", "cl"),$1'
             if ($boot -notmatch '\("msvc2026", "cl"\),\s+returnDefaultWithoutPrompt') { throw 'could not set the MSVC 2026 default in CraftBootstrap.py' }
             Set-Content -Path "$env:RUNNER_TEMP\CraftBootstrap.py" -Value $boot -NoNewline
-            python "$env:RUNNER_TEMP\CraftBootstrap.py" --prefix $env:CRAFT_ROOT --use-defaults 2>&1 | Tee-Object "$env:LOGS\bootstrap.log"
+            python "$env:RUNNER_TEMP\CraftBootstrap.py" --prefix $env:CRAFT_ROOT --use-defaults 2>&1 | Out-Host
             if ($LASTEXITCODE) { exit 1 }
           }
           # Use the blueprint from this checkout.
@@ -85,13 +86,15 @@ jobs:
 
       - name: Dependencies (binary cache)
         run: |
+          New-Item -ItemType Directory -Force $env:LOGS | Out-Null
+          Start-Transcript -Path "$env:LOGS\deps.log" -Append | Out-Null
           . "$env:CRAFT_ROOT\craft\craftenv.ps1" | Out-Null
-          craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" --install-deps dormer 2>&1 | Tee-Object "$env:LOGS\deps.log"
+          craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" --install-deps dormer 2>&1 | Out-Host
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Save the Craft root
         if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
-        uses: actions/cache/save@v4
+        uses: actions/cache/save@v5
         with:
           path: |
             C:\CraftRoot
@@ -103,14 +106,18 @@ jobs:
         env:
           DORMER_GOOGLE_CLIENT_SECRET: ${{ secrets.DORMER_GOOGLE_CLIENT_SECRET }}
         run: |
+          New-Item -ItemType Directory -Force $env:LOGS | Out-Null
+          Start-Transcript -Path "$env:LOGS\build.log" -Append | Out-Null
           . "$env:CRAFT_ROOT\craft\craftenv.ps1" | Out-Null
-          craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" -i dormer 2>&1 | Tee-Object "$env:LOGS\build.log"
+          craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" -i dormer 2>&1 | Out-Host
           if ($LASTEXITCODE) { exit 1 }
 
       - name: Package
         run: |
+          New-Item -ItemType Directory -Force $env:LOGS | Out-Null
+          Start-Transcript -Path "$env:LOGS\package.log" -Append | Out-Null
           . "$env:CRAFT_ROOT\craft\craftenv.ps1" | Out-Null
-          craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" --package dormer 2>&1 | Tee-Object "$env:LOGS\package.log"
+          craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" --package dormer 2>&1 | Out-Host
           if ($LASTEXITCODE) { exit 1 }
           $inst = Get-ChildItem "$env:CRAFT_ROOT\tmp\dormer-*.exe" | Sort-Object LastWriteTime | Select-Object -Last 1
           if (-not $inst) { throw "no installer in $env:CRAFT_ROOT\tmp" }
@@ -150,7 +157,11 @@ jobs:
         if: failure()
         run: |
           $log = Get-ChildItem $env:LOGS -Filter *.log -ErrorAction SilentlyContinue | Sort-Object LastWriteTime | Select-Object -Last 1
-          if (-not $log) { exit 0 }
-          $lines = Get-Content $log.FullName | Where-Object { $_.Trim() } | Select-Object -Last 60
-          $msg = ($lines -join "`n") -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
-          Write-Output "::error title=$($log.Name) (last 60 lines)::$msg"
+          if (-not $log) { 'no logs'; exit 0 }
+          $lines = @(Get-Content $log.FullName | Where-Object { $_.Trim() -and $_ -notmatch '^\*{10}' } | Select-Object -Last 80)
+          # Annotations are capped in size and count: 8 chunks of 10 lines, each line cut to 300 characters.
+          for ($i = 0; $i -lt $lines.Count; $i += 10) {
+            $chunk = $lines[$i..([Math]::Min($i + 9, $lines.Count - 1))] | ForEach-Object { if ($_.Length -gt 300) { $_.Substring(0, 300) } else { $_ } }
+            $msg = ($chunk -join "`n") -replace '%', '%25' -replace "`r", '' -replace "`n", '%0A'
+            Write-Output "::error title=$($log.Name) lines $($i + 1)-$($i + $chunk.Count) of the last $($lines.Count)::$msg"
+          }
