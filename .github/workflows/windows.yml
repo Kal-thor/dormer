@@ -127,6 +127,9 @@ jobs:
           function craft { python "$env:CRAFT_ROOT\craft\bin\craft.py" @args }
           craft --options "dormer.srcDir=$env:GITHUB_WORKSPACE\src" --install-deps dormer 2>&1 | Out-Host
           if ($LASTEXITCODE) { exit 1 }
+          # The installer builder (craft --package needs it but doesn't pull it in).
+          craft dev-utils/nsis 2>&1 | Out-Host
+          if ($LASTEXITCODE) { exit 1 }
 
       - name: Save the Craft root
         if: steps.cache.outputs.cache-hit != 'true' && github.ref == 'refs/heads/main'
