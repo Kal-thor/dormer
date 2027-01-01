@@ -745,6 +745,9 @@ Item {
                 const bad = box.page.readOnly ? ({}) : finder.misspelledAt(pos)
                 textMenu.misspelled = bad
                 textMenu.suggestions = bad.word ? Spelling.suggest(bad.word, 6) : []
+                // OneNote: the formatting mini toolbar floats above the menu (not on old, read-only versions)
+                if (!box.page.readOnly)
+                    miniBar.show(edit, point.position.x, point.position.y)
                 textMenu.popup()
             }
         }
@@ -765,6 +768,12 @@ Item {
         // Clicking a checklist box ticks it: Qt's text control does this natively (and fires textChanged).
     }
 
+    // (passed through `textBox`: `box: box` would bind the bar's own property to itself)
+    readonly property var textBox: box
+    MiniFormatBar {
+        id: miniBar
+        box: textBox
+    }
     QQC2.Menu {
         id: textMenu
         property string link: ""

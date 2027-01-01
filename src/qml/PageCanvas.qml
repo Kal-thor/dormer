@@ -615,6 +615,19 @@ Item {
     }
     // widest a new picture may start, so it fits in the visible page
     // a new text box where the page was clicked (blank paper, or on a file printout)
+    // the page's right-click ▸ Paste: pictures, ink and tables as Ctrl+V does, text in a new box at the clicked spot
+    function pasteHere(plain) {
+        if (readOnly)
+            return
+        if (!plain && pasteImage())
+            return
+        const id = document.addTextBox(lastClick.x - Kirigami.Units.smallSpacing, lastClick.y - Kirigami.Units.gridUnit * 0.7)
+        const item = boxes.itemAt(document.rowOf(id))
+        if (!item)
+            return
+        item.startEditing()
+        Qt.callLater(() => { if (plain) item.pastePlain(); else item.editor.paste(); item.sync() })
+    }
     function startTextAt(x, y) {
         if (readOnly)
             return
@@ -1810,6 +1823,7 @@ Item {
                 objectName: "pageBlank"
                 anchors.fill: parent
                 cursorShape: Qt.IBeamCursor
+                acceptedButtons: Qt.LeftButton | Qt.RightButton
                 // Type tool (OneNote's "select objects or type text"): a click types, a drag selects ink and boxes
                 property point pressAt
                 property bool banding: false
@@ -1818,9 +1832,12 @@ Item {
                     canvas.lastClick = Qt.point(mouse.x, mouse.y)
                     pressAt = Qt.point(mouse.x, mouse.y)
                     banding = false
+                    // right-click on the page itself: paste / insert here, select all…
+                    if (mouse.button === Qt.RightButton)
+                        blankMenu.popup()
                 }
                 onPositionChanged: (mouse) => {
-                    if (!pressed || canvas.tool !== "none" || canvas.readOnly)
+                    if (!pressed || !(mouse.buttons & Qt.LeftButton) || canvas.tool !== "none" || canvas.readOnly)
                         return
                     if (!banding && Math.hypot(mouse.x - pressAt.x, mouse.y - pressAt.y) * canvas.zoom < Qt.styleHints.startDragDistance)
                         return
@@ -1829,14 +1846,14 @@ Item {
                                           Math.abs(mouse.x - pressAt.x), Math.abs(mouse.y - pressAt.y)), false)
                 }
                 onReleased: (mouse) => {
-                    if (!banding)
+                    if (!banding || mouse.button !== Qt.LeftButton)
                         return
                     ink.boxSelect(Qt.rect(Math.min(pressAt.x, mouse.x), Math.min(pressAt.y, mouse.y),
                                           Math.abs(mouse.x - pressAt.x), Math.abs(mouse.y - pressAt.y)), true)
                     canvas.forceActiveFocus() // Delete, arrows, Ctrl+C act on the selection
                 }
                 onClicked: (mouse) => {
-                    if (!banding)
+                    if (!banding && mouse.button === Qt.LeftButton)
                         canvas.startTextAt(mouse.x, mouse.y)
                 }
             }
@@ -2082,6 +2099,56 @@ Item {
             flick.contentY = Math.max(0, Math.min(flick.contentHeight - flick.height, flick.contentY + dy))
         }
 
+        // the page's own right-click menu (blank space): things that go at the clicked spot
+        QQC2.Menu {
+            id: blankMenu
+            property bool hasText: false
+            property bool hasOther: false
+            onAboutToShow: {
+                hasText = TextFormatter.clipboardHasText()
+                hasOther = ink.canPaste() || canvas.document.clipboardHasImage() || canvas.document.clipboardGrid(false).length > 0
+            }
+            QQC2.MenuItem {
+                text: i18n("Paste   (Ctrl+V)"); icon.source: Icons.get("edit-paste"); icon.color: "transparent"
+                enabled: !canvas.readOnly && (blankMenu.hasText || blankMenu.hasOther)
+                onTriggered: canvas.pasteHere(false)
+            }
+            QQC2.MenuItem {
+                text: i18n("Paste as Plain Text"); icon.source: Icons.get("edit-paste-style"); icon.color: "transparent"
+                enabled: !canvas.readOnly && blankMenu.hasText && !blankMenu.hasOther
+                onTriggered: canvas.pasteHere(true)
+            }
+            QQC2.MenuSeparator {}
+            QQC2.MenuItem {
+                text: i18n("Type Here"); icon.source: Icons.get("edit-select-text"); icon.color: "transparent"
+                enabled: !canvas.readOnly
+                onTriggered: canvas.startTextAt(canvas.lastClick.x, canvas.lastClick.y)
+            }
+            QQC2.Menu {
+                title: i18n("Insert")
+                enabled: !canvas.readOnly
+                QQC2.MenuItem { text: i18n("Picture…"); icon.source: Icons.get("insert-image"); icon.color: "transparent"; onTriggered: imageDialog.open() }
+                QQC2.MenuItem { text: i18n("Table (3 × 2)"); icon.source: Icons.get("insert-table"); icon.color: "transparent"; onTriggered: canvas.insertTable(2, 3) }
+                QQC2.MenuItem { text: i18n("Screen Clipping"); icon.source: Icons.get("screen-clipping"); icon.color: "transparent"; enabled: Platform.screenClipAvailable(); onTriggered: canvas.screenClip() }
+                QQC2.MenuItem { text: i18n("File Printout…"); icon.source: Icons.get("document-print-preview"); icon.color: "transparent"; onTriggered: printoutDialog.open() }
+                QQC2.MenuItem { text: i18n("File Attachment…"); icon.source: Icons.get("mail-attachment"); icon.color: "transparent"; onTriggered: attachDialog.open() }
+            }
+            QQC2.MenuItem {
+                text: i18n("Select All"); icon.source: Icons.get("edit-select-all"); icon.color: "transparent"
+                onTriggered: { canvas.pickTool("lasso"); ink.selectAll(); canvas.forceActiveFocus() }
+            }
+            QQC2.MenuItem {
+                text: i18n("Page Lines and Colour…"); icon.source: Icons.get("format-background"); icon.color: "transparent"
+                enabled: !canvas.readOnly
+                onTriggered: Qt.callLater(() => pageMenu.popup())
+            }
+            QQC2.MenuSeparator {}
+            QQC2.MenuItem {
+                text: i18n("Copy Link to Page"); icon.source: Icons.get("insert-link"); icon.color: "transparent"
+                enabled: !!canvas.app
+                onTriggered: canvas.app.copyItemLink(canvas.document.path)
+            }
+        }
         QQC2.Menu {
             id: inkMenu
             QQC2.MenuItem { text: i18n("Cut"); icon.source: Icons.get("edit-cut"); icon.color: "transparent"; onTriggered: ink.cutSelection() }

@@ -53,6 +53,7 @@ qt_add_qml_module(dormer
         qml/Sidebar.qml
         qml/PageCanvas.qml
         qml/TextBox.qml
+        qml/MiniFormatBar.qml
         qml/ImageBox.qml
         qml/TableBox.qml
         qml/TablePicker.qml

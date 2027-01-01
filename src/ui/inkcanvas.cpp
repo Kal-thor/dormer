@@ -1389,8 +1389,11 @@ void InkCanvas::mousePressEvent(QMouseEvent *e)
             }
             setSelection(id.isEmpty() ? QStringList() : QStringList{id}, obj.isEmpty() ? QStringList() : QStringList{obj});
         }
-        if (hasSelection())
-            Q_EMIT contextMenuRequested(e->position());
+        if (!hasSelection()) {
+            e->ignore(); // nothing there: the page's own menu
+            return;
+        }
+        Q_EMIT contextMenuRequested(e->position());
         e->accept();
         return;
     }
