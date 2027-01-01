@@ -32,6 +32,10 @@ class Library : public QAbstractItemModel
     // Page templates: the built-in presets, then the user's own (<library>/_templates/), by name:
     // [{id, name, description, builtin}].
     Q_PROPERTY(QVariantList templates READ templates NOTIFY templatesChanged)
+    // notebooks closed on this device (ids): left out of the tree; their files stay where they are
+    Q_PROPERTY(QStringList closedNotebooks READ closedNotebooks WRITE setClosedNotebooks NOTIFY closedNotebooksChanged)
+    // the closed notebooks found in the library folder: [{id, name, path, color}]
+    Q_PROPERTY(QVariantList closedList READ closedList NOTIFY closedNotebooksChanged)
 public:
     // Group: a section group, a folder of sections (and further groups) inside a notebook.
     // Files: only in the trash, the unused pictures and files that Tidy Notebook put there.
@@ -122,6 +126,14 @@ public:
     // Works across groups and notebooks (pictures and page history come along). Returns the new path ("" on failure).
     enum Where { Before = 0, After = 1, Into = 2 };
     Q_ENUM(Where)
+    // A copy of a page (and its subpages) in `sectionPath`, with new ids, placed before `beforePath` (empty: at the
+    // end). Pictures and ink come along. Returns the copy's path, or empty on failure.
+    Q_INVOKABLE QString copyPage(const QString &pagePath, const QString &sectionPath, const QString &beforePath);
+    // For Properties: {name, kind, path, sections, groups, pages, bytes, created, modified}
+    Q_INVOKABLE QVariantMap nodeInfo(const QString &path) const;
+    QStringList closedNotebooks() const { return m_closed; }
+    void setClosedNotebooks(const QStringList &ids);
+    QVariantList closedList() const;
     Q_INVOKABLE QString moveContainerItem(const QString &path, const QString &refPath, int where);
     // Can `path` be dropped there? (for drop highlighting)
     Q_INVOKABLE bool canMoveContainerItem(const QString &path, const QString &refPath, int where) const;
@@ -219,6 +231,7 @@ public:
 
 Q_SIGNALS:
     void rootPathChanged();
+    void closedNotebooksChanged();
     void tagDefinitionsChanged();
     void pensChanged();
     void errorOccurred(const QString &message);
@@ -287,6 +300,7 @@ private:
 
     std::unique_ptr<Node> m_root;
     QString m_rootPath;
+    QStringList m_closed; // closed notebook ids (per device, set from the app's settings)
     QFileSystemWatcher m_watcher;
     QTimer m_rescanTimer;
     bool m_watching = true;

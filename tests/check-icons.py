@@ -8,7 +8,7 @@ from xml.etree import ElementTree as ET
 root = Path(__file__).resolve().parents[1]
 qml = '\n'.join(p.read_text() for p in (root / 'src/qml').glob('*.qml'))
 needed = set(re.findall(r'(?:icon.name: |Icons.get\(|icon: |iconName: |noneIcon: |collapseIcon: )"([a-z-]+)"', qml))
-needed.update('page-search page-expand page-contract folder-notes notebook-classic notebook-spiral view-pim-notes note folder folder-open arrow-down arrow-up arrow-right edit-none system-run folder-pictures text-x-generic document-open-remote'.split())
+needed.update('page-search page-expand page-contract folder-notes notebook-classic notebook-spiral view-pim-notes note folder folder-open arrow-down arrow-up arrow-right edit-none system-run folder-pictures text-x-generic document-open-remote dialog-ok dialog-close document-sync'.split())
 assert len(needed) > 75
 for family in ('chisel', 'ink', 'block', 'onenote'):
     for mode in ('light', 'dark'):

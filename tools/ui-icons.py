@@ -226,6 +226,10 @@ PATHS = {
     'new-docked-window': 'M2 4H22V20H2ZM15 4V20|M8.5 8V16M4.5 12H12.5',
     'new-window': 'M2 4H22V20H2ZM2 8H22|M12 10.5V17.5M8.5 14H15.5',
     'quick-note': 'M3 3H21V21H9L3 15Z M3 15H9V21|M11 15L12 12L18.5 5.5L20.5 7.5L14 14Z',
+    # notebook right-click menu
+    'sync-status': 'M21 12A9 9 0 1 1 3 12A9 9 0 1 1 21 12|M7.5 11L10 8.5H16.5M16.5 13L14 15.5H7.5',
+    'document-properties': 'M5 2H15L20 7V22H5Z M15 2V7H20|M8 12H17M8 16H17M8 19.5H13',
+    'notebook-close': 'M3 2H15V21H3Z M6 6H12V9H6Z|M16 15L22 21M22 15L16 21',
 }
 
 for align, short in [('left', 'M3 10H15'), ('right', 'M9 10H21'), ('center', 'M6 10H18')]:

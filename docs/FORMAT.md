@@ -11,6 +11,8 @@ that can be rebuilt at any time.
   library.json                      notebook order: {"format": "dormer-library/1", "notebooks": [ids], "tags": [{emoji, label}],
                                     "pens": [{id, type, color, effect, width, nib?}]}  (the Draw ribbon's pens; absent = defaults)
                                     unlisted notebooks follow, by name; "tags" absent = the built-in tag set
+                                    Notebooks closed on a device (right-click ▸ Close This Notebook) stay in the folder and
+                                    keep their place in "notebooks"; which ones are closed is a per-device app setting.
   Work/                             a notebook is a folder with notebook.json
     notebook.json
     _assets/                        pictures and other attachments, content-addressed: <first 20 hex of sha256>.<ext>

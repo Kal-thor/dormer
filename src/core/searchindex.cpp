@@ -9,6 +9,7 @@
 #include <QCryptographicHash>
 #include <QDir>
 #include <QDirIterator>
+#include <algorithm>
 #include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonObject>
@@ -240,6 +241,34 @@ QVariantList SearchIndex::search(const QString &query, const QString &scope, int
             {u"snippet"_s, snippet.contains(HitOpen) ? rich(snippet) : QString()},
         };
     }
+    return visible(out);
+}
+
+void SearchIndex::setExcludedPaths(const QStringList &paths)
+{
+    QStringList clean;
+    for (const QString &p : paths)
+        if (!p.isEmpty())
+            clean << QDir::cleanPath(p);
+    if (clean == m_excluded)
+        return;
+    m_excluded = clean;
+    Q_EMIT excludedPathsChanged();
+    Q_EMIT indexChanged(); // lists showing results refresh
+}
+
+QVariantList SearchIndex::visible(const QVariantList &rows) const
+{
+    if (m_excluded.isEmpty())
+        return rows;
+    QVariantList out;
+    for (const QVariant &r : rows) {
+        const QString path = r.toMap().value(u"path"_s).toString();
+        const bool hidden = std::any_of(m_excluded.cbegin(), m_excluded.cend(),
+                                        [&](const QString &e) { return path.startsWith(e + u'/'); });
+        if (!hidden)
+            out << r;
+    }
     return out;
 }
 
@@ -280,7 +309,7 @@ QVariantList SearchIndex::backlinks(const QString &pageId)
         out << QVariantMap{{u"path"_s, q.value(0)}, {u"objectId"_s, q.value(1)}, {u"text"_s, q.value(2)},
                            {u"hash"_s, q.value(3)}, {u"title"_s, q.value(4)}, {u"notebook"_s, q.value(5)},
                            {u"section"_s, q.value(6)}};
-    return out;
+    return visible(out);
 }
 
 QVariantList SearchIndex::unlinkedMentions(const QString &pagePath, const QString &title, int limit)
@@ -328,7 +357,7 @@ QVariantList SearchIndex::unlinkedMentions(const QString &pagePath, const QStrin
                                {u"title"_s, q.value(1)}, {u"notebook"_s, q.value(2)}, {u"section"_s, q.value(3)}};
         }
     }
-    return out;
+    return visible(out);
 }
 
 QVariantList SearchIndex::pageTags(const QJsonObject &page)
@@ -361,7 +390,7 @@ QVariantList SearchIndex::tagged(const QString &scope, bool openOnly)
         out << QVariantMap{{u"path"_s, q.value(0)}, {u"tag"_s, q.value(1)}, {u"done"_s, q.value(2).toInt() != 0},
                            {u"text"_s, q.value(3)}, {u"objectId"_s, q.value(4)}, {u"title"_s, q.value(5)},
                            {u"notebook"_s, q.value(6)}, {u"section"_s, q.value(7)}};
-    return out;
+    return visible(out);
 }
 
 QString SearchIndex::pageText(const QJsonObject &page)

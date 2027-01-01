@@ -163,6 +163,8 @@ Kirigami.ApplicationWindow {
         property string panesExpanded: "[]"
         // pages whose subpages are folded away in the page lists (page ids)
         property string collapsedPages: "[]"
+        // notebooks closed on this device (ids, JSON); their files stay in the library folder
+        property string closedNotebooks: "[]"
         // default page look (a page can override it; stored in the page file)
         property string pagePattern: "plain"
         property real pageSpacing: 28
@@ -391,6 +393,7 @@ Kirigami.ApplicationWindow {
 
     Library {
         id: lib
+        closedNotebooks: root.closedNotebookIds
         onErrorOccurred: (message) => root.showPassiveNotification(message)
         // anything restructured (moves, trash, restore, sync changes on reload): catch up the index
         onModelReset: searchIndex.refresh()
@@ -464,6 +467,7 @@ Kirigami.ApplicationWindow {
     SearchIndex {
         id: searchIndex
         rootPath: lib.rootPath
+        excludedPaths: lib.closedList.map(n => n.path)
     }
 
     SearchPopup {
@@ -861,7 +865,8 @@ Kirigami.ApplicationWindow {
         return false
     }
     function toggleHistory() { history.open ? history.close() : history.show() }
-    function openTrash() { trashDialog.open() }
+    // notebook: only what was deleted from that notebook (the notebook's right-click ▸ Notebook Recycle Bin)
+    function openTrash(notebook) { trashDialog.notebook = notebook || ""; trashDialog.open() }
     function newSection() { sectionDialog.open() }
     function openSearch(term) { searchPopup.start(term === undefined ? canvas.findTerm : term) }
     function openSettings() { root.pageStack.layers.push(Qt.createComponent("Dormer", "SettingsPage"), { app: root }) }
@@ -1530,7 +1535,115 @@ Kirigami.ApplicationWindow {
         nodeMenu.kind = lib.kindAt(idx)
         nodeMenu.nodeId = lib.idAt(idx)
         nodeMenu.hasSubpages = nodeMenu.kind === Library.Page && lib.rowCount(idx) > 0
+        nodeMenu.row = idx.row
+        nodeMenu.siblings = lib.rowCount(lib.parent(idx))
         nodeMenu.popup()
+    }
+
+    // Move Up / Down (Left / Right for section tabs) from the right-click menu, for every kind
+    function moveNodeBy(path, delta) {
+        const idx = lib.indexForPath(path)
+        if (lib.kindAt(idx) === Library.Page)
+            movePage(path, delta)
+        else
+            restructure(() => { lib.moveNode(idx, idx.row + delta) })
+    }
+
+    // ---- page Cut / Copy / Paste (inside Dormer; by id, since moves change paths) ----
+    property var pageClip: ({})
+    function clipPage(path, cut) {
+        const idx = lib.indexForPath(path)
+        pageClip = { id: lib.idAt(idx), name: lib.nameAt(idx), cut: cut }
+        showPassiveNotification(cut ? i18n("“%1” cut. Right-click a page or section and choose Paste to move it there.", pageClip.name)
+                                    : i18n("“%1” copied. Right-click a page or section and choose Paste.", pageClip.name))
+    }
+    // the page that follows `path` at its level or above (its subpages stay with it); "" = the end of the section
+    function pageAfter(path) {
+        let idx = lib.indexForPath(path)
+        while (idx.valid && lib.kindAt(idx) === Library.Page) {
+            const parent = lib.parent(idx)
+            if (idx.row + 1 < lib.rowCount(parent))
+                return lib.pathAt(lib.index(idx.row + 1, 0, parent))
+            idx = parent
+        }
+        return ""
+    }
+    function pastePage(targetPath) {
+        const src = lib.pathForId(pageClip.id || "")
+        if (src.length === 0) {
+            showPassiveNotification(i18n("The page to paste is gone."))
+            pageClip = ({})
+            return
+        }
+        const target = lib.indexForPath(targetPath)
+        const onPage = lib.kindAt(target) === Library.Page
+        const section = onPage ? lib.pathAt(lib.sectionOf(target)) : targetPath
+        let before = onPage ? pageAfter(targetPath) : ""
+        if (before === src)
+            before = pageAfter(src)
+        if (pageClip.cut) {
+            if (onPage && (targetPath === src || lib.pathForId(pageClip.id) === targetPath))
+                return
+            const id = pageClip.id
+            restructure(() => {
+                const sameSection = lib.pathAt(lib.sectionOf(lib.indexForPath(src))) === section
+                if (sameSection)
+                    ensureManual(src)
+                const moved = lib.movePage(src, section, before)
+                if (sameSection && before.length === 0 && moved.length > 0)
+                    lib.placePageBefore(moved, "")
+            })
+            pageClip = ({})
+            open(lib.indexForPath(lib.pathForId(id)))
+        } else {
+            copyPageTo(src, section, before)
+        }
+    }
+    function copyPageTo(src, section, before) {
+        let made = ""
+        restructure(() => { made = lib.copyPage(src, section, before) })
+        if (made.length > 0) {
+            open(lib.indexForPath(made))
+            showPassiveNotification(i18n("Copied to %1", lib.nameAt(lib.indexForPath(section))))
+        }
+    }
+    // page right-click ▸ New Page: a new page right below this one, at the same level
+    function newPageAfter(path) {
+        const idx = lib.indexForPath(path)
+        const before = pageAfter(path)
+        pageDoc.save()
+        const made = lib.createPage(lib.parent(idx), "")
+        if (!made.valid)
+            return
+        const newPath = lib.pathAt(made)
+        if (before.length > 0 && lib.kindAt(lib.parent(lib.indexForPath(before))) === lib.kindAt(lib.parent(lib.indexForPath(newPath)))
+                && lib.pathAt(lib.parent(lib.indexForPath(before))) === lib.pathAt(lib.parent(lib.indexForPath(newPath))))
+            lib.placePageBefore(newPath, before)
+        open(lib.indexForPath(newPath))
+        canvas.focusTitle()
+    }
+
+    // ---- closing notebooks (this device only; files stay, search leaves them out) ----
+    readonly property var closedNotebookIds: { try { return JSON.parse(settings.closedNotebooks) } catch (e) { return [] } }
+    function closeNotebook(path) {
+        const idx = lib.indexForPath(path)
+        if (lib.rowCount() <= 1) {
+            showPassiveNotification(i18n("This is the only open notebook. Open or create another one first."))
+            return
+        }
+        const name = lib.nameAt(idx)
+        const id = lib.idAt(idx)
+        const wasOpen = root.currentPath === path || root.currentPath.startsWith(path + "/")
+        restructure(() => { settings.closedNotebooks = JSON.stringify(closedNotebookIds.concat([id])) })
+        if (wasOpen || !lib.indexForPath(root.currentPath).valid)
+            open(lib.firstIndex())
+        showPassiveNotification(i18n("“%1” closed. Its files stay where they are; reopen it from ⋮ ▸ Open Closed Notebook.", name), "long")
+    }
+    function reopenNotebook(id) {
+        settings.closedNotebooks = JSON.stringify(closedNotebookIds.filter(i => i !== id))
+        const back = lib.pathForId(id)
+        if (back.length > 0)
+            open(lib.indexForPath(back))
     }
 
     function askRename(path) {
@@ -2185,6 +2298,21 @@ Kirigami.ApplicationWindow {
         }
     }
 
+    // Right-click menu for anything in the library, laid out like OneNote's for each kind. KindItem / KindSep
+    // show only for the listed kinds (and `shown`); hidden ones take no room.
+    component KindItem: QQC2.MenuItem {
+        property var kinds: []
+        property bool shown: true
+        visible: shown && kinds.indexOf(nodeMenu.kind) >= 0
+        height: visible ? implicitHeight : 0
+        icon.color: "transparent"
+    }
+    component KindSep: QQC2.MenuSeparator {
+        property var kinds: []
+        property bool shown: true
+        visible: shown && kinds.indexOf(nodeMenu.kind) >= 0
+        height: visible ? implicitHeight : 0
+    }
     QQC2.Menu {
         id: nodeMenu
         property string path: ""
@@ -2196,36 +2324,34 @@ Kirigami.ApplicationWindow {
         readonly property bool syncShown: kind === Library.Notebook && cloudSyncCtl.available
         property string nodeId: ""
         property bool hasSubpages: false
+        property int row: 0
+        property int siblings: 0
         readonly property bool folded: root.collapsedPageIds.indexOf(nodeId) >= 0
-        QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Page
-            height: visible ? implicitHeight : 0
-            text: i18nc("@action:inmenu", "New Subpage")
-            icon.source: Icons.get("format-indent-more"); icon.color: "transparent"
-            onTriggered: { root.open(lib.indexForPath(nodeMenu.path)); root.newPage(true) }
+        readonly property var pg: [Library.Page]
+        readonly property var nb: [Library.Notebook]
+        readonly property var sec: [Library.Section]
+        readonly property var grp: [Library.Group]
+        readonly property var all: [Library.Notebook, Library.Section, Library.Group, Library.Page]
+
+        // ---- notebook: sync ----
+        KindItem {
+            kinds: nodeMenu.nb
+            shown: nodeMenu.syncShown && cloudSyncCtl.account !== "" && nodeMenu.synced
+            enabled: cloudSyncCtl.enabled && cloudSyncCtl.state !== SyncController.Syncing
+            text: i18nc("@action:inmenu", "Sync This Notebook Now   (Shift+F9)")
+            icon.source: Icons.get("document-sync")
+            onTriggered: cloudSyncCtl.syncNow()
         }
-        QQC2.MenuItem {
-            text: i18nc("@action:inmenu", "Rename…")
-            icon.source: Icons.get("edit-rename"); icon.color: "transparent"
-            onTriggered: root.askRename(nodeMenu.path)
-        }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Notebook
-            height: visible ? implicitHeight : 0
-            text: i18nc("@action:inmenu", "Notebook Icon and Color…")
-            icon.source: Icons.get("color-picker"); icon.color: "transparent"
-            onTriggered: bookColors.pick(nodeMenu.path)
-        }
-        QQC2.MenuItem {
-            visible: nodeMenu.syncShown
-            height: visible ? implicitHeight : 0
+        KindItem {
+            kinds: nodeMenu.nb
+            shown: nodeMenu.syncShown
             text: cloudSyncCtl.account === "" ? i18nc("@action:inmenu", "Sync with Google Drive…")
                 : nodeMenu.synced ? i18nc("@action:inmenu", "Stop Syncing with Google Drive")
                 : i18nc("@action:inmenu", "Sync with Google Drive")
-            icon.source: Icons.get("folder-sync"); icon.color: "transparent"
+            icon.source: Icons.get("folder-sync")
             onTriggered: {
                 if (cloudSyncCtl.account === "") {
-                    root.pageStack.layers.push(Qt.createComponent("Dormer", "SettingsPage"), { app: root })
+                    root.openSettings()
                     return
                 }
                 const wasWhole = cloudSyncCtl.wholeLibrary
@@ -2239,142 +2365,237 @@ Kirigami.ApplicationWindow {
                     root.showPassiveNotification(i18n("“%1” no longer syncs. Its copy in Google Drive stays.", name))
             }
         }
-        QQC2.MenuItem {
-            visible: nodeMenu.syncShown && cloudSyncCtl.account !== "" && nodeMenu.synced
-            height: visible ? implicitHeight : 0
-            enabled: cloudSyncCtl.enabled && cloudSyncCtl.state !== SyncController.Syncing
-            text: i18nc("@action:inmenu", "Sync Now")
-            icon.source: Icons.get("document-sync"); icon.color: "transparent"
-            onTriggered: cloudSyncCtl.syncNow()
+        KindItem {
+            kinds: nodeMenu.nb
+            shown: nodeMenu.syncShown
+            text: i18nc("@action:inmenu", "Notebook Sync Status…")
+            icon.source: Icons.get("sync-status")
+            onTriggered: { syncStatusDialog.path = nodeMenu.path; syncStatusDialog.open() }
         }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Section || nodeMenu.kind === Library.Group
-            height: visible ? implicitHeight : 0
-            text: nodeMenu.kind === Library.Group ? i18nc("@action:inmenu", "Section Group Color…") : i18nc("@action:inmenu", "Section Color…")
-            icon.source: Icons.get("color-picker"); icon.color: "transparent"
-            onTriggered: bookColors.pick(nodeMenu.path)
+        KindSep { kinds: nodeMenu.nb; shown: nodeMenu.syncShown }
+
+        // ---- page: clipboard ----
+        KindItem {
+            kinds: nodeMenu.pg
+            text: i18nc("@action:inmenu", "Cut")
+            icon.source: Icons.get("edit-cut")
+            onTriggered: root.clipPage(nodeMenu.path, true)
         }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Group
-            height: visible ? implicitHeight : 0
-            text: i18nc("@action:inmenu", "Section Group Icon…")
-            icon.source: Icons.get("group-briefcase"); icon.color: "transparent"
-            onTriggered: groupIcons.pick(nodeMenu.path)
+        KindItem {
+            kinds: nodeMenu.pg
+            text: i18nc("@action:inmenu", "Copy")
+            icon.source: Icons.get("edit-copy")
+            onTriggered: root.clipPage(nodeMenu.path, false)
         }
-        QQC2.MenuItem {
-            visible: nodeMenu.hasSubpages
-            height: visible ? implicitHeight : 0
-            text: nodeMenu.folded ? i18nc("@action:inmenu", "Show Subpages") : i18nc("@action:inmenu", "Hide Subpages")
-            icon.source: Icons.get(nodeMenu.folded ? "arrow-right" : "arrow-down"); icon.color: "transparent"
-            onTriggered: root.toggleFold(nodeMenu.nodeId)
+        KindItem {
+            kinds: [Library.Page, Library.Section]
+            enabled: root.pageClip.id !== undefined && lib.pathForId(root.pageClip.id).length > 0
+            text: root.pageClip.id !== undefined
+                  ? i18nc("@action:inmenu paste page", "Paste “%1”", root.pageClip.name) : i18nc("@action:inmenu", "Paste")
+            icon.source: Icons.get("edit-paste")
+            onTriggered: root.pastePage(nodeMenu.path)
         }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Notebook || nodeMenu.kind === Library.Group
-            height: visible ? implicitHeight : 0
+        KindSep { kinds: nodeMenu.pg }
+
+        // ---- page: new / structure ----
+        KindItem {
+            kinds: nodeMenu.pg
+            text: i18nc("@action:inmenu", "New Page")
+            icon.source: Icons.get("document-new")
+            onTriggered: root.newPageAfter(nodeMenu.path)
+        }
+        KindItem {
+            kinds: nodeMenu.pg
+            text: i18nc("@action:inmenu", "New Subpage")
+            icon.source: Icons.get("format-indent-more")
+            onTriggered: { root.open(lib.indexForPath(nodeMenu.path)); root.newPage(true) }
+        }
+        KindItem {
+            kinds: [Library.Notebook, Library.Group]
             text: i18nc("@action:inmenu", "New Section…")
-            icon.source: Icons.get("view-pim-notes"); icon.color: "transparent"
+            icon.source: Icons.get("view-pim-notes")
             onTriggered: { sectionDialog.notebookPath = nodeMenu.path; sectionDialog.open() }
         }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind !== Library.Page
-            height: visible ? implicitHeight : 0
+        KindItem {
+            kinds: [Library.Notebook, Library.Section, Library.Group]
             text: i18nc("@action:inmenu", "New Section Group…")
-            icon.source: Icons.get("folder-new"); icon.color: "transparent"
+            icon.source: Icons.get("folder-new")
             // on a section: the group goes next to it
             onTriggered: { sectionDialog.notebookPath = nodeMenu.path; sectionDialog.makeGroup = true; sectionDialog.open() }
         }
-        QQC2.MenuItem {
+        KindItem {
+            kinds: nodeMenu.sec
+            text: i18nc("@action:inmenu", "New Page from Template…")
+            icon.source: Icons.get("document-new-from-template")
+            onTriggered: { root.open(lib.indexForPath(nodeMenu.path)); root.newPageFromTemplate(false) }
+        }
+        KindItem {
+            kinds: nodeMenu.pg
+            text: i18nc("@action:inmenu", "Make Subpage")
+            enabled: nodeMenu.row > 0
+            icon.source: Icons.get("format-indent-more")
+            onTriggered: root.setPageLevel(nodeMenu.path, +1)
+        }
+        KindItem {
+            kinds: nodeMenu.pg
+            text: i18nc("@action:inmenu", "Promote Subpage")
+            enabled: lib.kindAt(lib.parent(lib.indexForPath(nodeMenu.path))) === Library.Page
+            icon.source: Icons.get("format-indent-less")
+            onTriggered: root.setPageLevel(nodeMenu.path, -1)
+        }
+        KindItem {
+            kinds: nodeMenu.pg
+            shown: nodeMenu.hasSubpages
+            text: nodeMenu.folded ? i18nc("@action:inmenu", "Show Subpages") : i18nc("@action:inmenu", "Hide Subpages")
+            icon.source: Icons.get(nodeMenu.folded ? "arrow-right" : "arrow-down")
+            onTriggered: root.toggleFold(nodeMenu.nodeId)
+        }
+        KindSep { kinds: nodeMenu.all }
+
+        // ---- links, place ----
+        KindItem {
+            kinds: nodeMenu.all
             text: nodeMenu.kind === Library.Page ? i18nc("@action:inmenu", "Copy Link to Page")
                 : nodeMenu.kind === Library.Section ? i18nc("@action:inmenu", "Copy Link to Section")
                 : nodeMenu.kind === Library.Group ? i18nc("@action:inmenu", "Copy Link to Section Group")
                 : i18nc("@action:inmenu", "Copy Link to Notebook")
-            icon.source: Icons.get("insert-link"); icon.color: "transparent"
+            icon.source: Icons.get("insert-link")
             onTriggered: root.copyItemLink(nodeMenu.path)
         }
-        QQC2.MenuSeparator { visible: nodeMenu.kind !== Library.Notebook; height: visible ? implicitHeight : 0 }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind !== Library.Notebook
-            height: visible ? implicitHeight : 0
-            text: nodeMenu.kind === Library.Section ? i18nc("@action:inmenu", "Move Left") : i18nc("@action:inmenu", "Move Up")
-            icon.source: Icons.get(nodeMenu.kind === Library.Section ? "go-previous" : "go-up"); icon.color: "transparent"
-            onTriggered: nodeMenu.kind === Library.Section ? root.moveSectionTo(nodeMenu.path, lib.indexForPath(nodeMenu.path).row - 1)
-                                                           : root.movePage(nodeMenu.path, -1)
+        KindItem {
+            kinds: nodeMenu.nb
+            shown: Qt.platform.os !== "android"
+            text: i18nc("@action:inmenu", "Open Notebook Folder")
+            icon.source: Icons.get("folder-open")
+            onTriggered: Qt.openUrlExternally("file://" + nodeMenu.path)
         }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind !== Library.Notebook
-            height: visible ? implicitHeight : 0
-            text: nodeMenu.kind === Library.Section ? i18nc("@action:inmenu", "Move Right") : i18nc("@action:inmenu", "Move Down")
-            icon.source: Icons.get(nodeMenu.kind === Library.Section ? "go-next" : "go-down"); icon.color: "transparent"
-            onTriggered: nodeMenu.kind === Library.Section ? root.moveSectionTo(nodeMenu.path, lib.indexForPath(nodeMenu.path).row + 1)
-                                                           : root.movePage(nodeMenu.path, +1)
-        }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Page
-            height: visible ? implicitHeight : 0
-            text: i18nc("@action:inmenu", "Make Subpage")
-            icon.source: Icons.get("format-indent-more"); icon.color: "transparent"
-            onTriggered: root.setPageLevel(nodeMenu.path, +1)
-        }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Page
-            height: visible ? implicitHeight : 0
-            text: i18nc("@action:inmenu", "Promote Subpage")
-            icon.source: Icons.get("format-indent-less"); icon.color: "transparent"
-            onTriggered: root.setPageLevel(nodeMenu.path, -1)
-        }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Page
-            height: visible ? implicitHeight : 0
-            text: i18nc("@action:inmenu", "Save as Template…")
-            icon.source: Icons.get("document-save-as-template"); icon.color: "transparent"
-            onTriggered: root.askSaveTemplate(nodeMenu.path)
-        }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Section
-            height: visible ? implicitHeight : 0
-            text: i18nc("@action:inmenu", "New Page from Template…")
-            icon.source: Icons.get("document-new-from-template"); icon.color: "transparent"
-            onTriggered: { root.open(lib.indexForPath(nodeMenu.path)); root.newPageFromTemplate(false) }
-        }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Notebook
-            height: visible ? implicitHeight : 0
-            text: i18nc("@action:inmenu", "Tidy Notebook…")
-            icon.source: Icons.get("edit-clear-all"); icon.color: "transparent"
-            onTriggered: root.askTidy(nodeMenu.path)
-        }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Section
-            height: visible ? implicitHeight : 0
-            text: i18nc("@action:inmenu", "Sort Pages…")
-            icon.source: Icons.get("view-sort-ascending"); icon.color: "transparent"
-            onTriggered: root.showSortMenu(nodeMenu.path, null)
-        }
-        QQC2.MenuItem {
-            visible: nodeMenu.kind === Library.Page
-            height: visible ? implicitHeight : 0
-            text: i18nc("@action:inmenu", "Move to Section…")
-            icon.source: Icons.get("go-jump"); icon.color: "transparent"
+        KindItem {
+            kinds: nodeMenu.pg
+            text: i18nc("@action:inmenu", "Move or Copy…")
+            icon.source: Icons.get("go-jump")
             onTriggered: { moveDialog.path = nodeMenu.path; moveDialog.open() }
         }
+        KindSep { kinds: nodeMenu.all }
+        KindItem {
+            kinds: nodeMenu.all
+            enabled: nodeMenu.row > 0
+            text: nodeMenu.kind === Library.Section ? i18nc("@action:inmenu", "Move Left") : i18nc("@action:inmenu", "Move Up")
+            icon.source: Icons.get(nodeMenu.kind === Library.Section ? "go-previous" : "go-up")
+            onTriggered: root.moveNodeBy(nodeMenu.path, -1)
+        }
+        KindItem {
+            kinds: nodeMenu.all
+            enabled: nodeMenu.row < nodeMenu.siblings - 1
+            text: nodeMenu.kind === Library.Section ? i18nc("@action:inmenu", "Move Right") : i18nc("@action:inmenu", "Move Down")
+            icon.source: Icons.get(nodeMenu.kind === Library.Section ? "go-next" : "go-down")
+            onTriggered: root.moveNodeBy(nodeMenu.path, +1)
+        }
+        KindSep { kinds: nodeMenu.all }
+
+        // ---- naming, looks, upkeep ----
+        KindItem {
+            kinds: nodeMenu.all
+            text: i18nc("@action:inmenu", "Rename…")
+            icon.source: Icons.get("edit-rename")
+            onTriggered: root.askRename(nodeMenu.path)
+        }
+        KindItem {
+            kinds: nodeMenu.nb
+            text: i18nc("@action:inmenu", "Notebook Icon and Color…")
+            icon.source: Icons.get("color-picker")
+            onTriggered: bookColors.pick(nodeMenu.path)
+        }
+        KindItem {
+            kinds: [Library.Section, Library.Group]
+            text: nodeMenu.kind === Library.Group ? i18nc("@action:inmenu", "Section Group Color…") : i18nc("@action:inmenu", "Section Color…")
+            icon.source: Icons.get("color-picker")
+            onTriggered: bookColors.pick(nodeMenu.path)
+        }
+        KindItem {
+            kinds: nodeMenu.grp
+            text: i18nc("@action:inmenu", "Section Group Icon…")
+            icon.source: Icons.get("group-briefcase")
+            onTriggered: groupIcons.pick(nodeMenu.path)
+        }
+        KindItem {
+            kinds: nodeMenu.sec
+            text: i18nc("@action:inmenu", "Sort Pages…")
+            icon.source: Icons.get("view-sort-ascending")
+            onTriggered: root.showSortMenu(nodeMenu.path, null)
+        }
+        KindItem {
+            kinds: nodeMenu.pg
+            text: i18nc("@action:inmenu", "Save as Template…")
+            icon.source: Icons.get("document-save-as-template")
+            onTriggered: root.askSaveTemplate(nodeMenu.path)
+        }
+        KindItem {
+            kinds: nodeMenu.nb
+            text: i18nc("@action:inmenu", "Tidy Notebook…")
+            icon.source: Icons.get("edit-clear-all")
+            onTriggered: root.askTidy(nodeMenu.path)
+        }
+        KindItem {
+            kinds: nodeMenu.nb
+            text: i18nc("@action:inmenu", "Notebook Recycle Bin")
+            icon.source: Icons.get("notebook-recycle-bin")
+            onTriggered: root.openTrash(lib.nameAt(lib.indexForPath(nodeMenu.path)))
+        }
+        KindItem {
+            kinds: nodeMenu.nb
+            text: i18nc("@action:inmenu", "Properties…")
+            icon.source: Icons.get("document-properties")
+            onTriggered: { propertiesDialog.path = nodeMenu.path; propertiesDialog.open() }
+        }
         QQC2.MenuSeparator {}
-        QQC2.MenuItem {
+        KindItem {
+            kinds: nodeMenu.nb
+            text: i18nc("@action:inmenu", "Close This Notebook")
+            icon.source: Icons.get("notebook-close")
+            onTriggered: root.closeNotebook(nodeMenu.path)
+        }
+        KindItem {
+            kinds: nodeMenu.all
             text: nodeMenu.kind === Library.Page ? i18nc("@action:inmenu", "Delete Page")
                 : nodeMenu.kind === Library.Section ? i18nc("@action:inmenu", "Delete Section…")
                 : nodeMenu.kind === Library.Group ? i18nc("@action:inmenu", "Delete Section Group…")
                 : i18nc("@action:inmenu", "Delete Notebook…")
-            icon.source: Icons.get("edit-delete"); icon.color: "transparent"
+            icon.source: Icons.get("edit-delete")
             onTriggered: root.askRemove(nodeMenu.path)
         }
     }
 
+    // Move or Copy (pages): pick a section, then Move or Copy
     Kirigami.Dialog {
         id: moveDialog
         property string path: ""
-        title: i18nc("@title:dialog", "Move “%1” to…", lib.nameAt(lib.indexForPath(path)))
+        property string target: ""
+        title: i18nc("@title:dialog", "Move or Copy “%1”", lib.nameAt(lib.indexForPath(path)))
         preferredWidth: Kirigami.Units.gridUnit * 22
         preferredHeight: Kirigami.Units.gridUnit * 20
         standardButtons: Kirigami.Dialog.Cancel
+        onOpened: target = ""
+        customFooterActions: [
+            Kirigami.Action {
+                text: i18nc("@action:button", "Move")
+                icon.source: Icons.get("go-jump"); icon.color: "transparent"
+                enabled: moveDialog.target.length > 0
+                         && moveDialog.target !== lib.pathAt(lib.sectionOf(lib.indexForPath(moveDialog.path)))
+                onTriggered: {
+                    moveDialog.close()
+                    root.movePageToSection(moveDialog.path, moveDialog.target)
+                }
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button", "Copy")
+                icon.source: Icons.get("edit-copy"); icon.color: "transparent"
+                enabled: moveDialog.target.length > 0
+                onTriggered: {
+                    moveDialog.close()
+                    root.copyPageTo(moveDialog.path, moveDialog.target, "")
+                }
+            }
+        ]
         ListView {
             id: moveList
             clip: true
@@ -2384,26 +2605,225 @@ Kirigami.ApplicationWindow {
                 required property string path
                 required property string color
                 width: ListView.view.width
-                text: name
-                enabled: path !== lib.pathAt(lib.sectionOf(lib.indexForPath(moveDialog.path)))
+                text: path === lib.pathAt(lib.sectionOf(lib.indexForPath(moveDialog.path)))
+                      ? i18nc("section name, the page is in it now", "%1  (current)", name) : name
+                highlighted: moveDialog.target === path
                 icon.source: Icons.get("view-pim-notes")
                 icon.color: color
-                onClicked: {
-                    moveDialog.close()
-                    root.movePageToSection(moveDialog.path, path)
+                onClicked: moveDialog.target = path
+                onDoubleClicked: { moveDialog.target = path; moveDialog.customFooterActions[0].trigger() }
+            }
+        }
+    }
+
+    // Notebook ▸ Properties…
+    Kirigami.Dialog {
+        id: propertiesDialog
+        property string path: ""
+        property var info: ({})
+        title: i18nc("@title:dialog", "Notebook Properties")
+        preferredWidth: Kirigami.Units.gridUnit * 26
+        standardButtons: Kirigami.Dialog.Close
+        onOpened: info = lib.nodeInfo(path)
+        function refresh() { info = lib.nodeInfo(path) }
+        Connections {
+            target: lib
+            function onDataChanged() { if (propertiesDialog.opened) propertiesDialog.refresh() }
+            function onModelReset() { if (propertiesDialog.opened) propertiesDialog.refresh() }
+        }
+        Kirigami.FormLayout {
+            RowLayout {
+                Kirigami.FormData.label: i18nc("@label", "Name:")
+                Kirigami.Icon {
+                    readonly property var idx: lib.indexForPath(propertiesDialog.path)
+                    source: Icons.cover(lib.iconNameAt(idx), lib.colorAt(idx), lib.coverOnlyAt(idx)) || Icons.get(lib.iconNameAt(idx) || "folder-notes")
+                    Layout.preferredWidth: Kirigami.Units.iconSizes.smallMedium
+                    Layout.preferredHeight: Kirigami.Units.iconSizes.smallMedium
                 }
+                QQC2.Label { text: propertiesDialog.info.name || ""; font.bold: true }
+                QQC2.ToolButton {
+                    text: i18nc("@action:button", "Rename…")
+                    icon.source: Icons.get("edit-rename"); icon.color: "transparent"
+                    display: QQC2.AbstractButton.IconOnly
+                    QQC2.ToolTip.text: text; QQC2.ToolTip.visible: hovered
+                    onClicked: root.askRename(propertiesDialog.path)
+                }
+                QQC2.ToolButton {
+                    text: i18nc("@action:button", "Icon and Color…")
+                    icon.source: Icons.get("color-picker"); icon.color: "transparent"
+                    display: QQC2.AbstractButton.IconOnly
+                    QQC2.ToolTip.text: text; QQC2.ToolTip.visible: hovered
+                    onClicked: bookColors.pick(propertiesDialog.path)
+                }
+            }
+            QQC2.Label {
+                Kirigami.FormData.label: i18nc("@label", "Contains:")
+                text: i18ncp("notebook contents", "%1 section", "%1 sections", propertiesDialog.info.sections || 0)
+                      + (propertiesDialog.info.groups ? ", " + i18ncp("notebook contents", "%1 section group", "%1 section groups", propertiesDialog.info.groups) : "")
+                      + ", " + i18ncp("notebook contents", "%1 page", "%1 pages", propertiesDialog.info.pages || 0)
+            }
+            QQC2.Label {
+                Kirigami.FormData.label: i18nc("@label", "Size on disk:")
+                text: Qt.locale().formattedDataSize(propertiesDialog.info.bytes || 0)
+            }
+            QQC2.Label {
+                Kirigami.FormData.label: i18nc("@label", "Last changed:")
+                visible: !!propertiesDialog.info.modified
+                text: propertiesDialog.info.modified ? new Date(propertiesDialog.info.modified).toLocaleString(Qt.locale(), Locale.ShortFormat) : ""
+            }
+            QQC2.Label {
+                Kirigami.FormData.label: i18nc("@label", "Oldest page:")
+                visible: !!propertiesDialog.info.created
+                text: propertiesDialog.info.created ? new Date(propertiesDialog.info.created).toLocaleDateString(Qt.locale(), Locale.ShortFormat) : ""
+            }
+            QQC2.Label {
+                Kirigami.FormData.label: i18nc("@label", "Sync:")
+                visible: cloudSyncCtl.available
+                text: cloudSyncCtl.account === "" ? i18n("Google Drive isn't set up")
+                    : (cloudSyncCtl.wholeLibrary || cloudSyncCtl.notebooks.indexOf(propertiesDialog.path.split("/").pop()) >= 0)
+                      ? i18n("Syncs with Google Drive (%1)", cloudSyncCtl.account) : i18n("Only on this device")
+            }
+            RowLayout {
+                Kirigami.FormData.label: i18nc("@label", "Location:")
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 18
+                QQC2.Label {
+                    Layout.fillWidth: true
+                    text: propertiesDialog.path
+                    elide: Text.ElideMiddle
+                    QQC2.ToolTip.text: text
+                    QQC2.ToolTip.visible: locHover.hovered
+                    HoverHandler { id: locHover }
+                }
+                QQC2.ToolButton {
+                    visible: Qt.platform.os !== "android"
+                    text: i18nc("@action:button", "Open Folder")
+                    icon.source: Icons.get("folder-open"); icon.color: "transparent"
+                    display: QQC2.AbstractButton.IconOnly
+                    QQC2.ToolTip.text: text; QQC2.ToolTip.visible: hovered
+                    onClicked: Qt.openUrlExternally("file://" + propertiesDialog.path)
+                }
+            }
+        }
+    }
+
+    // Notebook ▸ Notebook Sync Status…
+    Kirigami.Dialog {
+        id: syncStatusDialog
+        property string path: ""
+        readonly property bool included: cloudSyncCtl.wholeLibrary || cloudSyncCtl.notebooks.indexOf(path.split("/").pop()) >= 0
+        // an unset QDateTime arrives as an Invalid Date (which still has getTime)
+        readonly property bool hasSynced: !!cloudSyncCtl.lastSync && !isNaN(cloudSyncCtl.lastSync.getTime())
+        title: i18nc("@title:dialog", "Notebook Sync Status")
+        preferredWidth: Kirigami.Units.gridUnit * 24
+        standardButtons: Kirigami.Dialog.Close
+        customFooterActions: [
+            Kirigami.Action {
+                text: i18nc("@action:button", "Sync Now")
+                icon.source: Icons.get("document-sync"); icon.color: "transparent"
+                enabled: cloudSyncCtl.account !== "" && cloudSyncCtl.enabled && syncStatusDialog.included
+                         && cloudSyncCtl.state !== SyncController.Syncing
+                onTriggered: cloudSyncCtl.syncNow()
+            },
+            Kirigami.Action {
+                text: i18nc("@action:button", "Sync Settings…")
+                icon.source: Icons.get("configure"); icon.color: "transparent"
+                onTriggered: { syncStatusDialog.close(); root.openSettings() }
+            }
+        ]
+        function stateText() {
+            if (cloudSyncCtl.account === "")
+                return i18n("Not signed in to Google Drive.")
+            if (!included)
+                return i18n("This notebook stays on this device. Turn syncing on from its right-click menu.")
+            switch (cloudSyncCtl.state) {
+            case SyncController.Syncing: return i18n("Syncing…")
+            case SyncController.Off: return i18n("Sync is off on this device.")
+            case SyncController.Offline:
+            case SyncController.Error:
+            case SyncController.SignedOut: return cloudSyncCtl.message
+            }
+            return hasSynced ? i18n("Up to date") : i18n("Not synced yet")
+        }
+        Kirigami.FormLayout {
+            RowLayout {
+                Kirigami.FormData.label: i18nc("@label", "Notebook:")
+                Kirigami.Icon {
+                    source: Icons.get(syncStatusDialog.included && cloudSyncCtl.state === SyncController.Error ? "dialog-close"
+                                      : syncStatusDialog.included && cloudSyncCtl.account !== "" ? "dialog-ok" : "document-sync")
+                    Layout.preferredWidth: Kirigami.Units.iconSizes.small
+                    Layout.preferredHeight: Kirigami.Units.iconSizes.small
+                }
+                QQC2.Label { text: lib.nameAt(lib.indexForPath(syncStatusDialog.path)); font.bold: true }
+            }
+            QQC2.Label {
+                Kirigami.FormData.label: i18nc("@label", "Status:")
+                Layout.maximumWidth: Kirigami.Units.gridUnit * 16
+                wrapMode: Text.Wrap
+                text: syncStatusDialog.stateText()
+            }
+            QQC2.Label {
+                Kirigami.FormData.label: i18nc("@label", "Last synced:")
+                visible: syncStatusDialog.included && syncStatusDialog.hasSynced
+                text: visible ? cloudSyncCtl.lastSync.toLocaleString(Qt.locale(), Locale.ShortFormat) : ""
+            }
+            QQC2.Label {
+                Kirigami.FormData.label: i18nc("@label", "Account:")
+                visible: cloudSyncCtl.account !== ""
+                text: cloudSyncCtl.account
+            }
+            QQC2.Label {
+                Kirigami.FormData.label: i18nc("@label", "In Drive:")
+                visible: syncStatusDialog.included && cloudSyncCtl.account !== ""
+                text: cloudSyncCtl.remoteFolder + "/" + syncStatusDialog.path.split("/").pop()
+            }
+        }
+    }
+
+    // ⋮ ▸ Open Closed Notebook…
+    Kirigami.Dialog {
+        id: closedDialog
+        title: i18nc("@title:dialog", "Open a Closed Notebook")
+        preferredWidth: Kirigami.Units.gridUnit * 22
+        standardButtons: Kirigami.Dialog.Close
+        ColumnLayout {
+            spacing: 0
+            Layout.preferredWidth: Kirigami.Units.gridUnit * 20
+            Repeater {
+                model: lib.closedList
+                delegate: QQC2.ItemDelegate {
+                    required property var modelData
+                    Layout.fillWidth: true
+                    text: modelData.name
+                    icon.source: Icons.cover("folder-notes", modelData.color || "", true) || Icons.get("folder-notes")
+                    icon.color: "transparent"
+                    onClicked: { closedDialog.close(); root.reopenNotebook(modelData.id) }
+                }
+            }
+            QQC2.Label {
+                visible: lib.closedList.length === 0
+                text: i18n("No notebooks are closed.")
+                Layout.margins: Kirigami.Units.largeSpacing
             }
         }
     }
 
     Kirigami.Dialog {
         id: trashDialog
-        property var items: []
-        title: i18nc("@title:dialog", "Trash")
+        property var all: []
+        property string notebook: ""
+        readonly property var items: notebook.length > 0 ? all.filter(i => i.notebook === notebook) : all
+        title: notebook.length > 0 ? i18nc("@title:dialog", "Recycle Bin: %1", notebook) : i18nc("@title:dialog", "Trash")
+        customFooterActions: [
+            Kirigami.Action {
+                text: i18nc("@action:button", "Show All Notebooks")
+                visible: trashDialog.notebook.length > 0
+                onTriggered: trashDialog.notebook = ""
+            }
+        ]
         preferredWidth: Kirigami.Units.gridUnit * 28
         preferredHeight: Kirigami.Units.gridUnit * 22
         standardButtons: Kirigami.Dialog.Close
-        onOpened: items = lib.trashItems()
+        onOpened: all = lib.trashItems()
         ListView {
             clip: true
             model: trashDialog.items
@@ -2443,7 +2863,7 @@ Kirigami.ApplicationWindow {
                                 root.showPassiveNotification(i18n("“%1” restored", name))
                             }
                             // last: resetting the model destroys this delegate
-                            trashDialog.items = lib.trashItems()
+                            trashDialog.all = lib.trashItems()
                         }
                     }
                     QQC2.ToolButton {
@@ -2467,7 +2887,7 @@ Kirigami.ApplicationWindow {
         standardButtons: Kirigami.Dialog.Ok | Kirigami.Dialog.Cancel
         onAccepted: {
             lib.deleteFromTrash(item.path)
-            trashDialog.items = lib.trashItems()
+            trashDialog.all = lib.trashItems()
         }
     }
 
@@ -2694,6 +3114,13 @@ Kirigami.ApplicationWindow {
                 }
             },
             Kirigami.Action {
+                text: i18nc("@action:inmenu", "Open Closed Notebook…")
+                icon.source: Icons.get("folder-notes"); icon.color: "transparent"
+                displayHint: Kirigami.DisplayHint.AlwaysHide
+                visible: lib.closedList.length > 0
+                onTriggered: closedDialog.open()
+            },
+            Kirigami.Action {
                 text: i18nc("@action:inmenu", "Settings…")
                 icon.source: Icons.get("configure"); icon.color: "transparent"
                 shortcut: StandardKey.Preferences
@@ -2701,7 +3128,8 @@ Kirigami.ApplicationWindow {
                 onTriggered: root.pageStack.layers.push(Qt.createComponent("Dormer", "SettingsPage"), { app: root })
             },
             Kirigami.Action {
-                text: i18nc("@action:button", "Open Notebook Folder")
+                // the whole library; each notebook's own folder is on its right-click menu
+                text: i18nc("@action:button", "Open Library Folder")
                 visible: Qt.platform.os !== "android"
                 icon.source: Icons.get("folder-open"); icon.color: "transparent"
                 displayHint: Kirigami.DisplayHint.AlwaysHide
@@ -2892,6 +3320,14 @@ Kirigami.ApplicationWindow {
     // Commands that the ⋮ menu no longer lists (the ribbon, right-click menus and page lists have them). They keep
     // their shortcuts and still show up in the command palette (Ctrl+P).
     property list<QtObject> menuCommands: [
+    Kirigami.Action {
+        text: i18nc("@action:inmenu", "Sync This Notebook Now")
+        icon.source: Icons.get("document-sync"); icon.color: "transparent"
+        shortcut: "Shift+F9"
+        enabled: cloudSyncCtl.available && cloudSyncCtl.account !== "" && cloudSyncCtl.enabled
+                 && cloudSyncCtl.state !== SyncController.Syncing
+        onTriggered: cloudSyncCtl.syncNow()
+    },
     Kirigami.Action {
         text: root.navShown ? i18nc("@action:button", "Hide Notebooks") : i18nc("@action:button", "Show Notebooks")
         icon.source: Icons.get("folder-notes"); icon.color: "transparent"

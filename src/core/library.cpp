@@ -261,6 +261,8 @@ void Library::fillTree(Node *top) const
         if (isHidden(entry))
             continue;
         if (auto nb = loadNotebook(root.filePath(entry))) {
+            if (m_closed.contains(nb->id))
+                continue;
             nb->parent = top;
             top->children.push_back(std::move(nb));
         }
@@ -1281,6 +1283,27 @@ bool Library::writeOrder(Node *n)
             ids.append(c->id);
         const QString file = m_rootPath + u'/' + QLatin1String(Storage::LibraryFile);
         QJsonObject obj = Storage::readJson(file);
+        // closed notebooks keep their place in the list (they come back where they were)
+        const QJsonArray old = obj.value(u"notebooks"_s).toArray();
+        QStringList order;
+        for (const QJsonValue &v : std::as_const(ids))
+            order << v.toString();
+        for (qsizetype i = 0; i < old.size(); ++i) {
+            const QString id = old.at(i).toString();
+            if (!m_closed.contains(id) || order.contains(id))
+                continue;
+            // right after whichever notebook came before it
+            qsizetype at = 0;
+            for (qsizetype j = i - 1; j >= 0; --j) {
+                const qsizetype k = order.indexOf(old.at(j).toString());
+                if (k >= 0) {
+                    at = k + 1;
+                    break;
+                }
+            }
+            order.insert(at, id);
+        }
+        ids = QJsonArray::fromStringList(order);
         obj.insert(u"format"_s, u"dormer-library/1"_s);
         obj.insert(u"notebooks"_s, ids);
         return Storage::writeJson(file, obj);
@@ -1322,7 +1345,8 @@ bool Library::setPageParent(Node *page, const QString &parentId)
 bool Library::moveNode(const QModelIndex &index, int toRow)
 {
     Node *n = nodeAt(index);
-    if (!n || n->kind == Notebook || !n->parent)
+    // notebooks: reordered in library.json (their parent is the root)
+    if (!n || !n->parent)
         return false;
     Node *parent = n->parent;
     toRow = std::clamp(toRow, 0, int(parent->children.size()) - 1);
@@ -1525,6 +1549,131 @@ bool Library::canMoveContainerItem(const QString &path, const QString &refPath, 
     Node *c = nullptr;
     int r = 0;
     return resolveDrop(findByPath(m_root.get(), QDir::cleanPath(path)), findByPath(m_root.get(), QDir::cleanPath(refPath)), where, &c, &r);
+}
+
+QString Library::copyPage(const QString &pagePath, const QString &sectionPath, const QString &beforePath)
+{
+    Node *page = findByPath(m_root.get(), QDir::cleanPath(pagePath));
+    Node *target = findByPath(m_root.get(), QDir::cleanPath(sectionPath));
+    if (!page || page->kind != Page || !target || target->kind != Section)
+        return {};
+    const QString fromRoot = ancestor(page, Notebook)->path;
+    const QString toRoot = ancestor(target, Notebook)->path;
+    const QString sectionFile = target->path + u'/' + QLatin1String(Storage::SectionFile);
+    const QString now = Storage::nowIso();
+    QString top;
+    const std::function<bool(const Node *, const QString &)> copy = [&](const Node *src, const QString &parentId) {
+        bool ok = false;
+        QJsonObject json = Storage::readJson(src->path, &ok);
+        if (!ok)
+            return false;
+        const QString id = Ulid::generate();
+        json.insert(u"id"_s, id);
+        json.insert(u"created"_s, now);
+        json.insert(u"modified"_s, now);
+        json.insert(u"parent"_s, parentId.isEmpty() ? QJsonValue(QJsonValue::Null) : QJsonValue(parentId));
+        json.remove(u"daily"_s); // a copy isn't that day's daily note
+        const QString title = json.value(u"title"_s).toString().trimmed();
+        const QString to = QDir::cleanPath(target->path + u'/' + Storage::pageFileName(title.isEmpty() ? kUntitledPage : title, id));
+        QString err;
+        if (!Storage::writeJson(to, json, &err)) {
+            Q_EMIT errorOccurred(err);
+            return false;
+        }
+        if (fromRoot != toRoot)
+            Storage::copyPageAssets(to, fromRoot, toRoot);
+        const QString ink = Storage::inkPathFor(src->path);
+        if (QFile::exists(ink))
+            QFile::copy(ink, Storage::inkPathFor(to));
+        appendToOrder(sectionFile, u"pages"_s, id);
+        if (top.isEmpty())
+            top = to;
+        for (const auto &c : src->children)
+            if (c->kind == Page && !copy(c.get(), id))
+                return false;
+        return true;
+    };
+    const bool ok = copy(page, QString());
+    reload();
+    if (!ok && top.isEmpty())
+        return {};
+    if (!beforePath.isEmpty())
+        placePageBefore(top, beforePath);
+    return top;
+}
+
+QVariantMap Library::nodeInfo(const QString &path) const
+{
+    const Node *n = findByPath(m_root.get(), QDir::cleanPath(path));
+    if (!n)
+        return {};
+    int sections = 0, groups = 0, pages = 0;
+    QString created, modified;
+    const std::function<void(const Node *)> walk = [&](const Node *p) {
+        for (const auto &c : p->children) {
+            if (c->kind == Section)
+                ++sections;
+            else if (c->kind == Group)
+                ++groups;
+            else if (c->kind == Page) {
+                ++pages;
+                if (!c->created.isEmpty() && (created.isEmpty() || c->created < created))
+                    created = c->created;
+                if (c->modified > modified)
+                    modified = c->modified;
+            }
+            walk(c.get());
+        }
+    };
+    walk(n);
+    qint64 bytes = 0;
+    if (n->kind == Page) {
+        created = n->created;
+        modified = n->modified;
+        bytes = QFileInfo(n->path).size() + QFileInfo(Storage::inkPathFor(n->path)).size();
+    } else {
+        QDirIterator it(n->path, QDir::Files | QDir::Hidden | QDir::NoDotAndDotDot, QDirIterator::Subdirectories);
+        while (it.hasNext()) {
+            it.next();
+            bytes += it.fileInfo().size();
+        }
+    }
+    return {{u"name"_s, n->name}, {u"kind"_s, int(n->kind)}, {u"path"_s, n->path}, {u"sections"_s, sections},
+            {u"groups"_s, groups}, {u"pages"_s, pages}, {u"bytes"_s, bytes}, {u"created"_s, created},
+            {u"modified"_s, modified}};
+}
+
+void Library::setClosedNotebooks(const QStringList &ids)
+{
+    QStringList clean;
+    for (const QString &id : ids)
+        if (!id.isEmpty() && !clean.contains(id))
+            clean << id;
+    if (clean == m_closed)
+        return;
+    m_closed = clean;
+    if (!m_rootPath.isEmpty())
+        reload();
+    Q_EMIT closedNotebooksChanged();
+}
+
+QVariantList Library::closedList() const
+{
+    QVariantList out;
+    if (m_closed.isEmpty())
+        return out;
+    const QDir root(m_rootPath);
+    for (const QString &entry : root.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name)) {
+        if (isHidden(entry))
+            continue;
+        bool ok = false;
+        const QJsonObject json = Storage::readJson(root.filePath(entry) + u'/' + QLatin1String(Storage::NotebookFile), &ok);
+        const QString id = json.value(u"id"_s).toString();
+        if (ok && m_closed.contains(id))
+            out << QVariantMap{{u"id"_s, id}, {u"name"_s, json.value(u"name"_s).toString(entry)},
+                               {u"path"_s, QDir::cleanPath(root.filePath(entry))}, {u"color"_s, json.value(u"color"_s).toString()}};
+    }
+    return out;
 }
 
 QString Library::moveContainerItem(const QString &path, const QString &refPath, int where)

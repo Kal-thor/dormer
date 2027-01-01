@@ -18,6 +18,8 @@ class SearchIndex : public QObject
     QML_ELEMENT
     Q_PROPERTY(QString rootPath READ rootPath WRITE setRootPath NOTIFY rootPathChanged)
     Q_PROPERTY(bool busy READ busy NOTIFY busyChanged)
+    // folders left out of every result (closed notebooks): still indexed, just not shown
+    Q_PROPERTY(QStringList excludedPaths READ excludedPaths WRITE setExcludedPaths NOTIFY excludedPathsChanged)
     Q_PROPERTY(int pageCount READ pageCount NOTIFY indexChanged)
     // Bumped every time the index changes, so QML can re-run an open query.
     Q_PROPERTY(int revision READ revision NOTIFY indexChanged)
@@ -28,6 +30,8 @@ public:
     QString rootPath() const { return m_root; }
     void setRootPath(const QString &path);
     bool busy() const { return m_busy; }
+    QStringList excludedPaths() const { return m_excluded; }
+    void setExcludedPaths(const QStringList &paths);
     int pageCount() const { return m_pageCount; }
     int revision() const { return m_revision; }
     // Override where the database lives (tests). Default: <cache>/search-<hash of root>.sqlite
@@ -64,6 +68,7 @@ Q_SIGNALS:
     void rootPathChanged();
     void busyChanged();
     void indexChanged();
+    void excludedPathsChanged();
     void requestRefresh(const QString &root, const QString &db);
     void requestPage(const QString &root, const QString &db, const QString &oldPath, const QString &newPath);
 
@@ -71,6 +76,8 @@ private:
     void workDone(int pageCount);
     QSqlDatabase readDb() const;
     QString m_root;
+    QStringList m_excluded;
+    QVariantList visible(const QVariantList &rows) const;
     QString m_dbPathOverride;
     QString m_connection;
     QThread m_thread;
